@@ -35,18 +35,10 @@ authd is the Nexus Ascension server's login service; this launcher talks to its 
 
 ## Servers
 
-Each server profile names the launcher API, the STS host, the login host, the realm host and the news feed. Defaults
-are in `src/NexusAscension.Launcher.Core/ServerProfiles.cs`, with the server's default ports:
-
-| profile | launcher API | STS | login | realm |
-|---|---|---|---|---|
-| `public` (default) | `https://login.nexusascension.com:23180/` | login.nexusascension.com:6600 | login.nexusascension.com:23115 | login.nexusascension.com:24100 |
-| `local` | `http://127.0.0.1:23180/` | 127.0.0.1:6600 | 127.0.0.1:23115 | 127.0.0.1:24100 |
-
-New installs use `public` (the public test server; no Google sign-in there yet). An existing `config.json` keeps the
-profile it saved. Pick one in Settings, or for one run with `NexusAscension.Launcher --profile local`. `config.json`
-can add profiles or replace a built-in one under `Profiles` (same field names as `ServerProfile`). The launcher API
-must be https, except on this machine or a private LAN address (10/8, 172.16/12, 192.168/16, fc00::/7).
+The launcher connects to the Nexus Ascension public test server, `login.nexusascension.com` (sign-in over https on
+port 23180; the game client's own sign-in, login and realm connections on 6600, 23115 and 24100). New installs use it,
+with Sign in with Google available. `config.json` can add a server under `Profiles` (same field names as
+`ServerProfile` in `src/NexusAscension.Launcher.Core/ServerProfiles.cs`); a server's sign-in address must be https.
 
 ## Files
 
