@@ -43,4 +43,5 @@ without your account name, character name, email or IP address.
 
 ## Deleting your data
 
-Ask us and we delete your account, with its email address and characters: **[contact]**.
+Ask us and we delete your account, with its email address and characters: message a team member on our Discord,
+https://discord.gg/7rAE9BD7E. We confirm the request comes from you (for example by a sign-in) before deleting anything.

@@ -48,7 +48,7 @@ The launcher's folder is `%APPDATA%\NexusAscension` on Windows and `~/.config/Ne
 
 ## News
 
-The news column and the server notice come from a JSON feed the site serves; see [docs/launcher-feed.md](docs/launcher-feed.md).
+The news column and the server notice come from the Nexus Ascension website.
 
 ## Building
 
@@ -71,9 +71,7 @@ every `v*` tag: tests, both publishes, a GitHub Release, and a build attestation
   it is copied into the game folder on Play, and `launch.ini` is created there.
   `packaging/linux/install-desktop-entry.sh <path to NexusAscension.Launcher>` adds a menu entry.
 
-`nexus-ascension-probe <login> - [api-url]` (password on stdin) checks a launcher API end to end: sign-in, a one-time
-game login, sign-out, and a refused launch after it. `tools/NexusAscension.Launcher.Preview` renders the windows to
-PNG headlessly for design review. How the client is started: [docs/client-launch.md](docs/client-launch.md).
+How the client is started: [docs/client-launch.md](docs/client-launch.md).
 
 ## Verifying a release
 

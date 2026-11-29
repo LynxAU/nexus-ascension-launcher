@@ -47,7 +47,7 @@ public class FeedTests
     public async Task Fetch_From_A_Server()
     {
         using var srv = new FakeAuthd();
-        srv.Files["/launcher/feed.json"] = File.ReadAllText(Path.Combine(RepoRoot(), "docs", "launcher-feed.example.json"));
+        srv.Files["/launcher/feed.json"] = File.ReadAllText(Path.Combine(RepoRoot(), "tests", "NexusAscension.Launcher.Tests", "launcher-feed.example.json"));
         var r = await LauncherFeedClient.FetchAsync(srv.Url + "launcher/feed.json");
         Assert.Null(r.Error);
         Assert.Equal(3, r.Feed!.News.Count);
