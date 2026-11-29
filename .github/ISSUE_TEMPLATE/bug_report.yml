@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in the launcher does not work.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post passwords, device secrets or full command lines (they can hold a one-time login).
+        For a security problem, see SECURITY.md instead of filing an issue.
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version
+      description: The version in the launcher window or in the file name you downloaded.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows 10/11, Linux (Proton), Linux (other), Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else (server profile, screenshots)

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/LynxAU/nexus-ascension-launcher/blob/main/SECURITY.md
+    about: Do not open a public issue for a security problem. Read SECURITY.md for how to report it privately.

@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "status": { "state": "maintenance", "message": "Example notice: the realm restarts at 18:00 AEDT.", "updated": "2026-11-16T00:00:00Z" },
+  "news": [
+    { "title": "Example headline one", "date": "2026-11-16", "tag": "Example", "summary": "Placeholder summary text for the layout check. Not real news.", "url": "https://nexusascension.com/", "image": "scene-07" },
+    { "title": "Example headline two", "date": "2026-11-15", "tag": "Example", "summary": "Placeholder summary text for the layout check. Not real news." },
+    { "title": "Example headline three", "date": "2026-11-14", "tag": "Example", "summary": "Placeholder summary text for the layout check. Not real news." }
+  ]
+}

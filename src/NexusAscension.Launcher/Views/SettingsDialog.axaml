@@ -1,0 +1,180 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:NexusAscension.Launcher.ViewModels"
+        xmlns:core="using:NexusAscension.Launcher.Core"
+        x:Class="NexusAscension.Launcher.Views.SettingsDialog"
+        x:DataType="vm:SettingsViewModel"
+        Icon="/Assets/icon.png"
+        Title="Settings — Nexus Ascension"
+        Width="640" SizeToContent="Height" CanResize="False"
+        WindowDecorations="None"
+        WindowStartupLocation="CenterOwner"
+        Background="#070D15">
+
+    <Border BorderBrush="#1C3440" BorderThickness="1">
+        <Panel>
+            <!-- Backdrop: the same navy gradient and teal glow as the main window. -->
+            <Border>
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Offset="0" Color="#070D15"/>
+                        <GradientStop Offset="1" Color="#04070B"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <Ellipse Width="620" Height="380" HorizontalAlignment="Right" VerticalAlignment="Top"
+                     Margin="0,-220,-160,0" IsHitTestVisible="False">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Offset="0" Color="#262FE0D4"/>
+                        <GradientStop Offset="1" Color="#002FE0D4"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+            <Image Source="/Assets/Brand/sigil.webp" Width="360" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                   Margin="-130,0,0,-150" Opacity="0.04" IsHitTestVisible="False"/>
+
+            <!-- Drag strip and close button. -->
+            <Border Height="44" VerticalAlignment="Top" Background="Transparent" PointerPressed="OnDragPressed"/>
+            <Button Theme="{StaticResource NxCaptionButton}" Classes="close" ToolTip.Tip="Close"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0" Click="OnCloseClick">
+                <Path Data="{StaticResource NxIconClose}" Width="12" Height="12" Stretch="Uniform"
+                      Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.6"/>
+            </Button>
+
+            <StackPanel Margin="36,26,36,26" Spacing="0">
+                <!-- Heading, after the main window's brand block. -->
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Image Source="/Assets/Brand/sigil.webp" Width="38" Height="38"/>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Classes="overline" Text="NEXUS ASCENSION"/>
+                        <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{StaticResource NxTextBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <Border Height="1" Background="{StaticResource NxGlassBorderBrush}" Margin="0,20,0,0"/>
+
+                <!-- Server profile: which Nexus Ascension deployment to sign in to and play on. -->
+                <TextBlock Classes="caption" Text="SERVER" Margin="2,22,0,4"/>
+                <TextBlock Text="Each server keeps its own sign-in. Start with --profile &lt;id&gt; to pick one for a single run."
+                           FontSize="12" Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,10"/>
+                <ComboBox Classes="nx" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
+                          HorizontalAlignment="Stretch" Height="42">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="core:ServerProfile">
+                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Classes="pathStatus" Classes.bad="{Binding ProfileBad}" Classes.ok="{Binding !ProfileBad}"
+                           Text="{Binding ProfileStatus}" FontSize="12" Margin="2,8,0,0" TextWrapping="Wrap"/>
+
+                <!-- Game path: text box with a browse button on the end. -->
+                <TextBlock Classes="caption" Text="GAME FOLDER" Margin="2,22,0,4"/>
+                <TextBlock Text="The WildStar folder that holds Client64 — or pick WildStar64.exe inside it."
+                           FontSize="12" Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,10"/>
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Classes="nx" Text="{Binding GamePath}" PlaceholderText="{Binding PathPlaceholder}"/>
+                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Width="42" Height="42" Padding="0"
+                            Margin="8,0,0,0" ToolTip.Tip="Browse for the game folder or exe">
+                        <Path Data="{StaticResource NxIconFolder}" Width="18" Height="18" Stretch="Uniform"
+                              Fill="{Binding $parent[Button].Foreground}"/>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuItem Header="Choose folder…" Click="OnBrowseFolderClick"/>
+                                <MenuItem Header="Choose .exe…" Click="OnBrowseExeClick"/>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </Grid>
+
+                <!-- Scan (left) and what the path check found. -->
+                <Grid ColumnDefinitions="Auto,*" Margin="0,10,0,0">
+                    <Button Theme="{StaticResource NxGlassButton}" Height="34" Padding="12,0"
+                            Command="{Binding ScanCommand}" IsEnabled="{Binding !Scanning}"
+                            ToolTip.Tip="Find the WildStar install automatically">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <Path Data="{StaticResource NxIconSearch}" Width="13" Height="13" Stretch="Uniform"
+                                  Fill="{Binding $parent[Button].Foreground}" VerticalAlignment="Center"/>
+                            <Panel VerticalAlignment="Center">
+                                <TextBlock Text="SCAN" FontWeight="SemiBold" LetterSpacing="1.5"
+                                           IsVisible="{Binding !Scanning}"/>
+                                <TextBlock Text="SCANNING…" FontWeight="SemiBold" LetterSpacing="1.5"
+                                           IsVisible="{Binding Scanning}"/>
+                            </Panel>
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Margin="14,0,0,0"
+                                VerticalAlignment="Center">
+                        <Ellipse Classes="pathDot" Classes.ok="{Binding PathOk}" Width="7" Height="7"
+                                 VerticalAlignment="Center">
+                            <Ellipse.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                    <Binding Path="PathOk"/>
+                                    <Binding Path="PathBad"/>
+                                </MultiBinding>
+                            </Ellipse.IsVisible>
+                        </Ellipse>
+                        <TextBlock Classes="pathStatus" Classes.ok="{Binding PathOk}" Classes.bad="{Binding PathBad}"
+                                   Text="{Binding PathStatus}" FontSize="12" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="420"
+                                   ToolTip.Tip="{Binding PathStatus}"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Account: who is signed in here, and sign-out. -->
+                <TextBlock Classes="caption" Text="ACCOUNT" Margin="2,24,0,6"/>
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding AccountStatus}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                               Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,12,0"/>
+                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="34" Padding="14,0"
+                            Command="{Binding SignOutCommand}" IsVisible="{Binding CanSignOut}"
+                            IsEnabled="{Binding !SigningOut}" ToolTip.Tip="Revoke this computer's sign-in on the server">
+                        <TextBlock Text="SIGN OUT" FontWeight="SemiBold" LetterSpacing="1.5"/>
+                    </Button>
+                </Grid>
+
+                <Border Classes="error" Margin="0,16,0,0"
+                        IsVisible="{Binding SaveError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{Binding SaveError}" Foreground="#FFB3B5" FontSize="12" TextWrapping="Wrap"/>
+                </Border>
+
+                <!-- Version (left) and Save (right). -->
+                <Grid ColumnDefinitions="*,Auto" Margin="0,28,0,0">
+                    <TextBlock Text="{x:Static vm:SettingsViewModel.VersionLine}" FontSize="11" VerticalAlignment="Bottom"
+                               Foreground="{StaticResource NxTextMutedBrush}" Margin="2,0,0,4"/>
+                    <Button Grid.Column="1" Theme="{StaticResource NxPlayButton}" Command="{Binding SaveCommand}"
+                            Width="150" Height="44">
+                        <TextBlock Text="SAVE" FontSize="15" FontWeight="Bold" LetterSpacing="2"/>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Panel>
+    </Border>
+
+    <Window.Styles>
+        <Style Selector="Ellipse.pathDot">
+            <Setter Property="Fill" Value="{StaticResource NxOfflineBrush}"/>
+        </Style>
+        <Style Selector="Ellipse.pathDot.ok">
+            <Setter Property="Fill" Value="{StaticResource NxOnlineBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.pathStatus">
+            <Setter Property="Foreground" Value="{StaticResource NxTextMutedBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.pathStatus.ok">
+            <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+        </Style>
+        <Style Selector="Border.error">
+            <Setter Property="Background" Value="#26FF5A5F"/>
+            <Setter Property="BorderBrush" Value="#66FF5A5F"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="10,8"/>
+        </Style>
+        <Style Selector="TextBlock.pathStatus.bad">
+            <Setter Property="Foreground" Value="#FFB3B5"/>
+        </Style>
+    </Window.Styles>
+</Window>

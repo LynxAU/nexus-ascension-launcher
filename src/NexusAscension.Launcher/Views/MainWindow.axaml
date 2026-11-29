@@ -1,0 +1,319 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:NexusAscension.Launcher.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="1180" d:DesignHeight="720"
+        x:Class="NexusAscension.Launcher.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/icon.png"
+        Title="Nexus Ascension"
+        Width="1180" Height="720" CanResize="False"
+        WindowDecorations="None"
+        WindowStartupLocation="CenterScreen"
+        Background="#05080D">
+
+    <Border BorderBrush="#1C3440" BorderThickness="1">
+        <Panel>
+
+            <!-- ══════════ BACKDROP ══════════ -->
+            <Border>
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Offset="0" Color="#070D15"/>
+                        <GradientStop Offset="0.55" Color="#081723"/>
+                        <GradientStop Offset="1" Color="#04070B"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <Ellipse Width="980" Height="760" HorizontalAlignment="Right" VerticalAlignment="Top"
+                     Margin="0,-300,120,0" IsHitTestVisible="False">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Offset="0" Color="#262FE0D4"/>
+                        <GradientStop Offset="1" Color="#002FE0D4"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+            <Image Source="/Assets/Brand/sigil.webp" Width="780" HorizontalAlignment="Left" VerticalAlignment="Center"
+                   Margin="-250,60,0,0" Opacity="0.05" IsHitTestVisible="False"/>
+
+            <!-- Key art, cross-faded by the window every few seconds and slowly zooming.
+                 Every edge fades into the backdrop so no image border shows. -->
+            <Panel Width="700" Margin="0,40,280,92" HorizontalAlignment="Right" IsHitTestVisible="False">
+                <Panel.OpacityMask>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Offset="0" Color="#00000000"/>
+                        <GradientStop Offset="0.34" Color="#FF000000"/>
+                        <GradientStop Offset="0.86" Color="#FF000000"/>
+                        <GradientStop Offset="1" Color="#00000000"/>
+                    </LinearGradientBrush>
+                </Panel.OpacityMask>
+                <Panel ClipToBounds="True">
+                    <Panel.OpacityMask>
+                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                            <GradientStop Offset="0" Color="#00000000"/>
+                            <GradientStop Offset="0.1" Color="#FF000000"/>
+                            <GradientStop Offset="0.82" Color="#FF000000"/>
+                            <GradientStop Offset="1" Color="#00000000"/>
+                        </LinearGradientBrush>
+                    </Panel.OpacityMask>
+                    <Panel Classes="kenBurns">
+                        <Image x:Name="ArtA" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,30,0">
+                            <Image.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:1.6"/>
+                                </Transitions>
+                            </Image.Transitions>
+                        </Image>
+                        <Image x:Name="ArtB" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,30,0" Opacity="0">
+                            <Image.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:1.6"/>
+                                </Transitions>
+                            </Image.Transitions>
+                        </Image>
+                    </Panel>
+                </Panel>
+            </Panel>
+
+            <Border IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Offset="0" Color="#E605080D"/>
+                        <GradientStop Offset="0.42" Color="#6005080D"/>
+                        <GradientStop Offset="0.7" Color="#0005080D"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <Border IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,55%" EndPoint="0%,100%">
+                        <GradientStop Offset="0" Color="#0005080D"/>
+                        <GradientStop Offset="1" Color="#F205080D"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- ══════════ CONTENT ══════════ -->
+            <Grid RowDefinitions="60,*,116">
+
+                <!-- Title bar: drag area, brand, navigation, account, window buttons. -->
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" Background="Transparent"
+                      PointerPressed="OnTitleBarPressed">
+                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="22,0,0,0" VerticalAlignment="Center">
+                        <Image Source="/Assets/Brand/sigil.webp" Width="30" Height="30"/>
+                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                            <TextBlock Text="NEXUS" FontSize="14" FontWeight="Bold" LetterSpacing="3"
+                                       Foreground="{StaticResource NxTextBrush}"/>
+                            <TextBlock Text="ASCENSION" Classes="caption" LetterSpacing="3"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="30,0,0,0">
+                        <Button Theme="{StaticResource NxTab}" Classes="active" Content="PLAY"/>
+                        <Button Theme="{StaticResource NxTab}" Content="NEWS" IsEnabled="False"/>
+                        <Button Theme="{StaticResource NxTab}" Content="SETTINGS" Command="{Binding OpenSettingsCommand}"/>
+                    </StackPanel>
+
+                    <Panel Grid.Column="2" VerticalAlignment="Center">
+                        <Border Classes="pill" Padding="4,4,12,4" IsVisible="{Binding IsLoggedIn}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Border Width="24" Height="24" CornerRadius="12">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                                            <GradientStop Offset="0" Color="#2FE0D4"/>
+                                            <GradientStop Offset="1" Color="#146E8C"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <TextBlock Text="{Binding AccountInitial}" FontSize="11" FontWeight="Bold"
+                                               Foreground="#04121A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="{Binding AccountName}" FontSize="12" VerticalAlignment="Center"
+                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                        <Button Theme="{StaticResource NxGlassButton}" Content="Sign in"
+                                Command="{Binding SignInCommand}" IsVisible="{Binding !IsLoggedIn}"/>
+                    </Panel>
+
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" Margin="12,0,12,0"
+                                VerticalAlignment="Center">
+                        <Button Theme="{StaticResource NxCaptionButton}" Click="OnMinimizeClick" ToolTip.Tip="Minimise">
+                            <Path Data="{StaticResource NxIconMinimize}" Width="12" Height="2" Stretch="Fill"
+                                  Fill="{Binding $parent[Button].Foreground}"/>
+                        </Button>
+                        <Button Theme="{StaticResource NxCaptionButton}" Classes="close" Click="OnCloseClick" ToolTip.Tip="Close">
+                            <Path Data="{StaticResource NxIconClose}" Width="12" Height="12" Stretch="Uniform"
+                                  Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.6"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Body: hero on the left, news on the right. -->
+                <Grid Grid.Row="1" ColumnDefinitions="*,344">
+                    <StackPanel VerticalAlignment="Bottom" Margin="56,0,24,24" Spacing="12">
+                        <TextBlock Classes="overline" Text="NEXUS ASCENSION"/>
+                        <Image Source="/Assets/Brand/wildstar-logo.webp" Width="470" HorizontalAlignment="Left"/>
+                        <TextBlock Text="Your adventure on Nexus continues." FontSize="17" Foreground="#CFE3EA"/>
+                        <Border Classes="notice" HorizontalAlignment="Left"
+                                IsVisible="{Binding ServerNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock Text="{Binding ServerNotice}" FontSize="12" TextWrapping="Wrap" MaxWidth="520"
+                                       Foreground="#FFE2B8"/>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                            <Border Classes="pill">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <Ellipse Classes="realmDot" Classes.online="{Binding RealmOnline}"
+                                             Width="8" Height="8" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding RealmStatus}" FontSize="12" VerticalAlignment="Center"
+                                               Foreground="{StaticResource NxTextBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="pill">
+                                <TextBlock Text="{Binding GameBuild}" FontSize="12"
+                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <DockPanel Grid.Column="1" Margin="0,16,28,20">
+                        <TextBlock DockPanel.Dock="Top" Classes="overline" Text="LATEST FROM THE NEXUS" Margin="4,0,0,12"/>
+                        <Panel>
+                        <Border Classes="glass" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding !HasNews}">
+                            <TextBlock Text="{Binding NewsEmptyText}" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                        </Border>
+                        <ItemsControl ItemsSource="{Binding News}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="10"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:NewsItem">
+                                    <Border Classes="glass newsCard" Classes.link="{Binding HasUrl}" Padding="10"
+                                            Tapped="OnNewsTapped">
+                                        <Grid ColumnDefinitions="76,*">
+                                            <Border Width="76" Height="76" CornerRadius="10" ClipToBounds="True">
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Margin="12,1,2,0" Spacing="3">
+                                                <TextBlock Classes="caption" Text="{Binding Meta}"
+                                                           Foreground="{StaticResource NxTealDimBrush}"/>
+                                                <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource NxTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Summary}" FontSize="11.5" TextWrapping="Wrap" MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        </Panel>
+                    </DockPanel>
+                </Grid>
+
+                <!-- Launch bar: service health, status line, settings and PLAY. -->
+                <Border Grid.Row="2" Classes="glass" CornerRadius="18" Margin="28,0,28,24" Padding="22,0,14,0">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                        <StackPanel VerticalAlignment="Center" Spacing="8">
+                            <ItemsControl ItemsSource="{Binding Services}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:ServiceStatusRow">
+                                        <Border Classes="pill" Padding="9,3" ToolTip.Tip="{Binding Tip}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Ellipse Width="7" Height="7" Fill="{Binding DotColor}" VerticalAlignment="Center"/>
+                                                <TextBlock Classes="caption" Text="{Binding Label}" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                                <TextBlock Text="{Binding LatencyText}" FontSize="10" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource NxTextMutedBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding PlayStatus}" FontSize="11.5" MaxWidth="600" HorizontalAlignment="Left"
+                                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Width="56" Height="56" Padding="0"
+                                Margin="0,0,12,0" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="Settings">
+                            <Path Data="{StaticResource NxIconGear}" Width="22" Height="22" Stretch="Uniform"
+                                  Fill="{Binding $parent[Button].Foreground}"/>
+                        </Button>
+
+                        <Button Grid.Column="2" Theme="{StaticResource NxPlayButton}" Command="{Binding PlayCommand}"
+                                Width="250" Height="64">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Path Data="{StaticResource NxIconPlay}" Fill="White" Width="16" Height="19"
+                                      Stretch="Uniform" VerticalAlignment="Center"/>
+                                <TextBlock Text="PLAY" FontSize="26" FontWeight="Black" LetterSpacing="4"
+                                           Foreground="White" VerticalAlignment="Center">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect BlurRadius="6" OffsetX="0" OffsetY="1" Color="#99703000"/>
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Panel>
+    </Border>
+
+    <Window.Styles>
+        <Style Selector="Panel.kenBurns">
+            <Setter Property="RenderTransformOrigin" Value="60%,55%"/>
+            <Setter Property="RenderTransform">
+                <ScaleTransform/>
+            </Setter>
+            <Style.Animations>
+                <Animation Duration="0:0:22" IterationCount="Infinite" PlaybackDirection="Alternate" Easing="SineEaseInOut">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.0"/>
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.0"/>
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.06"/>
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.06"/>
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Ellipse.realmDot">
+            <Setter Property="Fill" Value="{StaticResource NxOfflineBrush}"/>
+        </Style>
+        <Style Selector="Ellipse.realmDot.online">
+            <Setter Property="Fill" Value="{StaticResource NxOnlineBrush}"/>
+        </Style>
+        <Style Selector="Border.newsCard">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15"/>
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.newsCard.link">
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Border.notice">
+            <Setter Property="Background" Value="#33FF9F1C"/>
+            <Setter Property="BorderBrush" Value="#80FF9F1C"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="10,6"/>
+        </Style>
+        <Style Selector="Border.newsCard:pointerover">
+            <Setter Property="BorderBrush" Value="{StaticResource NxTealDimBrush}"/>
+        </Style>
+    </Window.Styles>
+</Window>

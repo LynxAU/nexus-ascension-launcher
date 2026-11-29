@@ -1,0 +1,98 @@
+name: Release
+
+# Pushing a tag such as v0.6.1 tests the code, builds the release files, attests them and publishes a GitHub Release.
+# No repository secrets are used; the only credential is the workflow's own short-lived GITHUB_TOKEN.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: The tag must match the version in Directory.Build.props
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n1)
+          test -n "$ver" && test "v$ver" = "$TAG" || { echo "tag $TAG does not match version '$ver'"; exit 1; }
+      - name: Test
+        run: dotnet test tests/NexusAscension.Launcher.Tests -c Release
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/win-x64 out/linux-x64 dist
+          dotnet publish src/NexusAscension.Launcher -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none -o out/win-x64
+          dotnet publish src/NexusAscension.Launcher -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none -o out/linux-x64
+          dotnet publish src/NexusAscension.Shim -c Release -p:DebugType=none -o out/shim
+          cp out/shim/NexusAscensionShim.exe out/linux-x64/
+          cp -r addons out/win-x64/addons
+          cp -r addons out/linux-x64/addons
+          cp packaging/linux/install-desktop-entry.sh out/linux-x64/
+          cp LICENSE out/win-x64/ && cp LICENSE out/linux-x64/
+          chmod +x out/linux-x64/NexusAscension.Launcher out/linux-x64/install-desktop-entry.sh
+          (cd out/win-x64 && zip -r -q "../../dist/nexus-ascension-launcher-${TAG}-win-x64.zip" .)
+          (cd out/linux-x64 && zip -r -q "../../dist/nexus-ascension-launcher-${TAG}-linux-x64.zip" .)
+          cp out/shim/NexusAscensionShim.exe dist/NexusAscensionShim.exe
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestations
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist/
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/nexus-ascension-launcher-*.zip
+            dist/NexusAscensionShim.exe
+            dist/SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --title "Nexus Ascension Launcher ${TAG#v}" --generate-notes --verify-tag

@@ -1,0 +1,40 @@
+using System.Text.Json.Serialization;
+
+namespace NexusAscension.Launcher.Core;
+
+/// <summary>Launcher configuration, persisted as config.json in the launcher's folder (see ConfigStore).</summary>
+public class LauncherConfig
+{
+    /// <summary>The server profile in use (ServerProfiles); <c>--profile</c> overrides it for one run.</summary>
+    public string Profile { get; set; } = ServerProfiles.DefaultId;
+
+    /// <summary>Extra server profiles, or replacements for a built-in one with the same Id.</summary>
+    public List<ServerProfile> Profiles { get; set; } = [];
+
+    public string GameTitle { get; set; } = "WildStar";
+    public string GameBuild { get; set; } = "16042";
+
+    /// <summary>The WildStar install folder (holds Client64, and on Linux the shim and launch.ini). See GameInstall.</summary>
+    public string GamePath { get; set; } = "";
+
+    // Linux only: the shim runs inside a Wine/Proton prefix through umu (docs/client-launch.md).
+    public string UmuRunPath { get; set; } = Home(".local/share/lutris/runtime/umu/umu-run");
+    public string ProtonPath { get; set; } = Home(".local/share/lutris/runners/wine/proton-cachyos-x86_64");
+    public string WinePrefix { get; set; } = Home("Games/wildstar");
+
+    /// <summary>Extra environment for this machine's Proton launch, e.g. PROTON_DXVK_SAREK=1.</summary>
+    public Dictionary<string, string> ProtonEnvironment { get; set; } = new();
+
+    [JsonIgnore]
+    public IReadOnlyList<ServerProfile> AllProfiles => ServerProfiles.All(Profiles);
+
+    /// <summary>The profile named by <paramref name="overrideId"/> (the command line) or by <see cref="Profile"/>,
+    /// else the default one.</summary>
+    public ServerProfile ActiveProfile(string? overrideId = null) =>
+        ServerProfiles.Find(AllProfiles, overrideId)
+        ?? ServerProfiles.Find(AllProfiles, Profile)
+        ?? ServerProfiles.Find(AllProfiles, ServerProfiles.DefaultId)!;
+
+    static string Home(string relative) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), relative);
+}

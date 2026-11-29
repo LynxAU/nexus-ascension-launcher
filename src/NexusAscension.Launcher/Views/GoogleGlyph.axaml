@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="NexusAscension.Launcher.Views.GoogleGlyph"
+             Width="20" Height="20" IsHitTestVisible="False" Focusable="False">
+    <!-- The official multicolour Google "G" from Google's Sign in with Google brand assets
+         (developers.google.com/identity/branding-guidelines, Android + Web, dark theme). The outline, the colour
+         ellipses and the angular gradient are Google's own geometry, unchanged; see docs/THIRD-PARTY.md.
+         The "G" is a trademark of Google LLC and is not covered by this project's licence. -->
+    <Border Width="20" Height="20" ClipToBounds="True">
+        <!-- Google's artwork is on a 40 x 40 button; the G sits at (12, 10) to (32, 30). -->
+        <Canvas Width="40" Height="40" HorizontalAlignment="Left" VerticalAlignment="Top" RenderTransform="translate(-12px, -10px)"
+                Clip="M31.3987 18.1814H21.9849V22.0445H27.3598C27.1286 23.294 26.4294 24.3596 25.3676 25.0712C24.4746 25.6716 23.3266 26.0211 21.9849 26.0211C19.3864 26.0211 17.1823 24.2666 16.3947 21.9004C16.1952 21.2989 16.0853 20.6599 16.0853 19.9983C16.0853 19.3367 16.1952 18.6966 16.3947 18.0962C17.1823 15.7311 19.3864 13.9755 21.9849 13.9755C23.4524 13.9755 24.767 14.4816 25.8039 15.4713L28.6653 12.6057C26.936 10.9908 24.6786 10 21.9849 10C18.0832 10 14.705 12.2414 13.0618 15.5076C12.383 16.8592 12 18.3834 12 19.9994C12 21.6155 12.383 23.1396 13.0618 24.4913C14.705 27.7597 18.0832 30 21.9849 30C24.6797 30 26.9485 29.1137 28.6018 27.5861C30.4887 25.8452 31.5732 23.2702 31.5732 20.2275C31.5732 19.5182 31.5131 18.835 31.3987 18.1825V18.1814Z">
+            <Path Canvas.Left="9.25923" Canvas.Top="6.90668" Width="25.73807" Height="25.77192" Stretch="Fill"
+                  Data="M9.25923 19.7927C9.25923 12.6759 15.0209 6.90668 22.1283 6.90668C29.2357 6.90668 34.9973 12.6759 34.9973 19.7927C34.9973 26.9094 29.2357 32.6786 22.1283 32.6786C15.0209 32.6786 9.25923 26.9094 9.25923 19.7927Z">
+                <Path.Fill>
+                    <ConicGradientBrush Center="48.27%,50%" Angle="45">
+                    <GradientStop Offset="0.00000" Color="#FF4641"/>
+                    <GradientStop Offset="0.01152" Color="#FF4641"/>
+                    <GradientStop Offset="0.10876" Color="#3186FF"/>
+                    <GradientStop Offset="0.20001" Color="#3186FF"/>
+                    <GradientStop Offset="0.26874" Color="#00A5B7"/>
+                    <GradientStop Offset="0.33583" Color="#0EBC5F"/>
+                    <GradientStop Offset="0.42978" Color="#0EBC5F"/>
+                    <GradientStop Offset="0.49760" Color="#6CC400"/>
+                    <GradientStop Offset="0.56552" Color="#FFCC00"/>
+                    <GradientStop Offset="0.63032" Color="#FFD314"/>
+                    <GradientStop Offset="0.69913" Color="#FFCC00"/>
+                    <GradientStop Offset="0.75869" Color="#FF6A2B"/>
+                    <GradientStop Offset="0.80363" Color="#FD4641"/>
+                    <GradientStop Offset="0.99887" Color="#FF4641"/>
+                    <GradientStop Offset="1.00000" Color="#FF4641"/>
+                    </ConicGradientBrush>
+                </Path.Fill>
+                <Path.Effect><BlurEffect Radius="1"/></Path.Effect>
+            </Path>
+            <Ellipse Canvas.Left="16.6533" Canvas.Top="17.4059" Width="10.7927" Height="5.6707" Fill="#3186FF" RenderTransform="rotate(24.4473deg)">
+                <Ellipse.Effect><BlurEffect Radius="1"/></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Canvas.Left="27.9146" Canvas.Top="15.1219" Width="14.8784" Height="6.1871" Fill="#3186FF">
+                <Ellipse.Effect><BlurEffect Radius="1"/></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Canvas.Left="19.8659" Canvas.Top="13.8415" Width="14.8171" Height="4.7561" Fill="#FF4641">
+                <Ellipse.Effect><BlurEffect Radius="1"/></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Canvas.Left="24.1342" Canvas.Top="10.5488" Width="14.8171" Height="4.7561" Fill="#FF5B8B">
+                <Ellipse.Effect><BlurEffect Radius="1"/></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Canvas.Left="17.9756" Canvas.Top="16.7682" Width="17.0122" Height="6.2195" Fill="#3186FF">
+                <Ellipse.Effect><BlurEffect Radius="1"/></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Canvas.Left="22.6454" Canvas.Top="11.6417" Width="9.0776" Height="4.7561" Fill="#FF4641" RenderTransform="rotate(-28.6599deg)">
+                <Ellipse.Effect><BlurEffect Radius="1"/></Ellipse.Effect>
+            </Ellipse>
+        </Canvas>
+    </Border>
+</UserControl>

@@ -1,0 +1,265 @@
+<!-- Nexus Ascension launcher theme: WildStar's deep-space navy, holo teal and Nexus orange. -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:NexusAscension.Launcher.Views">
+
+    <Styles.Resources>
+        <ResourceDictionary>
+            <Color x:Key="NxBase">#05080D</Color>
+            <SolidColorBrush x:Key="NxTealBrush" Color="#2FE0D4"/>
+            <SolidColorBrush x:Key="NxTealDimBrush" Color="#1A8E97"/>
+            <SolidColorBrush x:Key="NxTextBrush" Color="#EAF4F7"/>
+            <SolidColorBrush x:Key="NxTextSecondaryBrush" Color="#9DB3BF"/>
+            <SolidColorBrush x:Key="NxTextMutedBrush" Color="#62798A"/>
+            <SolidColorBrush x:Key="NxOnlineBrush" Color="#3DDC84"/>
+            <SolidColorBrush x:Key="NxOfflineBrush" Color="#FF5A5F"/>
+            <SolidColorBrush x:Key="NxGlassBrush" Color="#B80B1520"/>
+            <SolidColorBrush x:Key="NxGlassBorderBrush" Color="#24424F"/>
+
+            <!-- Glass inputs with a teal focus ring, in place of Fluent's defaults. -->
+            <SolidColorBrush x:Key="TextControlBackground" Color="#990B1520"/>
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#CC0E1B28"/>
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#E00B1520"/>
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#24424F"/>
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#1A8E97"/>
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#2FE0D4"/>
+            <SolidColorBrush x:Key="TextControlForeground" Color="#EAF4F7"/>
+            <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#EAF4F7"/>
+            <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#EAF4F7"/>
+            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#62798A"/>
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#62798A"/>
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#62798A"/>
+            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+
+            <!-- Menus (the game-path browse menu) on the same glass. -->
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F20B1520"/>
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#24424F"/>
+            <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#262FE0D4"/>
+            <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#402FE0D4"/>
+            <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#EAF4F7"/>
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="#EAF4F7"/>
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="#EAF4F7"/>
+
+            <StreamGeometry x:Key="NxIconPlay">M 6,3.5 L 19.5,12 L 6,20.5 Z</StreamGeometry>
+            <StreamGeometry x:Key="NxIconGear">M19.14,12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49,0,0,0,.12-.61l-1.92-3.32a.49.49,0,0,0-.59-.22l-2.39.96a7,7,0,0,0-1.62-.94l-.36-2.54A.48.48,0,0,0,13.92,2H10.08a.47.47,0,0,0-.47.41l-.36,2.54a7.3,7.3,0,0,0-1.62.94l-2.39-.96a.48.48,0,0,0-.59.22L2.74,8.47a.47.47,0,0,0,.12.61l2.03,1.58c-.05.3-.09.63-.09.94s.02.64.07.94L2.84,14.12a.49.49,0,0,0-.12.61l1.92,3.32a.49.49,0,0,0,.59.22l2.39-.96a7,7,0,0,0,1.62.94l.36,2.54a.49.49,0,0,0,.48.41h3.84a.47.47,0,0,0,.47-.41l.36-2.54a7,7,0,0,0,1.62-.94l2.39.96a.48.48,0,0,0,.59-.22l1.92-3.32a.47.47,0,0,0-.12-.61ZM12,15.6A3.6,3.6,0,1,1,15.6,12,3.61,3.61,0,0,1,12,15.6Z</StreamGeometry>
+            <StreamGeometry x:Key="NxIconFolder">M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z</StreamGeometry>
+            <StreamGeometry x:Key="NxIconSearch">M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z</StreamGeometry>
+            <StreamGeometry x:Key="NxIconMinimize">M 0,0 L 12,0 L 12,2 L 0,2 Z</StreamGeometry>
+            <StreamGeometry x:Key="NxIconClose">M 6,6 L 18,18 M 18,6 L 6,18</StreamGeometry>
+
+            <!-- The big orange PLAY button, after the client's own login-screen sprites. -->
+            <ControlTheme x:Key="NxPlayButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Foreground" Value="White"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Panel>
+                            <Border Name="Glow" CornerRadius="14" BoxShadow="0 6 30 0 #70FF8A12"/>
+                            <Border Name="Root" CornerRadius="14" BorderThickness="1" BorderBrush="#FFD68A">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                        <GradientStop Offset="0" Color="#FFC24F"/>
+                                        <GradientStop Offset="0.55" Color="#FF951A"/>
+                                        <GradientStop Offset="1" Color="#E36300"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Panel>
+                                    <Border Height="26" VerticalAlignment="Top" Margin="2,2,2,0" CornerRadius="12,12,4,4">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                                <GradientStop Offset="0" Color="#70FFFFFF"/>
+                                                <GradientStop Offset="1" Color="#00FFFFFF"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <ContentPresenter Name="PART_ContentPresenter"
+                                                      Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Panel>
+                            </Border>
+                        </Panel>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover /template/ Border#Glow">
+                    <Setter Property="BoxShadow" Value="0 6 44 6 #A0FF9A2E"/>
+                </Style>
+                <Style Selector="^:pointerover /template/ Border#Root">
+                    <Setter Property="BorderBrush" Value="#FFF0C0"/>
+                </Style>
+                <Style Selector="^:pressed /template/ Border#Root">
+                    <Setter Property="RenderTransform" Value="scale(0.98)"/>
+                </Style>
+                <Style Selector="^:disabled /template/ Panel">
+                    <Setter Property="Opacity" Value="0.55"/>
+                </Style>
+            </ControlTheme>
+
+            <!-- Top navigation tab: text with a teal underline when active. -->
+            <ControlTheme x:Key="NxTab" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Background="Transparent" Padding="14,0">
+                            <Panel>
+                                <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                                  Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                                <Border Name="Underline" Height="2" CornerRadius="1" VerticalAlignment="Bottom"
+                                        Margin="0,0,0,12" Background="{StaticResource NxTealBrush}" Opacity="0"
+                                        BoxShadow="0 0 8 0 #802FE0D4"/>
+                            </Panel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Foreground" Value="{StaticResource NxTextBrush}"/>
+                </Style>
+                <Style Selector="^.active">
+                    <Setter Property="Foreground" Value="{StaticResource NxTextBrush}"/>
+                </Style>
+                <Style Selector="^.active /template/ Border#Underline">
+                    <Setter Property="Opacity" Value="1"/>
+                </Style>
+                <Style Selector="^:disabled">
+                    <Setter Property="Foreground" Value="{StaticResource NxTextMutedBrush}"/>
+                    <Setter Property="Cursor" Value="Arrow"/>
+                </Style>
+            </ControlTheme>
+
+            <!-- Glass button: settings, sign in and other secondary actions. -->
+            <ControlTheme x:Key="NxGlassButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+                <Setter Property="Background" Value="{StaticResource NxGlassBrush}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource NxGlassBorderBrush}"/>
+                <Setter Property="Padding" Value="12,6"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Foreground" Value="{StaticResource NxTextBrush}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource NxTealDimBrush}"/>
+                </Style>
+                <Style Selector="^:pressed /template/ Border#Root">
+                    <Setter Property="RenderTransform" Value="scale(0.97)"/>
+                </Style>
+            </ControlTheme>
+
+            <!-- Sign in with Google / Sign up with Google, to Google's branding guidelines
+                 (developers.google.com/identity/branding-guidelines, Android + Web, dark theme, rectangular):
+                 40 high, corner radius 4, fill #131314, 1px inside stroke #8E918F, 12 left and right padding (the stroke
+                 counts, so 11 inside it), 20 x 20 "G", 10 between the "G" and the text, Roboto Medium 14/20 in #E3E3E3.
+                 The page names Google Sans Medium; Roboto Medium is the font this project uses for it. -->
+            <ControlTheme x:Key="NxGoogleButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Height" Value="40"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="Background" Value="#131314"/>
+                <Setter Property="BorderBrush" Value="#8E918F"/>
+                <Setter Property="Foreground" Value="#E3E3E3"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="4" Padding="11,0">
+                            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <views:GoogleGlyph/>
+                                <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  FontFamily="avares://NexusAscension.Launcher/Assets/Fonts#Roboto"
+                                                  FontSize="14" FontWeight="Medium" LineHeight="20" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover /template/ Border#Root">
+                    <Setter Property="Background" Value="#242425"/>
+                </Style>
+                <Style Selector="^:pressed /template/ Border#Root">
+                    <Setter Property="Background" Value="#2D2D2E"/>
+                </Style>
+                <Style Selector="^:disabled">
+                    <Setter Property="Opacity" Value="0.38"/>
+                </Style>
+            </ControlTheme>
+
+            <!-- Window caption buttons for the custom title bar. -->
+            <ControlTheme x:Key="NxCaptionButton" TargetType="Button">
+                <Setter Property="Width" Value="40"/>
+                <Setter Property="Height" Value="32"/>
+                <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Background="{TemplateBinding Background}" CornerRadius="8">
+                            <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Background" Value="#1AFFFFFF"/>
+                    <Setter Property="Foreground" Value="{StaticResource NxTextBrush}"/>
+                </Style>
+                <Style Selector="^.close:pointerover">
+                    <Setter Property="Background" Value="#D9363E"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Style>
+            </ControlTheme>
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <Style Selector="TextBlock.overline">
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="LetterSpacing" Value="2.5"/>
+        <Setter Property="Foreground" Value="{StaticResource NxTealBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.caption">
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="LetterSpacing" Value="1.5"/>
+        <Setter Property="Foreground" Value="{StaticResource NxTextMutedBrush}"/>
+    </Style>
+    <Style Selector="Border.glass">
+        <Setter Property="Background" Value="{StaticResource NxGlassBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource NxGlassBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="14"/>
+    </Style>
+    <Style Selector="TextBox.nx">
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="MinHeight" Value="42"/>
+        <Setter Property="Padding" Value="12,10"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SelectionBrush" Value="#662FE0D4"/>
+        <Setter Property="CaretBrush" Value="{StaticResource NxTealBrush}"/>
+    </Style>
+    <Style Selector="ComboBox.nx">
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Background" Value="#990B1520"/>
+        <Setter Property="BorderBrush" Value="#24424F"/>
+        <Setter Property="Foreground" Value="#EAF4F7"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.pill">
+        <Setter Property="Background" Value="#990B1520"/>
+        <Setter Property="BorderBrush" Value="{StaticResource NxGlassBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="999"/>
+        <Setter Property="Padding" Value="10,4"/>
+    </Style>
+</Styles>

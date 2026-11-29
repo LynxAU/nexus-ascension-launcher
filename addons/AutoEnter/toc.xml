@@ -1,0 +1,3 @@
+<Addon Name="AutoEnter" Version="1">
+    <Script Name="AutoEnter.lua" />
+</Addon>
