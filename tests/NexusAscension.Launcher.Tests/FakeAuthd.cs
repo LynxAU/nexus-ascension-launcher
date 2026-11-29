@@ -33,6 +33,8 @@ public sealed class FakeAuthd : IDisposable
     public ConcurrentQueue<(string Path, string Body)> Requests { get; } = new();
     public TimeSpan Delay { get; set; } = TimeSpan.Zero;
     public string? LockedAccount { get; set; }
+    /// <summary>An account that signs in but may not enter the game (authd [game_access]): launch answers 403 closed_testing.</summary>
+    public string? ClosedTestingAccount { get; set; }
     public int? RateLimitSeconds { get; set; }
     public bool RedirectEverything { get; set; }
     public IReadOnlyDictionary<string, Device> Devices => _devices;
@@ -236,6 +238,11 @@ public sealed class FakeAuthd : IDisposable
         if (d.Revoked || d.Expired)
         {
             Reply(ctx, 401, d.Revoked ? "{\"error\":\"device_revoked\"}" : "{\"error\":\"device_expired\"}");
+            return;
+        }
+        if (string.Equals(d.Account, ClosedTestingAccount, StringComparison.OrdinalIgnoreCase))
+        {
+            Reply(ctx, 403, "{\"error\":\"closed_testing\"}");
             return;
         }
         Reply(ctx, 200, JsonSerializer.Serialize(new Dictionary<string, object>

@@ -177,6 +177,7 @@ public sealed class AscensionAuthClient : IDisposable
         "bad_credentials" => BadCredentials,
         "locked" => "This account is locked or not confirmed yet.",
         "closed" => "This account is closed.",
+        "closed_testing" => "Your account is ready, but the game is in closed testing and isn't open to play yet. Follow our Discord for news.",
         "rate_limited" => err.RetrySeconds is > 0
             ? $"Too many attempts; try again in {err.RetrySeconds} s."
             : "Too many attempts; try again later.",

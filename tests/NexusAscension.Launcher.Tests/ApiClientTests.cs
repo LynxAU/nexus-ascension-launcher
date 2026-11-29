@@ -107,6 +107,20 @@ public class ApiClientTests
     }
 
     [Fact]
+    public async Task Closed_Testing_Signs_In_But_Does_Not_Launch()
+    {
+        using var srv = Server();
+        srv.ClosedTestingAccount = "Probe_One";
+        using var api = new AscensionAuthClient(new Uri(srv.Url));
+        var signIn = await api.SignInAsync("Probe_One", Pw, "t");
+        Assert.True(signIn.Success, signIn.Error);
+        var launch = await api.RequestLaunchAsync(signIn.Value!.DeviceId, signIn.Value.DeviceSecret);
+        Assert.False(launch.Success);
+        Assert.False(launch.Revoked, "the device is fine; only the game is closed");
+        Assert.Equal("Your account is ready, but the game is in closed testing and isn't open to play yet. Follow our Discord for news.", launch.Error);
+    }
+
+    [Fact]
     public async Task Unreachable_Server()
     {
         using var api = new AscensionAuthClient(new Uri($"http://127.0.0.1:{FakeAuthd.FreePort()}/"), TimeSpan.FromSeconds(3));
