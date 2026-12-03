@@ -94,6 +94,8 @@
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
+            <!-- Soft dim layer on sub-tabs so long patch notes / tracker text stays crisp. -->
+            <Border Background="#BD05080D" IsVisible="{Binding IsSubTab}" IsHitTestVisible="False"/>
 
             <!-- ══════════ CONTENT ══════════ -->
             <Grid RowDefinitions="60,*,116">
@@ -111,8 +113,14 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="30,0,0,0">
-                        <Button Theme="{StaticResource NxTab}" Classes="active" Content="PLAY"/>
-                        <Button Theme="{StaticResource NxTab}" Content="NEWS" IsEnabled="False"/>
+                        <Button Theme="{StaticResource NxTab}" Classes.active="{Binding IsPlayTab}" Content="PLAY"
+                                Command="{Binding SelectTabCommand}" CommandParameter="play"/>
+                        <Button Theme="{StaticResource NxTab}" Classes.active="{Binding IsUpdatesTab}" Content="PATCH NOTES"
+                                Command="{Binding SelectTabCommand}" CommandParameter="updates"/>
+                        <Button Theme="{StaticResource NxTab}" Classes.active="{Binding IsMilestonesTab}" Content="MILESTONES"
+                                Command="{Binding SelectTabCommand}" CommandParameter="milestones"/>
+                        <Button Theme="{StaticResource NxTab}" Classes.active="{Binding IsProgressTab}" Content="PROGRESS"
+                                Command="{Binding SelectTabCommand}" CommandParameter="progress"/>
                         <Button Theme="{StaticResource NxTab}" Content="SETTINGS" Command="{Binding OpenSettingsCommand}"/>
                     </StackPanel>
 
@@ -150,18 +158,18 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Body: hero on the left, news on the right. -->
-                <Grid Grid.Row="1" ColumnDefinitions="*,344">
-                    <StackPanel VerticalAlignment="Bottom" Margin="56,0,24,24" Spacing="12">
+                <!-- ══════════ TAB 1: PLAY ══════════ -->
+                <Grid Grid.Row="1" ColumnDefinitions="*,360" IsVisible="{Binding IsPlayTab}">
+                    <StackPanel VerticalAlignment="Bottom" Margin="56,0,24,20" Spacing="11">
                         <TextBlock Classes="overline" Text="NEXUS ASCENSION"/>
-                        <Image Source="/Assets/Brand/wildstar-logo.webp" Width="470" HorizontalAlignment="Left"/>
+                        <Image Source="/Assets/Brand/wildstar-logo.webp" Width="455" HorizontalAlignment="Left"/>
                         <TextBlock Text="Your adventure on Nexus continues." FontSize="17" Foreground="#CFE3EA"/>
                         <Border Classes="notice" HorizontalAlignment="Left"
                                 IsVisible="{Binding ServerNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                             <TextBlock Text="{Binding ServerNotice}" FontSize="12" TextWrapping="Wrap" MaxWidth="520"
                                        Foreground="#FFE2B8"/>
                         </Border>
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                             <Border Classes="pill">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <Ellipse Classes="realmDot" Classes.online="{Binding RealmOnline}"
@@ -175,46 +183,440 @@
                                            Foreground="{StaticResource NxTextSecondaryBrush}"/>
                             </Border>
                         </StackPanel>
+
+                        <!-- Clickable Phase 1 progress summary card (jumps to PROGRESS tab). -->
+                        <Border Classes="glass newsCard link" Padding="14,10" MaxWidth="520" HorizontalAlignment="Left"
+                                IsVisible="{Binding HasPhase1}" Tapped="OnPlayProgressTapped"
+                                ToolTip.Tip="Open the Phase 1 (levels 1–20) tracker">
+                            <StackPanel Spacing="7">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Classes="caption" Text="PHASE 1 TRACKER" Foreground="{StaticResource NxTealBrush}"/>
+                                        <TextBlock Text="{Binding Phase1PercentText}" FontSize="12" FontWeight="Bold"
+                                                   Foreground="{StaticResource NxTextBrush}"/>
+                                        <TextBlock Text="{Binding Phase1UpdatedText}" FontSize="11"
+                                                   Foreground="{StaticResource NxTextMutedBrush}"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="View tracker →" FontSize="11" FontWeight="SemiBold" Margin="20,0,0,0"
+                                               Foreground="{StaticResource NxTealDimBrush}" VerticalAlignment="Center"/>
+                                </Grid>
+                                <ProgressBar Classes="nx" Minimum="0" Maximum="100" Value="{Binding Phase1DoneRatio}" Height="5"/>
+                                <ItemsControl ItemsSource="{Binding Phase1Groups}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="16"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="vm:Phase1GroupVm">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <TextBlock Text="{Binding Label}" FontSize="11.5"
+                                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                                <TextBlock Text="{Binding RatioText}" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource NxTealBrush}"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
-                    <DockPanel Grid.Column="1" Margin="0,16,28,20">
-                        <TextBlock DockPanel.Dock="Top" Classes="overline" Text="LATEST FROM THE NEXUS" Margin="4,0,0,12"/>
+                    <DockPanel Grid.Column="1" Margin="0,12,28,16">
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="4,0,0,10">
+                            <TextBlock Classes="overline" Text="LATEST FROM THE NEXUS" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" Theme="{StaticResource NxFilterPill}" Padding="9,3"
+                                    Content="ALL UPDATES →" IsVisible="{Binding HasPatchNotes}"
+                                    Command="{Binding SelectTabCommand}" CommandParameter="updates"/>
+                        </Grid>
                         <Panel>
-                        <Border Classes="glass" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding !HasNews}">
-                            <TextBlock Text="{Binding NewsEmptyText}" FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{StaticResource NxTextSecondaryBrush}"/>
-                        </Border>
-                        <ItemsControl ItemsSource="{Binding News}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Spacing="10"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="vm:NewsItem">
-                                    <Border Classes="glass newsCard" Classes.link="{Binding HasUrl}" Padding="10"
-                                            Tapped="OnNewsTapped">
-                                        <Grid ColumnDefinitions="76,*">
-                                            <Border Width="76" Height="76" CornerRadius="10" ClipToBounds="True">
-                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                            <Border Classes="glass" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding !HasNews}">
+                                <TextBlock Text="{Binding NewsEmptyText}" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                            </Border>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding News}" Margin="0,0,4,0">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="9"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="vm:NewsItem">
+                                            <Border Classes="glass newsCard" Classes.link="{Binding HasUrl}" Padding="9"
+                                                    Tapped="OnNewsTapped">
+                                                <Grid ColumnDefinitions="68,*">
+                                                    <Border Width="68" Height="68" CornerRadius="10" ClipToBounds="True">
+                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Margin="11,0,2,0" Spacing="2">
+                                                        <TextBlock Classes="caption" Text="{Binding Meta}"
+                                                                   Foreground="{StaticResource NxTealDimBrush}"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource NxTextBrush}"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Summary}" FontSize="11.5" TextWrapping="Wrap"
+                                                                   MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                                    </StackPanel>
+                                                </Grid>
                                             </Border>
-                                            <StackPanel Grid.Column="1" Margin="12,1,2,0" Spacing="3">
-                                                <TextBlock Classes="caption" Text="{Binding Meta}"
-                                                           Foreground="{StaticResource NxTealDimBrush}"/>
-                                                <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource NxTextBrush}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding Summary}" FontSize="11.5" TextWrapping="Wrap" MaxLines="2"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
                         </Panel>
                     </DockPanel>
                 </Grid>
+
+                <!-- ══════════ TAB 2: PATCH NOTES ══════════ -->
+                <Grid Grid.Row="1" Margin="28,10,28,16" IsVisible="{Binding IsUpdatesTab}">
+                    <Border Classes="glass" Padding="24" VerticalAlignment="Top" IsVisible="{Binding !HasPatchNotes}">
+                        <TextBlock Text="{Binding NewsEmptyText}" FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                    </Border>
+                    <Grid ColumnDefinitions="320,14,*" IsVisible="{Binding HasPatchNotes}">
+                        <Border Grid.Column="0" Classes="glass" Padding="12">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Classes="overline" Text="RELEASES" Margin="6,2,0,10"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl ItemsSource="{Binding PatchNotes}" Margin="0,0,4,0">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Spacing="8"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="vm:PatchNoteItem">
+                                                <Border Classes="glass newsCard link" Classes.selected="{Binding IsSelected}"
+                                                        Padding="12,10" Tapped="OnPatchNoteTapped">
+                                                    <StackPanel Spacing="4">
+                                                        <Grid ColumnDefinitions="*,Auto">
+                                                            <TextBlock Classes="caption" Text="{Binding Version}"
+                                                                       Foreground="{StaticResource NxTealBrush}"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding DateText}" FontSize="10.5"
+                                                                       Foreground="{StaticResource NxTextMutedBrush}"/>
+                                                        </Grid>
+                                                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource NxTextBrush}" TextWrapping="Wrap"
+                                                                   MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding CountsText}" FontSize="11"
+                                                                   Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Classes="glass" Padding="22,18"
+                                IsVisible="{Binding SelectedPatchNote, Converter={x:Static ObjectConverters.IsNotNull}}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Spacing="14" Margin="0,0,8,0">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border Classes="pill" BorderBrush="{StaticResource NxTealDimBrush}">
+                                                <TextBlock Text="{Binding SelectedPatchNote.Version}" FontSize="11.5"
+                                                           FontWeight="SemiBold" Foreground="{StaticResource NxTealBrush}"/>
+                                            </Border>
+                                            <Border Classes="pill">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Ellipse Width="7" Height="7" Fill="{Binding SelectedPatchNote.StatusColor}"
+                                                             VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding SelectedPatchNote.StatusText}" FontSize="10.5"
+                                                               FontWeight="SemiBold" Foreground="{StaticResource NxTextBrush}"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock Text="{Binding SelectedPatchNote.DateText}" FontSize="12"
+                                                       Foreground="{StaticResource NxTextMutedBrush}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Theme="{StaticResource NxFilterPill}" Content="Open on website ↗"
+                                                IsVisible="{Binding SelectedPatchNote.HasUrl}"
+                                                Command="{Binding OpenExternalUrlCommand}"
+                                                CommandParameter="{Binding SelectedPatchNote.Url}"/>
+                                    </Grid>
+
+                                    <TextBlock Text="{Binding SelectedPatchNote.Title}" FontSize="22" FontWeight="Bold"
+                                               Foreground="{StaticResource NxTextBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding SelectedPatchNote.Summary}" FontSize="13.5" LineHeight="20"
+                                               Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"/>
+
+                                    <StackPanel Spacing="6" IsVisible="{Binding SelectedPatchNote.HasNew}">
+                                        <TextBlock Classes="overline" Text="NEW" Margin="0,4,0,2"/>
+                                        <ItemsControl ItemsSource="{Binding SelectedPatchNote.NewItems}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel Spacing="6"/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Grid ColumnDefinitions="14,*">
+                                                        <Ellipse Width="5" Height="5" Fill="{StaticResource NxTealBrush}"
+                                                                 VerticalAlignment="Top" Margin="0,7,0,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding}" FontSize="13" LineHeight="19"
+                                                                   Foreground="{StaticResource NxTextBrush}" TextWrapping="Wrap"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="6" IsVisible="{Binding SelectedPatchNote.HasFixed}">
+                                        <TextBlock Classes="overline" Text="FIXED" Foreground="{StaticResource NxOnlineBrush}"
+                                                   Margin="0,4,0,2"/>
+                                        <ItemsControl ItemsSource="{Binding SelectedPatchNote.FixedItems}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel Spacing="6"/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Grid ColumnDefinitions="14,*">
+                                                        <Ellipse Width="5" Height="5" Fill="{StaticResource NxOnlineBrush}"
+                                                                 VerticalAlignment="Top" Margin="0,7,0,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding}" FontSize="13" LineHeight="19"
+                                                                   Foreground="{StaticResource NxTextBrush}" TextWrapping="Wrap"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="6" IsVisible="{Binding SelectedPatchNote.HasChanged}">
+                                        <TextBlock Classes="overline" Text="NOTES &amp; KNOWN ISSUES" Foreground="#FF9F1C"
+                                                   Margin="0,4,0,2"/>
+                                        <ItemsControl ItemsSource="{Binding SelectedPatchNote.ChangedItems}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel Spacing="6"/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Grid ColumnDefinitions="14,*">
+                                                        <Ellipse Width="5" Height="5" Fill="#FF9F1C"
+                                                                 VerticalAlignment="Top" Margin="0,7,0,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding}" FontSize="13" LineHeight="19"
+                                                                   Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- ══════════ TAB 3: MILESTONES ══════════ -->
+                <DockPanel Grid.Row="1" Margin="28,10,28,16" IsVisible="{Binding IsMilestonesTab}">
+                    <Border DockPanel.Dock="Top" Classes="glass" Padding="18,12" Margin="0,0,0,12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Classes="overline" Text="ENGINE MILESTONES"/>
+                                <TextBlock Text="{Binding MilestoneCountText}" FontSize="12.5"
+                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsMilestoneAll}"
+                                        Content="All" Command="{Binding SetMilestoneFilterCommand}" CommandParameter="all"/>
+                                <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsMilestoneClient}"
+                                        Content="Real game client" Command="{Binding SetMilestoneFilterCommand}" CommandParameter="client"/>
+                                <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsMilestoneBots}"
+                                        Content="Test players" Command="{Binding SetMilestoneFilterCommand}" CommandParameter="bots"/>
+                                <Button Theme="{StaticResource NxFilterPill}" Content="Open on website ↗"
+                                        Command="{Binding OpenExternalUrlCommand}"
+                                        CommandParameter="https://nexusascension.com/milestones"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Panel>
+                        <Border Classes="glass" Padding="24" VerticalAlignment="Top" IsVisible="{Binding !HasMilestones}">
+                            <TextBlock Text="{Binding NewsEmptyText}" FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                        </Border>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      IsVisible="{Binding HasMilestones}">
+                            <ItemsControl ItemsSource="{Binding FilteredMilestoneDays}" Margin="0,0,6,0">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Spacing="12"/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:MilestoneDayGroup">
+                                        <Border Classes="glass" Padding="18,14">
+                                            <StackPanel Spacing="10">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock Text="{Binding Date}" FontSize="16" FontWeight="Bold"
+                                                               Foreground="{StaticResource NxTextBrush}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding CountText}" FontSize="11.5"
+                                                               Foreground="{StaticResource NxTealDimBrush}" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <Border Height="1" Background="{StaticResource NxGlassBorderBrush}"/>
+                                                <ItemsControl ItemsSource="{Binding Items}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><StackPanel Spacing="10"/></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="vm:MilestoneEntryItem">
+                                                            <StackPanel Spacing="3">
+                                                                <Grid ColumnDefinitions="*,Auto">
+                                                                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                                               Foreground="{StaticResource NxTextBrush}" TextWrapping="Wrap"/>
+                                                                    <Border Grid.Column="1" CornerRadius="999" Padding="9,2" Margin="10,0,0,0"
+                                                                            BorderThickness="1" VerticalAlignment="Top"
+                                                                            IsVisible="{Binding HasBadge}"
+                                                                            Background="{Binding BadgeBackground}"
+                                                                            BorderBrush="{Binding BadgeBorder}">
+                                                                        <TextBlock Text="{Binding BadgeText}" FontSize="9.5" FontWeight="SemiBold"
+                                                                                   LetterSpacing="0.8" Foreground="{Binding BadgeForeground}"/>
+                                                                    </Border>
+                                                                </Grid>
+                                                                <TextBlock Text="{Binding Summary}" FontSize="12.5" LineHeight="18"
+                                                                           Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
+                </DockPanel>
+
+                <!-- ══════════ TAB 4: PROGRESS (PHASE 1 TRACKER) ══════════ -->
+                <DockPanel Grid.Row="1" Margin="28,10,28,16" IsVisible="{Binding IsProgressTab}">
+                    <Border DockPanel.Dock="Top" Classes="glass" Padding="18,14" Margin="0,0,0,12">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <TextBlock Classes="overline" Text="PHASE 1 TRACKER (LEVELS 1–20)"/>
+                                    <TextBlock Text="{Binding Phase1SummaryText}" FontSize="12.5"
+                                               Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                    <TextBlock Text="{Binding Phase1UpdatedText}" FontSize="11.5"
+                                               Foreground="{StaticResource NxTextMutedBrush}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Phase1PercentText}" FontSize="15" FontWeight="Bold"
+                                               Foreground="{StaticResource NxTealBrush}" VerticalAlignment="Center"/>
+                                    <Button Theme="{StaticResource NxFilterPill}" Content="Open on website ↗"
+                                            IsVisible="{Binding HasPhase1Url}"
+                                            Command="{Binding OpenExternalUrlCommand}"
+                                            CommandParameter="{Binding Phase1Url}"/>
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar Classes="nx" Minimum="0" Maximum="100" Value="{Binding Phase1DoneRatio}" Height="6"/>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <ItemsControl ItemsSource="{Binding Phase1Groups}" VerticalAlignment="Center">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="10"/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="vm:Phase1GroupVm">
+                                            <Border Classes="pill" Padding="10,4">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource NxTextBrush}"/>
+                                                    <TextBlock Text="{Binding DetailText}" FontSize="11"
+                                                               Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsProgressAll}"
+                                            Content="All" Command="{Binding SetProgressFilterCommand}" CommandParameter="all"/>
+                                    <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsProgressDone}"
+                                            Content="Done" Command="{Binding SetProgressFilterCommand}" CommandParameter="done"/>
+                                    <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsProgressInProgress}"
+                                            Content="In progress" Command="{Binding SetProgressFilterCommand}" CommandParameter="progress"/>
+                                    <Button Theme="{StaticResource NxFilterPill}" Classes.active="{Binding IsProgressTodo}"
+                                            Content="To do" Command="{Binding SetProgressFilterCommand}" CommandParameter="todo"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Panel>
+                        <Border Classes="glass" Padding="24" VerticalAlignment="Top" IsVisible="{Binding !HasPhase1}">
+                            <TextBlock Text="{Binding NewsEmptyText}" FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                        </Border>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      IsVisible="{Binding HasPhase1}">
+                            <ItemsControl ItemsSource="{Binding FilteredPhase1Sections}" Margin="0,0,6,0">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Spacing="12"/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:Phase1SectionVm">
+                                        <Border Classes="glass" Padding="18,14">
+                                            <StackPanel Spacing="10">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Bold"
+                                                               Foreground="{StaticResource NxTextBrush}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding CountText}" FontSize="11.5"
+                                                               FontWeight="SemiBold" Foreground="{StaticResource NxTealBrush}"
+                                                               VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <Border Height="1" Background="{StaticResource NxGlassBorderBrush}"/>
+                                                <ItemsControl ItemsSource="{Binding Items}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><StackPanel Spacing="10"/></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="vm:Phase1RowVm">
+                                                            <Border Background="#66070E16" BorderBrush="#1A2E3A"
+                                                                    BorderThickness="1" CornerRadius="10" Padding="12,10">
+                                                                <StackPanel Spacing="5">
+                                                                    <Grid ColumnDefinitions="*,Auto">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
+                                                                                       Foreground="{StaticResource NxTextBrush}"/>
+                                                                            <TextBlock Text="{Binding Sub}" FontSize="12"
+                                                                                       Foreground="{StaticResource NxTextMutedBrush}"
+                                                                                       IsVisible="{Binding HasSub}" VerticalAlignment="Center"/>
+                                                                        </StackPanel>
+                                                                        <Border Grid.Column="1" CornerRadius="999" Padding="9,2"
+                                                                                BorderThickness="1"
+                                                                                Background="{Binding StatusBackground}"
+                                                                                BorderBrush="{Binding StatusBorder}">
+                                                                            <TextBlock Text="{Binding StatusLabel}" FontSize="9.5"
+                                                                                       FontWeight="SemiBold" LetterSpacing="0.8"
+                                                                                       Foreground="{Binding StatusForeground}"/>
+                                                                        </Border>
+                                                                    </Grid>
+                                                                    <StackPanel Orientation="Horizontal" Spacing="10"
+                                                                                IsVisible="{Binding HasQuests}">
+                                                                        <ProgressBar Classes="nx" Minimum="0" Maximum="100"
+                                                                                     Value="{Binding QuestPercent}" Width="140" Height="5"
+                                                                                     VerticalAlignment="Center"/>
+                                                                        <TextBlock Text="{Binding QuestText}" FontSize="11.5" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource NxTealBrush}"
+                                                                                   VerticalAlignment="Center"/>
+                                                                        <TextBlock Text="{Binding QuestLabel}" FontSize="11.5"
+                                                                                   Foreground="{StaticResource NxTextMutedBrush}"
+                                                                                   IsVisible="{Binding HasQuestLabel}"
+                                                                                   VerticalAlignment="Center"
+                                                                                   TextTrimming="CharacterEllipsis"/>
+                                                                    </StackPanel>
+                                                                    <TextBlock Text="{Binding Fact}" FontSize="12" LineHeight="17"
+                                                                               Foreground="{StaticResource NxTextSecondaryBrush}"
+                                                                               TextWrapping="Wrap" IsVisible="{Binding HasFact}"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
+                </DockPanel>
 
                 <!-- Launch bar: service health, status line, settings and PLAY. -->
                 <Border Grid.Row="2" Classes="glass" CornerRadius="18" Margin="28,0,28,24" Padding="22,0,14,0">
@@ -243,6 +645,9 @@
                             <TextBlock Text="{Binding PlayStatus}" FontSize="11.5" MaxWidth="600" HorizontalAlignment="Left"
                                        TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                        Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                            <TextBlock Text="{Binding UpdateStatus}" IsVisible="{Binding HasUpdateStatus}" FontSize="11" MaxWidth="600"
+                                       HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource NxTextMutedBrush}"/>
                         </StackPanel>
 
                         <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Width="56" Height="56" Padding="0"
@@ -304,6 +709,10 @@
         </Style>
         <Style Selector="Border.newsCard.link">
             <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Border.newsCard.selected">
+            <Setter Property="BorderBrush" Value="{StaticResource NxTealBrush}"/>
+            <Setter Property="Background" Value="#D6102232"/>
         </Style>
         <Style Selector="Border.notice">
             <Setter Property="Background" Value="#33FF9F1C"/>

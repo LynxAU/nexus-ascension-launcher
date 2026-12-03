@@ -22,6 +22,7 @@ public partial class MainViewModel : ObservableObject
     AccountService _account;
     ServerStatusService _status;
     readonly GameLauncherService _launcher;
+    readonly CancellationTokenSource _updateCts = new();
 
     public ObservableCollection<ServiceStatusRow> Services { get; } = [];
 
@@ -80,9 +81,11 @@ public partial class MainViewModel : ObservableObject
         else if (_profile.Problem() is { } problem)
             notice = problem;
 
-        // New machines (or fresh game installs) get the addons without waiting for Play.
+        // New machines (or fresh game installs) get repaired timestamps + addons without waiting for Play.
+        var repair = _launcher.RepairClientTimestamps();
         var addons = _launcher.DeployAddons();
-        PlayStatus = notice ?? _launcher.InstallProblem ?? addons.Warning ?? "Ready.";
+        PlayStatus = notice ?? _launcher.InstallProblem ?? repair.Warning ?? addons.Warning
+            ?? (repair.Repaired > 0 ? $"Repaired {repair.Repaired} client file timestamps. Ready." : "Ready.");
         RestoreSignIn();
     }
 
@@ -146,8 +149,10 @@ public partial class MainViewModel : ObservableObject
                 _ = RefreshFeed();
             }
         }
+        var repair = _launcher.RepairClientTimestamps();
         var addons = _launcher.DeployAddons();
-        PlayStatus = _profile.Problem() ?? _launcher.InstallProblem ?? addons.Warning ?? "Settings saved. Ready to play.";
+        PlayStatus = _profile.Problem() ?? _launcher.InstallProblem ?? repair.Warning ?? addons.Warning
+            ?? (repair.Repaired > 0 ? $"Settings saved — repaired {repair.Repaired} client timestamps." : "Settings saved. Ready to play.");
     }
 
     [RelayCommand]

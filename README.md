@@ -40,6 +40,20 @@ port 23180; the game client's own sign-in, login and realm connections on 6600, 
 with Sign in with Google available. `config.json` can add a server under `Profiles` (same field names as
 `ServerProfile` in `src/NexusAscension.Launcher.Core/ServerProfiles.cs`); a server's sign-in address must be https.
 
+## Updates
+
+From 0.8.1 the launcher checks for a newer version at start, in the background. The latest release of
+`LynxAU/nexus-ascension-launcher` must carry `release.json` and `release.json.sig` (ECDSA P-256 / SHA-256, DER, made
+with the maintainers' private key; the public key is `UpdateTrust.PublicKeyPem`). The signature is checked before the
+manifest is read; a release without those two files is not an update. A newer version's zip for this platform is
+downloaded from GitHub only (https, redirects only to github.com / githubusercontent.com), checked against the manifest's
+size and SHA-256, unpacked into `.update-<version>/` beside the exe (no path may leave that folder; 1 GB cap) and swapped in:
+Windows renames the running exe to `<exe>.old`; Linux renames the new launcher and shim over the old ones; `addons/` is
+replaced (old one to `addons.old`). Leftovers are deleted at the next start. The swap waits until the game this launcher
+started has closed and no Play is in progress. Any failure shows a short note and leaves the launcher as it was.
+Turn it off with `--no-update` or `"AutoUpdate": false` in `config.json`. `tools/release.sh <tag> <key.pem>` signs a
+release that CI has built and prints the upload command.
+
 ## Files
 
 The launcher's folder is `%APPDATA%\NexusAscension` on Windows and `~/.config/NexusAscension` on Linux

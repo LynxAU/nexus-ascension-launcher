@@ -6,7 +6,7 @@ namespace NexusAscension.Launcher;
 sealed class Program
 {
     /// <summary>
-    ///   NexusAscension.Launcher [--profile &lt;id&gt;]
+    ///   NexusAscension.Launcher [--profile &lt;id&gt;] [--no-update]
     /// --profile picks a server profile (public, local, or one from config.json) for this run only; Settings saves a
     /// choice for good.
     /// </summary>
@@ -38,6 +38,9 @@ public static class StartupOptions
     /// <summary>The server profile id from <c>--profile</c>, or null.</summary>
     public static string? Profile { get; private set; }
 
+    /// <summary><c>--no-update</c>: don't check for a launcher update this run.</summary>
+    public static bool NoUpdate { get; private set; }
+
     /// <summary>Null on success; otherwise the usage error.</summary>
     public static string? Parse(string[] args)
     {
@@ -48,8 +51,10 @@ public static class StartupOptions
                 Profile = a["--profile=".Length..];
             else if (a == "--profile" && i + 1 < args.Length)
                 Profile = args[++i];
+            else if (a == "--no-update")
+                NoUpdate = true;
             else if (a is "--help" or "-h" or "/?")
-                return "usage: NexusAscension.Launcher [--profile <id>]   (built in: public, local)";
+                return "usage: NexusAscension.Launcher [--profile <id>] [--no-update]   (built in: public, local)";
             // anything else is ignored: a desktop shortcut or the OS may add arguments of its own
         }
         return null;

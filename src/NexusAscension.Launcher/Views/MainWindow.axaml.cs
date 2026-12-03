@@ -102,6 +102,18 @@ public partial class MainWindow : Window
             vm.OpenNewsCommand.Execute(item);
     }
 
+    void OnPatchNoteTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: PatchNoteItem item } && DataContext is MainViewModel vm)
+            vm.SelectPatchNoteCommand.Execute(item);
+    }
+
+    void OnPlayProgressTapped(object? sender, TappedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+            vm.SelectTabCommand.Execute("progress");
+    }
+
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
@@ -110,6 +122,7 @@ public partial class MainWindow : Window
 
         _ = ((MainViewModel)DataContext!).RefreshStatus();
         _ = ((MainViewModel)DataContext!).RefreshFeed();
+        _ = ((MainViewModel)DataContext!).CheckForUpdateAsync();
         _statusTimer.Start();
         _feedTimer.Start();
         _artTimer.Start();
@@ -132,6 +145,7 @@ public partial class MainWindow : Window
         _statusTimer.Stop();
         _feedTimer.Stop();
         _artTimer.Stop();
+        (DataContext as MainViewModel)?.StopUpdates();
         base.OnClosed(e);
     }
 }

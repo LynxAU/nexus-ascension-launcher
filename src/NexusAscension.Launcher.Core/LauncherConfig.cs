@@ -11,6 +11,9 @@ public class LauncherConfig
     /// <summary>Extra server profiles, or replacements for a built-in one with the same Id.</summary>
     public List<ServerProfile> Profiles { get; set; } = [];
 
+    /// <summary>Public builds check for a signed launcher update at start (Updater/). False turns that off; so does <c>--no-update</c>.</summary>
+    public bool AutoUpdate { get; set; } = true;
+
     public string GameTitle { get; set; } = "WildStar";
     public string GameBuild { get; set; } = "16042";
 

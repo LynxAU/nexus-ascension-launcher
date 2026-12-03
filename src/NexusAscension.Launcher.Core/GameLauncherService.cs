@@ -18,6 +18,19 @@ public sealed class GameLauncherService(LauncherConfig config)
     /// <summary>How long a one-time login may stay in launch.ini if the shim never removes it.</summary>
     public static readonly TimeSpan IniScrubDelay = TimeSpan.FromSeconds(90);
 
+    // The client (Windows) or umu-run (Linux) this launcher started, so the updater can wait for the game to close.
+    Process? _game;
+
+    /// <summary>True while the game this launcher started is still running.</summary>
+    public bool GameRunning
+    {
+        get
+        {
+            try { return _game is { HasExited: false }; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        }
+    }
+
     string GameDir => config.GamePath;
 
     public string GameAddonsDir => Path.Combine(GameDir, "Addons");
@@ -39,7 +52,7 @@ public sealed class GameLauncherService(LauncherConfig config)
     {
         if (InstallProblem is { } problem)
             return new(false, false, problem);
-        string? warning = DeployAddons().Warning;
+        string? warning = RepairClientTimestamps().Warning ?? DeployAddons().Warning;
 
         GameLogin login = await account.RequestGameLoginAsync(ct);
         warning ??= login.Warning;
@@ -52,7 +65,7 @@ public sealed class GameLauncherService(LauncherConfig config)
         ServerProfile profile = account.Profile;
         if (OperatingSystem.IsWindows())
         {
-            WindowsLaunch.Start(Path.Combine(GameDir, GameInstall.ClientDir, GameInstall.ClientExe),
+            _game = WindowsLaunch.Start(Path.Combine(GameDir, GameInstall.ClientDir, GameInstall.ClientExe),
                 ClientCommandLine.Build(profile, login));
             return new(true, login.Ok, warning);
         }
@@ -71,7 +84,7 @@ public sealed class GameLauncherService(LauncherConfig config)
             startInfo.Environment[key] = value;
         try
         {
-            Process.Start(startInfo)?.Dispose();
+            _game = Process.Start(startInfo);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -87,6 +100,10 @@ public sealed class GameLauncherService(LauncherConfig config)
     }
 
     public readonly record struct AddonDeploy(int Files, string[] Addons, string? Warning);
+
+    /// <summary>Repairs drifted UTC timestamps in the client folder from its own .index manifests (e.g. Archive.org ZIP extracts).</summary>
+    public TimestampRepairResult RepairClientTimestamps() =>
+        GameInstall.IsInstall(GameDir) ? PatchIndexTimestamps.Repair(GameDir) : new(0, 0, null);
 
     /// <summary>Copies the shim shipped beside the launcher into the game folder when it is missing or older.</summary>
     string? DeployShim()

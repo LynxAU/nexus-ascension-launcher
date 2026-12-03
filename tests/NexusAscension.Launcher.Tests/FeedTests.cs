@@ -69,6 +69,83 @@ public class FeedTests
         Assert.NotNull((await LauncherFeedClient.FetchAsync("")).Error);
     }
 
+    [Fact]
+    public void Rich_Sections_Clean_And_Bound()
+    {
+        string json = """
+        {
+          "v": 1,
+          "status": { "state": "online" },
+          "news": [],
+          "patchNotes": [
+            {
+              "id": "b12d",
+              "version": "Batch 12d",
+              "title": "Fixes",
+              "date": "2026-12-03",
+              "status": "live",
+              "summary": "Summary\u0007",
+              "url": "http://evil.example/u",
+              "new": ["One", ""],
+              "fixed": ["Two"],
+              "changed": []
+            },
+            { "title": "  " }
+          ],
+          "milestones": [
+            {
+              "date": "3 December 2026",
+              "url": "https://nexusascension.com/milestones#day-0",
+              "items": [
+                { "title": "M1", "badgeKind": "CLIENT", "badgeText": "Real game client", "summary": "Tested" },
+                { "title": "M2", "badgeKind": "bogus", "badgeText": "Ignored", "summary": "Ok" }
+              ]
+            }
+          ],
+          "phase1": {
+            "updated": "2026-12-03",
+            "updatedLabel": "3 December 2026",
+            "url": "https://nexusascension.com/phase1",
+            "groups": [{ "label": "Zones", "done": 5, "progress": 7, "todo": -2 }],
+            "sections": [
+              {
+                "title": "Exile zones",
+                "items": [
+                  {
+                    "name": "Algoroc",
+                    "sub": "levels 3-13",
+                    "status": "PROGRESS",
+                    "fact": "68 quests",
+                    "quests": { "done": 150, "total": 120, "label": "completed" }
+                  },
+                  { "name": "BadStatus", "status": "unknown" }
+                ]
+              }
+            ]
+          }
+        }
+        """;
+        var r = LauncherFeedClient.Clean(Parse(json));
+        Assert.Null(r.Error);
+        var f = r.Feed!;
+        Assert.Single(f.PatchNotes);
+        Assert.Null(f.PatchNotes[0].Url);
+        Assert.Equal("Summary", f.PatchNotes[0].Summary);
+        Assert.Single(f.PatchNotes[0].New);
+
+        Assert.Single(f.Milestones);
+        Assert.Equal(2, f.Milestones[0].Items.Count);
+        Assert.Equal("client", f.Milestones[0].Items[0].BadgeKind);
+        Assert.Null(f.Milestones[0].Items[1].BadgeKind);
+        Assert.Null(f.Milestones[0].Items[1].BadgeText);
+
+        Assert.NotNull(f.Phase1);
+        Assert.Equal(0, f.Phase1!.Groups[0].Todo);
+        Assert.Equal("progress", f.Phase1.Sections[0].Items[0].Status);
+        Assert.Equal(120, f.Phase1.Sections[0].Items[0].Quests!.Done);
+        Assert.Equal("todo", f.Phase1.Sections[0].Items[1].Status);
+    }
+
     static string RepoRoot()
     {
         string? d = AppContext.BaseDirectory;

@@ -32,6 +32,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     bool scanning;
 
+    [ObservableProperty]
+    bool repairing;
+
     public IReadOnlyList<ServerProfile> Profiles { get; }
 
     [ObservableProperty]
@@ -139,6 +142,51 @@ public partial class SettingsViewModel : ObservableObject
         }
         GamePath = found;
         CheckPath();
+    }
+
+    [RelayCommand]
+    async Task RepairTimestamps()
+    {
+        if (Repairing)
+            return;
+        string path = GameInstall.Normalize(GamePath);
+        if (!GameInstall.IsInstall(path))
+            return;
+
+        Repairing = true;
+        PathStatus = "Checking client index timestamps…";
+        try
+        {
+            TimestampRepairResult r = await Task.Run(() => PatchIndexTimestamps.Repair(path));
+            if (r.Warning is { } w)
+            {
+                PathOk = false;
+                PathBad = true;
+                PathStatus = w;
+            }
+            else if (r.Repaired > 0)
+            {
+                PathOk = true;
+                PathBad = false;
+                PathStatus = $"Repaired {r.Repaired} of {r.Checked} client file timestamps — ready for Archive.org / ZIP installs.";
+            }
+            else if (r.Checked > 0)
+            {
+                PathOk = true;
+                PathBad = false;
+                PathStatus = $"Checked {r.Checked} client files — all timestamps are valid.";
+            }
+            else
+            {
+                PathOk = true;
+                PathBad = false;
+                PathStatus = "No patch index manifests found to check.";
+            }
+        }
+        finally
+        {
+            Repairing = false;
+        }
     }
 
     [RelayCommand]

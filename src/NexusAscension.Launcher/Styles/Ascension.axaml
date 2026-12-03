@@ -193,6 +193,54 @@
                 </Style>
             </ControlTheme>
 
+            <!-- Compact pill filter / link button. -->
+            <ControlTheme x:Key="NxFilterPill" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+                <Setter Property="Background" Value="#880B1520"/>
+                <Setter Property="BorderBrush" Value="{StaticResource NxGlassBorderBrush}"/>
+                <Setter Property="Padding" Value="11,5"/>
+                <Setter Property="FontSize" Value="11"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="999" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Foreground" Value="{StaticResource NxTextBrush}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource NxTealDimBrush}"/>
+                </Style>
+                <Style Selector="^.active">
+                    <Setter Property="Foreground" Value="{StaticResource NxTextBrush}"/>
+                    <Setter Property="Background" Value="#262FE0D4"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource NxTealBrush}"/>
+                </Style>
+            </ControlTheme>
+
+            <!-- Sleek progress bar matching the holo-teal accent. -->
+            <ControlTheme x:Key="NxProgressBar" TargetType="ProgressBar">
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="4"/>
+                <Setter Property="Background" Value="#162836"/>
+                <Setter Property="Foreground" Value="{StaticResource NxTealBrush}"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Background="{TemplateBinding Background}" CornerRadius="999" ClipToBounds="True">
+                            <Panel>
+                                <Border Name="PART_Indicator" Background="{TemplateBinding Foreground}"
+                                        HorizontalAlignment="Left" CornerRadius="999"/>
+                            </Panel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+            </ControlTheme>
+
             <!-- Window caption buttons for the custom title bar. -->
             <ControlTheme x:Key="NxCaptionButton" TargetType="Button">
                 <Setter Property="Width" Value="40"/>

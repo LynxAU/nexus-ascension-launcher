@@ -89,8 +89,8 @@
                     </Button>
                 </Grid>
 
-                <!-- Scan (left) and what the path check found. -->
-                <Grid ColumnDefinitions="Auto,*" Margin="0,10,0,0">
+                <!-- Scan, Repair timestamps, and what the path check found. -->
+                <Grid ColumnDefinitions="Auto,Auto,*" Margin="0,10,0,0">
                     <Button Theme="{StaticResource NxGlassButton}" Height="34" Padding="12,0"
                             Command="{Binding ScanCommand}" IsEnabled="{Binding !Scanning}"
                             ToolTip.Tip="Find the WildStar install automatically">
@@ -105,7 +105,18 @@
                             </Panel>
                         </StackPanel>
                     </Button>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Margin="14,0,0,0"
+                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="34" Padding="12,0"
+                            Margin="8,0,0,0" Command="{Binding RepairTimestampsCommand}"
+                            IsVisible="{Binding PathOk}" IsEnabled="{Binding !Repairing}"
+                            ToolTip.Tip="Fix file timestamps from Patch/*.index for Archive.org / ZIP installs">
+                        <Panel VerticalAlignment="Center">
+                            <TextBlock Text="REPAIR TIMESTAMPS" FontWeight="SemiBold" LetterSpacing="1.2"
+                                       IsVisible="{Binding !Repairing}"/>
+                            <TextBlock Text="REPAIRING…" FontWeight="SemiBold" LetterSpacing="1.2"
+                                       IsVisible="{Binding Repairing}"/>
+                        </Panel>
+                    </Button>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="7" Margin="14,0,0,0"
                                 VerticalAlignment="Center">
                         <Ellipse Classes="pathDot" Classes.ok="{Binding PathOk}" Width="7" Height="7"
                                  VerticalAlignment="Center">
@@ -118,7 +129,7 @@
                         </Ellipse>
                         <TextBlock Classes="pathStatus" Classes.ok="{Binding PathOk}" Classes.bad="{Binding PathBad}"
                                    Text="{Binding PathStatus}" FontSize="12" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="420"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="310"
                                    ToolTip.Tip="{Binding PathStatus}"/>
                     </StackPanel>
                 </Grid>
