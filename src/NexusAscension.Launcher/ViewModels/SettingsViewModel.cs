@@ -35,6 +35,20 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     bool repairing;
 
+    /// <summary>The languages the chosen game folder holds (Patch/ClientData{EN,DE,FR}); empty until a folder is chosen.</summary>
+    [ObservableProperty]
+    IReadOnlyList<GameLanguage> languages = [];
+
+    [ObservableProperty]
+    GameLanguage? selectedLanguage;
+
+    /// <summary>What the language list shows or why the saved one changed, under the language box.</summary>
+    [ObservableProperty]
+    string languageStatus = "";
+
+    [ObservableProperty]
+    bool hasLanguages;
+
     public IReadOnlyList<ServerProfile> Profiles { get; }
 
     [ObservableProperty]
@@ -81,6 +95,7 @@ public partial class SettingsViewModel : ObservableObject
             : $"Not signed in on {activeProfile.Name}.";
         CheckPath();
         CheckProfile();
+        RefreshLanguages(config.GameLanguage);
     }
 
     public static string VersionLine => $"Nexus Ascension Launcher {MainViewModel.Version}";
@@ -89,7 +104,11 @@ public partial class SettingsViewModel : ObservableObject
         ? @"C:\Program Files (x86)\NCSOFT\WildStar"
         : "~/Games/wildstar/drive_c/Program Files (x86)/NCSOFT/WildStar";
 
-    partial void OnGamePathChanged(string value) => CheckPath();
+    partial void OnGamePathChanged(string value)
+    {
+        CheckPath();
+        RefreshLanguages(SelectedLanguage?.Code ?? _config.GameLanguage);
+    }
 
     partial void OnSelectedProfileChanged(ServerProfile value) => CheckProfile();
 
@@ -101,6 +120,25 @@ public partial class SettingsViewModel : ObservableObject
         PathBad = problem is not null;
         PathStatus = path.Length == 0 ? "Choose your WildStar folder, or press Scan to find it."
             : problem ?? "WildStar installation found (Client64\\WildStar64.exe).";
+    }
+
+    /// <summary>Lists the installed languages for the chosen folder and picks <paramref name="wanted"/>, or the fallback with a note.</summary>
+    void RefreshLanguages(string? wanted)
+    {
+        string path = GameInstall.Normalize(GamePath);
+        IReadOnlyList<GameLanguage> installed = GameInstall.IsInstall(path) ? GameLanguage.Installed(path) : [];
+        Languages = installed;
+        HasLanguages = installed.Count > 0;
+        if (installed.Count == 0)
+        {
+            SelectedLanguage = null;
+            LanguageStatus = path.Length == 0 ? "Choose the game folder to see its languages."
+                : "No game language files (Patch/ClientDataEN) found in this folder.";
+            return;
+        }
+        GameLanguage pick = GameLanguage.Resolve(wanted, installed, out string? note);
+        SelectedLanguage = pick;
+        LanguageStatus = note ?? (installed.Count == 1 ? $"Only {pick.Name} is installed." : "The language the game starts in.");
     }
 
     void CheckProfile()
@@ -218,9 +256,11 @@ public partial class SettingsViewModel : ObservableObject
         }
         string path = GameInstall.Normalize(GamePath);
         bool profileChanged = !string.Equals(_activeId, SelectedProfile.Id, StringComparison.OrdinalIgnoreCase);
-        string oldPath = _config.GamePath, oldProfile = _config.Profile;
+        string oldPath = _config.GamePath, oldProfile = _config.Profile, oldLanguage = _config.GameLanguage;
         _config.GamePath = path;
         _config.Profile = SelectedProfile.Id;
+        if (SelectedLanguage is not null)
+            _config.GameLanguage = SelectedLanguage.Code;
         try
         {
             _store?.Save(_config);
@@ -229,6 +269,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             _config.GamePath = oldPath;
             _config.Profile = oldProfile;
+            _config.GameLanguage = oldLanguage;
             SaveError = $"Couldn't save settings: {ex.Message}";
             return;
         }

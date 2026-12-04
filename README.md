@@ -105,6 +105,20 @@ checksums of all files (`sha256sum -c SHA256SUMS.txt`). The `-v0.6.1-` part of t
 `addons/AutoEnter` is copied into the game's `Addons` folder: after login it enters the world with the most recently
 played character (`/autoenter <name>` pins one).
 
+`addons/NexusBugReport` is copied there too: `/bug` (or `/bugreport`, or Report a Bug in the Interface menu) opens a window
+with a category (quest, combat, instance, ui, other) and a description of up to 2000 characters. Send turns it into one
+JSON document (`{"v":1,"description":...,"category":...,"client":{...}}`; the client part holds fps, latency, resolution,
+language, addons, recent Lua errors, target, zone, position, facing, the last system and combat chat lines and game time)
+and sends it to the server through chat as `!bugp <key> i/n <chunk>` lines (440 characters at most, one every 100 ms)
+followed by `!bug #<key> <summary>`; the server's answer is shown in the window. No names of other players, no credentials.
+
+## Game language
+
+The client takes its language only from `/lang en|de|fr`. Settings lists the languages the game folder holds
+(`Patch/ClientDataEN`, `DE`, `FR`: both the `.index` and the `.archive` must be there), English first, and Play passes
+the choice as `/lang` on Windows and Linux (replacing the flag in `launch.ini`'s own line). If the saved language is no
+longer installed the launcher starts in English, or the first installed language, and says so.
+
 ## Licence
 
 [MIT](LICENSE), code and artwork. See [ASSETS.md](ASSETS.md).

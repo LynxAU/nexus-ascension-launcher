@@ -12,17 +12,20 @@ namespace NexusAscension.Launcher.Core;
 public static partial class ClientCommandLine
 {
     /// <summary>The retail launcher's command line (our own trace, docs/client-launch.md), on the profile's hosts.</summary>
-    public static string Default(ServerProfile p) =>
-        $"/auth {p.LoginHost} /authNc {p.StsHost} /lang en /patcher {p.LoginHost} /SettingsKey WildStar /realmDataCenterId 9";
+    public static string Default(ServerProfile p, string lang = "en") =>
+        $"/auth {p.LoginHost} /authNc {p.StsHost} /lang {lang} /patcher {p.LoginHost} /SettingsKey WildStar /realmDataCenterId 9";
 
     /// <summary>
     /// Points <paramref name="args"/> (the default, or launch.ini's own line with any extra flags the player added) at
-    /// the profile's hosts, drops any login left from an earlier launch and adds this one.
+    /// the profile's hosts, drops any login left from an earlier launch and adds this one. <paramref name="lang"/> (a
+    /// <see cref="GameLanguage"/> code) overrides the line's own <c>/lang</c>; null leaves the line as it is.
     /// </summary>
-    public static string Build(ServerProfile p, GameLogin? login, string? existing = null)
+    public static string Build(ServerProfile p, GameLogin? login, string? existing = null, string? lang = null)
     {
-        string args = string.IsNullOrWhiteSpace(existing) ? Default(p) : existing.Trim();
-        // a missing flag goes in front, so set /authNc first and /auth stays the first token
+        string args = string.IsNullOrWhiteSpace(existing) ? Default(p, lang ?? "en") : existing.Trim();
+        // a missing flag goes in front, so set /lang and /authNc first and /auth stays the first token
+        if (lang is not null)
+            args = SetFlag(args, "lang", lang);
         args = SetFlag(args, "authNc", p.StsHost);
         args = SetFlag(args, "auth", p.LoginHost);
         args = StripLogin(args);

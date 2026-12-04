@@ -241,10 +241,12 @@ public class UpdaterTests : IDisposable
     public void Extract_Caps_Total_Size_And_Unpacks_Good_Zip()
     {
         string zip = Path.Combine(_dir, "z.zip");
-        File.WriteAllBytes(zip, MakeZip(("NexusAscension.Launcher", "exe"), ("addons/AutoEnter/toc.xml", "toc")));
+        File.WriteAllBytes(zip, MakeZip(("NexusAscension.Launcher", "exe"), ("addons/AutoEnter/toc.xml", "toc"),
+            ("addons/NexusBugReport/toc.xml", "bugtoc"), ("addons/NexusBugReport/NexusBugReport.lua", "lua")));
         string staging = Path.Combine(_dir, "stage");
         Assert.Null(UpdateStaging.Extract(zip, staging));
         Assert.Equal("toc", File.ReadAllText(Path.Combine(staging, "addons", "AutoEnter", "toc.xml")));
+        Assert.Equal("lua", File.ReadAllText(Path.Combine(staging, "addons", "NexusBugReport", "NexusBugReport.lua")));   // 0.8.2's new addon folder
         Assert.NotNull(UpdateStaging.Extract(zip, Path.Combine(_dir, "stage2"), maxBytes: 4));
     }
 

@@ -17,6 +17,9 @@ public class LauncherConfig
     public string GameTitle { get; set; } = "WildStar";
     public string GameBuild { get; set; } = "16042";
 
+    /// <summary>The game's language, a <see cref="GameLanguage"/> code (en, de, fr). Falls back to what the install holds (GameLanguage.Resolve).</summary>
+    public string GameLanguage { get; set; } = "en";
+
     /// <summary>The WildStar install folder (holds Client64, and on Linux the shim and launch.ini). See GameInstall.</summary>
     public string GamePath { get; set; } = "";
 

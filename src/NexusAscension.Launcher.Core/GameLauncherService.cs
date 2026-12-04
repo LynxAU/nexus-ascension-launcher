@@ -11,7 +11,7 @@ public sealed record LaunchResult(bool Started, bool LoggedIn, string? Warning);
 /// game's own form. Windows: the launcher starts the client itself (WindowsLaunch). Linux: umu runs Proton, which runs
 /// the shim inside the prefix, which starts the client from launch.ini.
 /// The command line is never logged; the launch.ini copy of the login is removed as soon as it has been used.
-/// Also deploys the launcher's addons (AutoEnter) into the game's Addons folder.
+/// Also deploys the launcher's addons (AutoEnter, NexusBugReport) into the game's Addons folder.
 /// </summary>
 public sealed class GameLauncherService(LauncherConfig config)
 {
@@ -52,7 +52,12 @@ public sealed class GameLauncherService(LauncherConfig config)
     {
         if (InstallProblem is { } problem)
             return new(false, false, problem);
+        // the client exits within seconds, without a window, when its language files are missing (rig38)
+        if (InstalledLanguages.Count == 0)
+            return new(false, false, "No game language files found: Patch\\ClientDataEN, ClientDataDE or ClientDataFR (.index and .archive) must be in the game folder. Check the install.");
         string? warning = RepairClientTimestamps().Warning ?? DeployAddons().Warning;
+        string lang = ResolveLanguage(out string? langNote).Code;
+        warning ??= langNote;
 
         GameLogin login = await account.RequestGameLoginAsync(ct);
         warning ??= login.Warning;
@@ -66,13 +71,13 @@ public sealed class GameLauncherService(LauncherConfig config)
         if (OperatingSystem.IsWindows())
         {
             _game = WindowsLaunch.Start(Path.Combine(GameDir, GameInstall.ClientDir, GameInstall.ClientExe),
-                ClientCommandLine.Build(profile, login));
+                ClientCommandLine.Build(profile, login, null, lang));
             return new(true, login.Ok, warning);
         }
 
         if (DeployShim() is { } shimProblem)
             return new(false, false, shimProblem);
-        if (LaunchIni.Write(GameDir, GameInstall.ClientExe, existing => ClientCommandLine.Build(profile, login, existing)) is { } iniProblem)
+        if (LaunchIni.Write(GameDir, GameInstall.ClientExe, existing => ClientCommandLine.Build(profile, login, existing, lang)) is { } iniProblem)
             return new(false, false, iniProblem);
 
         var startInfo = new ProcessStartInfo { FileName = "python3", UseShellExecute = false };
@@ -98,6 +103,13 @@ public sealed class GameLauncherService(LauncherConfig config)
         }
         return new(true, login.Ok, warning);
     }
+
+    /// <summary>The languages the game folder holds (Patch/ClientData{EN,DE,FR}).</summary>
+    public IReadOnlyList<GameLanguage> InstalledLanguages => GameLanguage.Installed(GameDir);
+
+    /// <summary>The language this launch uses; <paramref name="note"/> explains a fallback from a language that is gone.</summary>
+    public GameLanguage ResolveLanguage(out string? note) =>
+        GameLanguage.Resolve(config.GameLanguage, InstalledLanguages, out note);
 
     public readonly record struct AddonDeploy(int Files, string[] Addons, string? Warning);
 

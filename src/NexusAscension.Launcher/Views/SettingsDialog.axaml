@@ -134,6 +134,13 @@
                     </StackPanel>
                 </Grid>
 
+                <!-- Game language: only the languages the install holds. -->
+                <TextBlock Classes="caption" Text="GAME LANGUAGE" Margin="2,24,0,4"/>
+                <ComboBox Classes="nx" ItemsSource="{Binding Languages}" SelectedItem="{Binding SelectedLanguage}"
+                          IsEnabled="{Binding HasLanguages}" HorizontalAlignment="Stretch" Height="42"/>
+                <TextBlock Classes="pathStatus" Classes.ok="{Binding HasLanguages}" Text="{Binding LanguageStatus}"
+                           FontSize="12" Margin="2,8,0,0" TextWrapping="Wrap"/>
+
                 <!-- Account: who is signed in here, and sign-out. -->
                 <TextBlock Classes="caption" Text="ACCOUNT" Margin="2,24,0,6"/>
                 <Grid ColumnDefinitions="*,Auto">
