@@ -38,6 +38,36 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     bool busy;
 
+    /// <summary>True while the game this launcher started is running: Play then reads Reconnect.</summary>
+    [ObservableProperty]
+    bool gameRunning;
+
+    [ObservableProperty]
+    string playLabel = "PLAY";
+
+    [ObservableProperty]
+    double playLabelSize = 26;
+
+    /// <summary>Asks the player a yes/no question (the window shows a dialog); null answers yes, as in tests.</summary>
+    public Func<string, Task<bool>>? Confirm { get; set; }
+
+    /// <summary>
+    /// Called on a timer and after Play or Reconnect: Play becomes Reconnect while the game runs and is Play
+    /// again once it has exited, whatever the reason.
+    /// </summary>
+    public void RefreshGameState()
+    {
+        bool running = _launcher.GameRunning;
+        if (running == GameRunning)
+            return;
+        bool closed = GameRunning && !running;
+        GameRunning = running;
+        PlayLabel = running ? "RECONNECT" : "PLAY";
+        PlayLabelSize = running ? 21 : 26;
+        if (closed && !Busy)
+            PlayStatus = "The game closed. Play starts it again.";
+    }
+
     public event Action? RequestLoginDialog;
     public event Action? RequestSettingsDialog;
 
@@ -60,7 +90,7 @@ public partial class MainViewModel : ObservableObject
 
     public MainViewModel() : this(LauncherHome.Default(), StartupOptions.Profile, startServices: true) { }
 
-    public MainViewModel(LauncherHome home, string? profileOverride, bool startServices)
+    public MainViewModel(LauncherHome home, string? profileOverride, bool startServices, GameLauncherService? launcher = null)
     {
         _home = home;
         _configStore = new ConfigStore(home, LauncherHome.PreviousConfigPath());
@@ -70,7 +100,7 @@ public partial class MainViewModel : ObservableObject
         _profile = _config.ActiveProfile(profileOverride);
         _account = new AccountService(_profile, _signIns);
         _status = new ServerStatusService(_profile);
-        _launcher = new GameLauncherService(_config);
+        _launcher = launcher ?? new GameLauncherService(_config);
         InitPresentation();
         if (!startServices)
             return;
@@ -169,9 +199,23 @@ public partial class MainViewModel : ObservableObject
     {
         if (Busy)
             return;
+        RefreshGameState();
         Busy = true;
         try
         {
+            if (_launcher.GameRunning)
+            {
+                // Reconnect: the one-time game login of the running game was spent at its login screen
+                if (Confirm is not null && !await Confirm("Close the game and reconnect?"))
+                    return;
+                PlayStatus = "Closing the game…";
+                StopOutcome stopped = await _launcher.StopGameAsync();
+                if (stopped == StopOutcome.Stuck)
+                {
+                    PlayStatus = "The game wouldn't close. Close it from the taskbar, then press Play.";
+                    return;
+                }
+            }
             PlayStatus = IsLoggedIn ? "Getting a game login…" : "Launching…";
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             LaunchResult r = await _launcher.LaunchAsync(_account, cts.Token);
@@ -196,6 +240,7 @@ public partial class MainViewModel : ObservableObject
         finally
         {
             Busy = false;
+            RefreshGameState();
         }
     }
 

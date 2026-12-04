@@ -661,7 +661,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <Path Data="{StaticResource NxIconPlay}" Fill="White" Width="16" Height="19"
                                       Stretch="Uniform" VerticalAlignment="Center"/>
-                                <TextBlock Text="PLAY" FontSize="26" FontWeight="Black" LetterSpacing="4"
+                                <TextBlock Text="{Binding PlayLabel}" FontSize="{Binding PlayLabelSize}" FontWeight="Black" LetterSpacing="4"
                                            Foreground="White" VerticalAlignment="Center">
                                     <TextBlock.Effect>
                                         <DropShadowEffect BlurRadius="6" OffsetX="0" OffsetY="1" Color="#99703000"/>

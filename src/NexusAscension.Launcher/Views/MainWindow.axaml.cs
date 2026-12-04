@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 
     readonly DispatcherTimer _statusTimer;
     readonly DispatcherTimer _feedTimer;
+    readonly DispatcherTimer _gameTimer;
     readonly DispatcherTimer _artTimer;
     bool _closing;
     int _artIndex;
@@ -30,6 +31,10 @@ public partial class MainWindow : Window
         DataContext = vm;
         vm.RequestLoginDialog += ShowLoginDialog;
         vm.RequestSettingsDialog += ShowSettingsDialog;
+        vm.Confirm = ConfirmAsync;
+        _gameTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _gameTimer.Tick += (_, _) => vm.RefreshGameState();
+        _gameTimer.Start();
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _statusTimer.Tick += async (_, _) => await vm.RefreshStatus();
@@ -64,6 +69,32 @@ public partial class MainWindow : Window
     void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    /// <summary>A small yes/no dialog in the launcher's style.</summary>
+    async System.Threading.Tasks.Task<bool> ConfirmAsync(string question)
+    {
+        bool answer = false;
+        var dialog = new Window
+        {
+            Title = "Nexus Ascension", Width = 380, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Avalonia.Media.Brush.Parse("#070D15"),
+        };
+        var yes = new Button { Content = "Yes", Width = 90, Margin = new Avalonia.Thickness(0, 0, 8, 0) };
+        var no = new Button { Content = "No", Width = 90 };
+        yes.Click += (_, _) => { answer = true; dialog.Close(); };
+        no.Click += (_, _) => dialog.Close();
+        dialog.Content = new StackPanel
+        {
+            Margin = new Avalonia.Thickness(24), Spacing = 18,
+            Children =
+            {
+                new TextBlock { Text = question, FontSize = 15, Foreground = Avalonia.Media.Brushes.White, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { yes, no } },
+            },
+        };
+        await dialog.ShowDialog(this);
+        return answer;
+    }
 
     async void ShowLoginDialog()
     {

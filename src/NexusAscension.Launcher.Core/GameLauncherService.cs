@@ -13,23 +13,24 @@ public sealed record LaunchResult(bool Started, bool LoggedIn, string? Warning);
 /// The command line is never logged; the launch.ini copy of the login is removed as soon as it has been used.
 /// Also deploys the launcher's addons (AutoEnter, NexusBugReport) into the game's Addons folder.
 /// </summary>
-public sealed class GameLauncherService(LauncherConfig config)
+public sealed class GameLauncherService(LauncherConfig config, Func<string, string, IGameProcess?>? starter = null)
 {
     /// <summary>How long a one-time login may stay in launch.ini if the shim never removes it.</summary>
     public static readonly TimeSpan IniScrubDelay = TimeSpan.FromSeconds(90);
 
     // The client (Windows) or umu-run (Linux) this launcher started, so the updater can wait for the game to close.
-    Process? _game;
+    IGameProcess? _game;
 
     /// <summary>True while the game this launcher started is still running.</summary>
-    public bool GameRunning
-    {
-        get
-        {
-            try { return _game is { HasExited: false }; }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
-        }
-    }
+    public bool GameRunning => _game is { HasExited: false };
+
+    /// <summary>
+    /// Reconnect's first half: asks the game this launcher started to close, then kills it after
+    /// <see cref="GameStopper.Grace"/>. Windows: WM_CLOSE to the client's window. Linux: <c>taskkill</c> through the
+    /// same umu/Proton prefix the client runs in (the umu-run process is not the client), then the same with /F.
+    /// </summary>
+    public Task<StopOutcome> StopGameAsync(CancellationToken ct = default, TimeSpan? grace = null) =>
+        GameStopper.StopAsync(_game, grace ?? GameStopper.Grace, GameStopper.Poll, null, ct);
 
     string GameDir => config.GamePath;
 
@@ -68,10 +69,17 @@ public sealed class GameLauncherService(LauncherConfig config)
             GameSettings.SeedRememberedAccount(WinePrefix, name);
 
         ServerProfile profile = account.Profile;
+        if (starter is not null)
+        {
+            // tests: the command line goes to the fake instead of a process
+            _game = starter(Path.Combine(GameDir, GameInstall.ClientDir, GameInstall.ClientExe), ClientCommandLine.Build(profile, login, null, lang));
+            return new(true, login.Ok, warning);
+        }
         if (OperatingSystem.IsWindows())
         {
-            _game = WindowsLaunch.Start(Path.Combine(GameDir, GameInstall.ClientDir, GameInstall.ClientExe),
+            var started = WindowsLaunch.Start(Path.Combine(GameDir, GameInstall.ClientDir, GameInstall.ClientExe),
                 ClientCommandLine.Build(profile, login, null, lang));
+            _game = started is null ? null : new ProcessGame(started);
             return new(true, login.Ok, warning);
         }
 
@@ -80,16 +88,27 @@ public sealed class GameLauncherService(LauncherConfig config)
         if (LaunchIni.Write(GameDir, GameInstall.ClientExe, existing => ClientCommandLine.Build(profile, login, existing, lang)) is { } iniProblem)
             return new(false, false, iniProblem);
 
-        var startInfo = new ProcessStartInfo { FileName = "python3", UseShellExecute = false };
-        startInfo.ArgumentList.Add(config.UmuRunPath);
-        startInfo.ArgumentList.Add(Path.Combine(GameDir, GameInstall.ShimExe));
-        startInfo.Environment["PROTONPATH"] = config.ProtonPath;
-        startInfo.Environment["WINEPREFIX"] = WinePrefix;
-        foreach (var (key, value) in config.ProtonEnvironment)
-            startInfo.Environment[key] = value;
+        ProcessStartInfo UmuRun(params string[] programAndArgs)
+        {
+            var info = new ProcessStartInfo { FileName = "python3", UseShellExecute = false };
+            info.ArgumentList.Add(config.UmuRunPath);
+            foreach (string a in programAndArgs)
+                info.ArgumentList.Add(a);
+            info.Environment["PROTONPATH"] = config.ProtonPath;
+            info.Environment["WINEPREFIX"] = WinePrefix;
+            foreach (var (key, value) in config.ProtonEnvironment)
+                info.Environment[key] = value;
+            return info;
+        }
+        var startInfo = UmuRun(Path.Combine(GameDir, GameInstall.ShimExe));
         try
         {
-            _game = Process.Start(startInfo);
+            Process? umu = Process.Start(startInfo);
+            // the umu-run process is not the client: closing it would not close the game, so Reconnect asks the
+            // client to close from inside the prefix (taskkill = WM_CLOSE, with /F the kill)
+            _game = umu is null ? null : new ProcessGame(umu,
+                close: () => Process.Start(UmuRun("taskkill", "/IM", GameInstall.ClientExe))?.Dispose(),
+                kill: () => Process.Start(UmuRun("taskkill", "/F", "/IM", GameInstall.ClientExe))?.Dispose());
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
