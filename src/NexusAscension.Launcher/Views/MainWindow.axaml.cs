@@ -176,6 +176,7 @@ public partial class MainWindow : Window
         _statusTimer.Stop();
         _feedTimer.Stop();
         _artTimer.Stop();
+        _gameTimer.Stop();
         (DataContext as MainViewModel)?.StopUpdates();
         base.OnClosed(e);
     }

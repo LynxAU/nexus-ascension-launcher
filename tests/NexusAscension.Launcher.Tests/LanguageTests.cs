@@ -181,4 +181,15 @@ public class AddonTests
         Assert.DoesNotContain('~', xml);
         Assert.DoesNotContain('`', xml);
     }
+
+    [Fact]
+    public void Bug_Report_Addon_Sends_Full_Text_Flat_Telemetry_And_Live_Target_Updates()
+    {
+        string lua = File.ReadAllText(Path.Combine(AddonsRoot(), "NexusBugReport", "NexusBugReport.lua"));
+        Assert.Contains("TargetUnitChanged", lua);
+        Assert.Contains("nexusascension.com/account", lua);
+        Assert.Contains("string.format(\"/s !bug %s#%s\", strOption, strKey)", lua);
+        foreach (string key in new[] { "addon", "version", "resolution", "ui_scale", "language", "lua_errors" })
+            Assert.Contains(key, lua);
+    }
 }

@@ -2,17 +2,16 @@
 --
 --   /bug  or  /bugreport      open the window (also in the Interface menu as "Report a Bug")
 --
--- The window takes a category and a description (up to 2000 characters). On Send the addon builds one JSON document
---   {"v":1,"description":...,"category":...,"client":{...}}
--- with what the client knows cheaply (fps, latency, resolution, language, addons, recent Lua errors, target, zone,
--- position, the last few system and combat chat lines, game time) and sends it through chat, which is what the server
--- reads (crates/worldd/src/bugreport.rs):
+-- The window takes a category, an optional "Include my target" toggle, and a description (up to 2000 characters).
+-- On Send the addon builds one flat JSON document matching bugrelay's client fields:
+--   {"addon":"NexusBugReport","version":"0.8.2","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+-- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
---   !bug [-notarget] #<key> <summary> then the report itself; "-notarget" (the "Include my target" box unchecked)
---                                     tells the server to leave the selected target out of the report
+--   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
+--                                    (when "Include my target" is unchecked) leaves the selected target out
 -- The server swallows these lines (they are never shown as chat) and answers with a system line, "Bug report #N
--- received. Thanks!", which is shown in the window. No credentials and no names of other players are sent, and the
--- addon never types a tilde or backtick: those two characters are JSON-escaped.
+-- received. Thanks!", which is shown in the window alongside the website screenshot hint. No credentials and no names
+-- of other players are sent, and the addon never types a tilde or backtick: those characters are JSON-escaped.
 
 require "Window"
 require "Apollo"
@@ -21,12 +20,12 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
+local kAddonVersion  = "0.8.2"
 local kMaxChars      = 2000   -- description limit
 local kMinChars      = 10     -- the server refuses shorter reports
 local kLineMax       = 440    -- whole chat line, including the "/s " the client needs
 local kMaxChunks     = 64     -- the server's limit
 local kSendInterval  = 0.1    -- seconds between chat lines
-local kChatKeep      = 10     -- recent chat lines kept for the report
 local kErrorKeep     = 5
 local kReplyWindow   = 20     -- seconds the window listens for the server's answer after the last line
 
@@ -36,6 +35,19 @@ local ktCategories = {
 	instance = "Instance",
 	ui       = "UI",
 	other    = "Other",
+}
+
+local ktCategoryPrefixes = {
+	quest    = "Quest: ",
+	combat   = "Combat: ",
+	instance = "Instance: ",
+	ui       = "UI issue: ",
+}
+
+local ktLanguages = {
+	["Cancel"]    = "en",
+	["Abbrechen"] = "de",
+	["Annuler"]   = "fr",
 }
 
 -----------------------------------------------------------------------------------------------
@@ -96,10 +108,12 @@ local function SplitChunks(s, nMax)
 	while nPos <= nLen do
 		local nEnd = math.min(nPos + nMax - 1, nLen)
 		if nEnd < nLen then
-			-- do not cut a multi-byte character: the next byte must not be a continuation byte
-			while nEnd > nPos and s:byte(nEnd + 1) >= 0x80 and s:byte(nEnd + 1) < 0xC0 do nEnd = nEnd - 1 end
-			-- and not next to a space
-			while nEnd > nPos and (s:byte(nEnd) == 32 or s:byte(nEnd + 1) == 32) do nEnd = nEnd - 1 end
+			-- keep both UTF-8 codepoint boundaries and non-space ends in one pass
+			while nEnd > nPos and ((s:byte(nEnd + 1) >= 0x80 and s:byte(nEnd + 1) < 0xC0)
+				or s:byte(nEnd) == 32 or s:byte(nEnd + 1) == 32) do
+				nEnd = nEnd - 1
+			end
+			if nEnd < nPos then nEnd = nPos end
 		end
 		tChunks[#tChunks + 1] = s:sub(nPos, nEnd)
 		nPos = nEnd + 1
@@ -127,13 +141,11 @@ function NexusBugReport:Init()
 end
 
 function NexusBugReport:OnLoad()
-	self.tChat = {}
 	self.tErrors = {}
 	self.strCategory = "other"
 	self.tQueue = nil
 	self.fReplyUntil = 0
 
-	-- record the lines a report may carry from the moment the addon loads
 	Apollo.RegisterEventHandler("ChatMessage", "OnChatMessage", self)
 	Apollo.RegisterEventHandler("LuaError", "OnLuaError", self)
 
@@ -160,6 +172,7 @@ function NexusBugReport:OnDocumentReady()
 	Apollo.RegisterSlashCommand("bug", "OnSlash", self)
 	Apollo.RegisterSlashCommand("bugreport", "OnSlash", self)
 	Apollo.RegisterEventHandler("NexusBugReport_Toggle", "OnSlash", self)
+	Apollo.RegisterEventHandler("TargetUnitChanged", "OnTargetChanged", self)
 	Apollo.RegisterEventHandler("InterfaceMenuListHasLoaded", "OnInterfaceMenuListHasLoaded", self)
 	self:OnInterfaceMenuListHasLoaded()
 end
@@ -180,39 +193,34 @@ local function Truncate(s, n)
 end
 
 function NexusBugReport:OnChatMessage(channel, tMessage)
-	local ok = pcall(function()
-		local eType = channel:GetType()
-		-- only system and combat lines: say, party, whisper and the rest carry other players' names
-		local bKeep = eType == ChatSystemLib.ChatChannel_System or eType == ChatSystemLib.ChatChannel_Combat
-		if not bKeep then return end
+	pcall(function()
+		if self.fReplyUntil <= 0 then return end
+		if channel:GetType() ~= ChatSystemLib.ChatChannel_System then return end
 		local tParts = {}
 		for _, tSeg in ipairs(tMessage.arMessageSegments or {}) do tParts[#tParts + 1] = tSeg.strText end
 		local strLine = table.concat(tParts)
 
-		-- the server's answer to a report just sent
-		if self.fReplyUntil > 0 and eType == ChatSystemLib.ChatChannel_System
-			and (strLine:find("ug report") or strLine:find("Bug report")) then
+		if strLine:find("ug report") or strLine:find("Bug report") then
 			local bReceived = strLine:find("received") ~= nil
-			self:ShowStatus(strLine, bReceived)
+			local strShown = bReceived and (strLine .. " Add screenshots at nexusascension.com/account") or strLine
+			self:ShowStatus(strShown, bReceived)
 			if bReceived then self.wndDescription:SetText("") self:UpdateCounter() end
 			self.fReplyUntil = 0
-			return
 		end
-		table.insert(self.tChat, { c = eType == ChatSystemLib.ChatChannel_Combat and "combat" or "system", t = Truncate(strLine, 120) })
-		if #self.tChat > kChatKeep then table.remove(self.tChat, 1) end
 	end)
 end
 
 function NexusBugReport:OnLuaError(tAddon, strError)
 	pcall(function()
-		table.insert(self.tErrors, { addon = tAddon and tAddon.strName or "?", error = Truncate(strError, 200) })
+		local strAddon = (tAddon and tAddon.strName and tAddon.strName ~= "") and tAddon.strName or "?"
+		table.insert(self.tErrors, Truncate(strAddon .. ": " .. tostring(strError or ""), 280))
 		if #self.tErrors > kErrorKeep then table.remove(self.tErrors, 1) end
 	end)
 end
 
--- What the client knows cheaply. Every call is guarded: an API that is missing or fails only leaves its field out.
+-- Flat client telemetry matching bugrelay's rendered fields (crates/bugrelay/src/issue.rs).
 function NexusBugReport:GatherClient()
-	local t = {}
+	local t = { addon = "NexusBugReport", version = kAddonVersion }
 	local function try(key, fn)
 		local ok, v = pcall(fn)
 		if ok and v ~= nil then t[key] = v end
@@ -220,54 +228,31 @@ function NexusBugReport:GatherClient()
 
 	try("fps", function() return math.floor(GameLib.GetFrameRate() * 10 + 0.5) / 10 end)
 	try("latency_ms", function() return GameLib.GetLatency() end)
-	try("display", function()
+	try("resolution", function()
 		local d = Apollo.GetDisplaySize()
-		return { width = d.nWidth, height = d.nHeight, raw_width = d.nRawWidth, raw_height = d.nRawHeight, scale = d.fScale }
-	end)
-	-- client language: the text of a fixed client string says which text table is loaded
-	try("language_sample", function() return Apollo.GetString("CRB_Cancel") end)
-	try("addons", function()
-		local tNames = { "NexusBugReport", "AutoEnter", "ChatLog", "Houston", "GalaxyMeter", "Rover", "Gemini", "Bijou", "QuestTracker", "VikingUnitFrames", "ForgeUI" }
-		local tOut = {}
-		for _, n in ipairs(tNames) do
-			local info = Apollo.GetAddonInfo(n)
-			if info and info.strName then tOut[#tOut + 1] = info.strName .. (info.bCarbine and "" or "*") end
+		if not d then return nil end
+		local w = d.nRawWidth or d.nWidth
+		local h = d.nRawHeight or d.nHeight
+		if type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+			return string.format("%dx%d", math.floor(w + 0.5), math.floor(h + 0.5))
 		end
-		return tOut
+		return nil
 	end)
-	if #self.tErrors > 0 then t.lua_errors = self.tErrors end
-	try("game_time", function() return math.floor(GameLib.GetGameTime()) end)
-	try("local_time", function()
-		local d = GameLib.GetLocalTime()
-		return string.format("%04d-%02d-%02d %02d:%02d:%02d", d.nYear or d.year, d.nMonth or d.month, d.nDay or d.day, d.nHour or d.hour, d.nMinute or d.minute, d.nSecond or d.second)
+	try("ui_scale", function()
+		local d = Apollo.GetDisplaySize()
+		if d and type(d.fScale) == "number" then return math.floor(d.fScale * 100 + 0.5) / 100 end
+		return nil
 	end)
-
-	local unitPlayer = GameLib.GetPlayerUnit()
-	if unitPlayer then
-		try("zone", function()
-			local z = GameLib.GetCurrentZoneMap()
-			if z then return { id = z.id, name = z.strName, parent_id = z.parentZoneId } end
-			return { name = GetCurrentZoneName() }
-		end)
-		try("position", function()
-			local p = unitPlayer:GetPosition()
-			return { x = p.x, y = p.y, z = p.z }
-		end)
-		try("facing", function()
-			local f = unitPlayer:GetFacing()
-			return { x = f.x, y = f.y, z = f.z }
-		end)
-		try("target", function()
-			if not self:IncludeTarget() then return nil end
-			local u = unitPlayer:GetTarget()
-			if not u then return nil end
-			local tTarget = { id = u:GetId() }
-			-- another player's name is never sent
-			if u:GetType() == "Player" then tTarget.type = "Player" else tTarget.name = u:GetName(); tTarget.type = u:GetType() end
-			return tTarget
-		end)
+	try("language", function()
+		local s = Apollo.GetString("CRB_Cancel")
+		if not s or s == "" then return nil end
+		return ktLanguages[s] or Truncate(s, 12)
+	end)
+	if #self.tErrors > 0 then
+		local tCopy = {}
+		for i = 1, #self.tErrors do tCopy[i] = self.tErrors[i] end
+		t.lua_errors = tCopy
 	end
-	if #self.tChat > 0 then t.chat = self.tChat end
 	return t
 end
 
@@ -294,6 +279,10 @@ end
 
 function NexusBugReport:RefreshTarget()
 	if self.wndTargetInfo then self.wndTargetInfo:SetText(self:TargetText()) end
+end
+
+function NexusBugReport:OnTargetChanged()
+	if self.wndMain and self.wndMain:IsShown() then self:RefreshTarget() end
 end
 
 -----------------------------------------------------------------------------------------------
@@ -362,20 +351,33 @@ end
 -- Sending
 -----------------------------------------------------------------------------------------------
 
+local function FormatDescription(strDescription, strCategory)
+	local strClean = tostring(strDescription or ""):gsub("[ \t]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+	local strPrefix = ktCategoryPrefixes[strCategory]
+	if strPrefix and strClean:sub(1, #strPrefix):lower() ~= strPrefix:lower() then
+		strClean = strPrefix .. strClean
+	end
+	return Truncate(strClean, kMaxChars)
+end
+
 -- The lines to send for one report: nil and a reason when it cannot be sent.
+-- Emits "!bugp <key> <i>/<n> <chunk>" followed by "!bug [-notarget] #<key>" with no trailing text so
+-- worldd extracts the full 2000-character description from the reassembled JSON document.
 function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bIncludeTarget)
 	local strKey = string.format("n%d%04d", math.floor(GameLib.GetGameTime() or 0) % 100000, math.random(0, 9999))
 	-- the line is "/s !bugp <key> <i>/<n> <chunk>": reserve the worst case for the fraction
 	local nOverhead = #("/s !bugp " .. strKey .. " 64/64 ")
 	local nChunk = kLineMax - nOverhead
 
-	local tDrop = { "chat", "addons", "lua_errors" }
-	local tDoc = { v = 1, description = strDescription, category = strCategory, client = tClient }
+	local tDoc = {}
+	for k, v in pairs(tClient or {}) do tDoc[k] = v end
+	if not tDoc.addon then tDoc.addon = "NexusBugReport" end
+	if not tDoc.version then tDoc.version = kAddonVersion end
+	tDoc.description = FormatDescription(strDescription, strCategory)
+
 	local tChunks = SplitChunks(JsonEncode(tDoc), nChunk)
-	-- too big for 64 lines: shed the optional parts, then give up
-	for _, strPart in ipairs(tDrop) do
-		if #tChunks <= kMaxChunks then break end
-		tClient[strPart] = nil
+	if #tChunks > kMaxChunks and tDoc.lua_errors ~= nil then
+		tDoc.lua_errors = nil
 		tChunks = SplitChunks(JsonEncode(tDoc), nChunk)
 	end
 	if #tChunks > kMaxChunks then return nil, "That report is too long to send." end
@@ -384,17 +386,15 @@ function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bInclud
 	for i, strChunk in ipairs(tChunks) do
 		tLines[#tLines + 1] = string.format("/s !bugp %s %d/%d %s", strKey, i, #tChunks, strChunk)
 	end
-	local strSummary = "[" .. strCategory .. "] " .. Truncate((strDescription:gsub("%s+", " ")), 30)
-	strSummary = strSummary:gsub("[~`]", "-")
-	-- "-notarget" asks the server to leave the selected target out; a server that predates it treats a plain !bug the same
+	-- "-notarget" asks the server to leave the selected target out; leaving text empty makes worldd use tDoc.description
 	local strOption = bIncludeTarget == false and "-notarget " or ""
-	tLines[#tLines + 1] = string.format("/s !bug %s#%s %s", strOption, strKey, strSummary)
+	tLines[#tLines + 1] = string.format("/s !bug %s#%s", strOption, strKey)
 	return tLines
 end
 
 function NexusBugReport:OnSend()
 	if self.tQueue then return end
-	local strDescription = self.wndDescription:GetText() or ""
+	local strDescription = (self.wndDescription:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	local nLen = Apollo.StringLength(strDescription)
 	if nLen < kMinChars then
 		self:ShowStatus("Please describe the problem in at least " .. kMinChars .. " characters.", false)

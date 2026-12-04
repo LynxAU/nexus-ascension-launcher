@@ -106,11 +106,12 @@ checksums of all files (`sha256sum -c SHA256SUMS.txt`). The `-v0.6.1-` part of t
 played character (`/autoenter <name>` pins one).
 
 `addons/NexusBugReport` is copied there too: `/bug` (or `/bugreport`, or Report a Bug in the Interface menu) opens a window
-with a category (quest, combat, instance, ui, other) and a description of up to 2000 characters. Send turns it into one
-JSON document (`{"v":1,"description":...,"category":...,"client":{...}}`; the client part holds fps, latency, resolution,
-language, addons, recent Lua errors, target, zone, position, facing, the last system and combat chat lines and game time)
-and sends it to the server through chat as `!bugp <key> i/n <chunk>` lines (440 characters at most, one every 100 ms)
-followed by `!bug #<key> <summary>`; the server's answer is shown in the window. No names of other players, no credentials.
+with a category (quest, combat, instance, ui, other), an "Include my target" toggle, and a description of up to 2000
+characters. Send packs the full description and flat client telemetry (`addon`, `version`, `fps`, `latency_ms`, `resolution`,
+`ui_scale`, `language`, recent `lua_errors`) into JSON and sends it to the server through chat as `!bugp <key> i/n <chunk>`
+lines (440 characters at most, one every 100 ms) followed by `!bug [-notarget] #<key>`; the server's answer is shown in the
+window. Within 5 minutes of sending, `!bug+ <more text>` in chat extends your latest report, and you can attach PNG or JPEG
+screenshots on `nexusascension.com/account`. No names of other players, no credentials.
 
 ## Game language
 
