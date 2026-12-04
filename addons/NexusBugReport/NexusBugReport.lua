@@ -8,7 +8,8 @@
 -- position, the last few system and combat chat lines, game time) and sends it through chat, which is what the server
 -- reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
---   !bug #<key> <short summary>      then the report itself
+--   !bug [-notarget] #<key> <summary> then the report itself; "-notarget" (the "Include my target" box unchecked)
+--                                     tells the server to leave the selected target out of the report
 -- The server swallows these lines (they are never shown as chat) and answers with a system line, "Bug report #N
 -- received. Thanks!", which is shown in the window. No credentials and no names of other players are sent, and the
 -- addon never types a tilde or backtick: those two characters are JSON-escaped.
@@ -149,6 +150,9 @@ function NexusBugReport:OnDocumentReady()
 	self.wndCounter = self.wndMain:FindChild("Counter")
 	self.wndStatus = self.wndMain:FindChild("Status")
 	self.wndSend = self.wndMain:FindChild("SendBtn")
+	self.wndTargetInfo = self.wndMain:FindChild("TargetInfo")
+	self.wndIncludeTarget = self.wndMain:FindChild("IncludeTarget")
+	self.wndIncludeTarget:SetCheck(true)
 	self.wndCategoryBtn = self.wndMain:FindChild("CategoryBtn")
 	self.wndCategoryList = self.wndMain:FindChild("CategoryList")
 	self.wndDescription:SetMaxTextLength(kMaxChars)
@@ -254,6 +258,7 @@ function NexusBugReport:GatherClient()
 			return { x = f.x, y = f.y, z = f.z }
 		end)
 		try("target", function()
+			if not self:IncludeTarget() then return nil end
 			local u = unitPlayer:GetTarget()
 			if not u then return nil end
 			local tTarget = { id = u:GetId() }
@@ -264,6 +269,31 @@ function NexusBugReport:GatherClient()
 	end
 	if #self.tChat > 0 then t.chat = self.tChat end
 	return t
+end
+
+-- The text the window shows for the current target: its name and, when the client's unit API exposes one, the
+-- creature id (the server also names the target and its NPC id in its answer). Another player is never named.
+function NexusBugReport:TargetText()
+	local ok, strText = pcall(function()
+		local unitPlayer = GameLib.GetPlayerUnit()
+		local u = unitPlayer and unitPlayer:GetTarget()
+		if not u then return "No target: target the NPC first if the bug is about one." end
+		if u:GetType() == "Player" then return "Target: another player" end
+		local strName = u:GetName() or "?"
+		local nId
+		if u.GetCreatureId then nId = u:GetCreatureId() end
+		if nId then return "Target: " .. strName .. " (NPC " .. nId .. ")" end
+		return "Target: " .. strName .. " (NPC id not shown by this client; the server reports it)"
+	end)
+	return ok and strText or "Target: unknown"
+end
+
+function NexusBugReport:IncludeTarget()
+	return self.wndIncludeTarget == nil or self.wndIncludeTarget:IsChecked()
+end
+
+function NexusBugReport:RefreshTarget()
+	if self.wndTargetInfo then self.wndTargetInfo:SetText(self:TargetText()) end
 end
 
 -----------------------------------------------------------------------------------------------
@@ -278,6 +308,7 @@ function NexusBugReport:OnSlash()
 		self.wndMain:Invoke()
 		self.wndDescription:SetFocus()
 		self:UpdateCounter()
+		self:RefreshTarget()
 		self:ShowStatus("", true)
 	end
 end
@@ -332,7 +363,7 @@ end
 -----------------------------------------------------------------------------------------------
 
 -- The lines to send for one report: nil and a reason when it cannot be sent.
-function NexusBugReport:BuildLines(strDescription, strCategory, tClient)
+function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bIncludeTarget)
 	local strKey = string.format("n%d%04d", math.floor(GameLib.GetGameTime() or 0) % 100000, math.random(0, 9999))
 	-- the line is "/s !bugp <key> <i>/<n> <chunk>": reserve the worst case for the fraction
 	local nOverhead = #("/s !bugp " .. strKey .. " 64/64 ")
@@ -355,7 +386,9 @@ function NexusBugReport:BuildLines(strDescription, strCategory, tClient)
 	end
 	local strSummary = "[" .. strCategory .. "] " .. Truncate((strDescription:gsub("%s+", " ")), 30)
 	strSummary = strSummary:gsub("[~`]", "-")
-	tLines[#tLines + 1] = string.format("/s !bug #%s %s", strKey, strSummary)
+	-- "-notarget" asks the server to leave the selected target out; a server that predates it treats a plain !bug the same
+	local strOption = bIncludeTarget == false and "-notarget " or ""
+	tLines[#tLines + 1] = string.format("/s !bug %s#%s %s", strOption, strKey, strSummary)
 	return tLines
 end
 
@@ -367,7 +400,7 @@ function NexusBugReport:OnSend()
 		self:ShowStatus("Please describe the problem in at least " .. kMinChars .. " characters.", false)
 		return
 	end
-	local tLines, strProblem = self:BuildLines(strDescription, self.strCategory, self:GatherClient())
+	local tLines, strProblem = self:BuildLines(strDescription, self.strCategory, self:GatherClient(), self:IncludeTarget())
 	if not tLines then
 		self:ShowStatus(strProblem, false)
 		return

@@ -175,7 +175,8 @@ public class AddonTests
         // the lua mentions both only to escape them in JSON, never as a literal character sent to chat
         string lua = File.ReadAllText(Path.Combine(AddonsRoot(), "NexusBugReport", "NexusBugReport.lua"));
         Assert.Contains("!bugp", lua);
-        Assert.Contains("!bug #", lua);
+        Assert.Contains("!bug %s#", lua);
+        Assert.Contains("-notarget", lua);
         string xml = File.ReadAllText(Path.Combine(AddonsRoot(), "NexusBugReport", "NexusBugReport.xml"));
         Assert.DoesNotContain('~', xml);
         Assert.DoesNotContain('`', xml);
