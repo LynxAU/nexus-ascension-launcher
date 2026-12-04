@@ -146,6 +146,56 @@ public class FeedTests
         Assert.Equal("todo", f.Phase1.Sections[0].Items[1].Status);
     }
 
+    [Fact]
+    public void LocalDateTimeFormat_Localizes_Timezone_And_Culture()
+    {
+        var ny = TimeZoneInfo.CreateCustomTimeZone("NY", TimeSpan.FromHours(-5), "NY", "NY");
+        var berlin = TimeZoneInfo.CreateCustomTimeZone("CET", TimeSpan.FromHours(1), "CET", "CET");
+        var melbourne = TimeZoneInfo.CreateCustomTimeZone("AEDT", TimeSpan.FromHours(11), "AEDT", "AEDT");
+
+        var us = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        var de = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        var au = System.Globalization.CultureInfo.GetCultureInfo("en-AU");
+
+        // Batch 14 published at 2026-12-04T20:05:34Z (5 Dec in Melbourne, still 4 Dec in US & Europe)
+        var batch14 = DateTimeOffset.Parse("2026-12-04T20:05:34Z");
+        Assert.Equal("Dec 4, 2026, 3:05 PM (UTC-5)", LocalDateTimeFormat.DateTimeWithZone(batch14, ny, us));
+        string deText = LocalDateTimeFormat.DateTimeWithZone(batch14, berlin, de);
+        Assert.StartsWith("4. Dez", deText);
+        Assert.EndsWith("2026, 21:05 (UTC+1)", deText);
+        Assert.Contains("5 Dec 2026", LocalDateTimeFormat.DateTimeWithZone(batch14, melbourne, au));
+
+        // Milestone day "5 December 2026" (2026-12-04T13:00:00Z) shifts cleanly to Dec 4 in US/EU and stays 5 Dec in Melbourne
+        var msUtc = DateTimeOffset.Parse("2026-12-04T13:00:00Z");
+        Assert.False(LocalDateTimeFormat.HasExactClock(msUtc));
+        Assert.True(LocalDateTimeFormat.HasExactClock(batch14));
+
+        var nyDay = DateOnly.FromDateTime(LocalDateTimeFormat.ToLocal(msUtc, "5 December 2026", ny)!.Value.DateTime);
+        var melDay = DateOnly.FromDateTime(LocalDateTimeFormat.ToLocal(msUtc, "5 December 2026", melbourne)!.Value.DateTime);
+        Assert.Equal("December 4, 2026", LocalDateTimeFormat.LongDate(nyDay, us));
+        Assert.Equal("Dec 4", LocalDateTimeFormat.MonthDay(nyDay, us));
+        Assert.Equal("5 December 2026", LocalDateTimeFormat.LongDate(melDay, au));
+
+        // Fallback when talking to an older feed without publishedAt
+        var fallbackNy = DateOnly.FromDateTime(LocalDateTimeFormat.ToLocal(null, "5 December 2026", ny)!.Value.DateTime);
+        Assert.Equal("December 4, 2026", LocalDateTimeFormat.LongDate(fallbackNy, us));
+
+        // Maintenance windows localize startsAt and endsAt
+        var status = new FeedStatus
+        {
+            State = "online",
+            Message = "Planned maintenance Fri 4 Dec, 12:00 UTC: Server update.",
+            RawMessage = "Server update.",
+            StartsAt = DateTimeOffset.Parse("2026-12-04T12:00:00Z"),
+            EndsAt = DateTimeOffset.Parse("2026-12-04T13:00:00Z"),
+        };
+        string? upcoming = LocalDateTimeFormat.FormatStatusNotice(status, DateTimeOffset.Parse("2026-12-04T10:00:00Z"), ny, us);
+        Assert.Equal("Planned maintenance Dec 4, 2026, 7:00 AM (UTC-5): Server update.", upcoming);
+
+        string? active = LocalDateTimeFormat.FormatStatusNotice(status with { State = "maintenance" }, DateTimeOffset.Parse("2026-12-04T12:15:00Z"), ny, us);
+        Assert.Equal("Server update. (until about Dec 4, 2026, 8:00 AM (UTC-5))", active);
+    }
+
     static string RepoRoot()
     {
         string? d = AppContext.BaseDirectory;

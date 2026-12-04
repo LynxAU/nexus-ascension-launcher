@@ -294,7 +294,7 @@
                                                         <Grid ColumnDefinitions="*,Auto">
                                                             <TextBlock Classes="caption" Text="{Binding Version}"
                                                                        Foreground="{StaticResource NxTealBrush}"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding DateText}" FontSize="10.5"
+                                                            <TextBlock Grid.Column="1" Text="{Binding ShortDateText}" FontSize="10.5"
                                                                        Foreground="{StaticResource NxTextMutedBrush}"/>
                                                         </Grid>
                                                         <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"

@@ -226,14 +226,7 @@ public partial class MainViewModel
             News.Add(new NewsItem(item, i++));
         NewsEmptyText = "No news right now.";
 
-        if (feed.Status is { } s && (s.State != "online" || s.Message is not null))
-            ServerNotice = s.Message ?? s.State switch
-            {
-                "maintenance" => "The server is down for maintenance.",
-                "offline" => "The server is offline.",
-                "degraded" => "The server is having problems.",
-                _ => null,
-            };
+        ServerNotice = LocalDateTimeFormat.FormatStatusNotice(feed.Status);
 
         foreach (FeedPatchNote pn in feed.PatchNotes)
             PatchNotes.Add(new PatchNoteItem(pn));
@@ -295,7 +288,9 @@ public partial class MainViewModel
             Phase1PercentText = $"{Math.Round(pct)}%";
             Phase1SummaryText = $"{totalDone} of {totalAll} parts working and tested · {totalProg} in progress";
         }
-        Phase1UpdatedText = ph.UpdatedLabel ?? ph.Updated ?? "";
+        Phase1UpdatedText = LocalDateTimeFormat.ToLocal(ph.UpdatedAt, ph.Updated ?? ph.UpdatedLabel) is { } p1Local
+            ? $"Updated {LocalDateTimeFormat.MediumDate(DateOnly.FromDateTime(p1Local.DateTime))}"
+            : ph.UpdatedLabel ?? ph.Updated ?? "";
         Phase1Url = ph.Url;
         HasPhase1 = _allPhase1Sections.Count > 0;
         RebuildProgressFilter();
@@ -357,11 +352,15 @@ public sealed class NewsItem(FeedItem item, int index)
 {
     public string Title { get; } = item.Title;
 
-    public string Meta { get; } = string.Join(" · ", new[]
+    public string Meta { get; } = BuildMeta(item);
+
+    static string BuildMeta(FeedItem item)
     {
-        DateOnly.TryParseExact(item.Date, "yyyy-MM-dd", out DateOnly d) ? d.ToString("d MMM").ToUpperInvariant() : null,
-        item.Tag?.ToUpperInvariant(),
-    }.Where(s => !string.IsNullOrEmpty(s)));
+        string? datePart = LocalDateTimeFormat.ToLocal(item.PublishedAt, item.Date) is { } local
+            ? LocalDateTimeFormat.MonthDay(DateOnly.FromDateTime(local.DateTime)).ToUpper(System.Globalization.CultureInfo.CurrentCulture)
+            : null;
+        return string.Join(" · ", new[] { datePart, item.Tag?.ToUpperInvariant() }.Where(s => !string.IsNullOrEmpty(s)));
+    }
 
     public string Summary { get; } = item.Summary ?? "";
 
@@ -380,6 +379,7 @@ public sealed partial class PatchNoteItem : ObservableObject
     bool isSelected;
 
     public string Version { get; }
+    public string ShortDateText { get; }
     public string DateText { get; }
     public string StatusText { get; }
     public string StatusColor { get; }
@@ -398,7 +398,19 @@ public sealed partial class PatchNoteItem : ObservableObject
     public PatchNoteItem(FeedPatchNote item)
     {
         Version = item.Version;
-        DateText = DateOnly.TryParseExact(item.Date, "yyyy-MM-dd", out DateOnly d) ? d.ToString("d MMM yyyy") : item.Date ?? "";
+        if (LocalDateTimeFormat.ToLocal(item.PublishedAt, item.Date) is { } local)
+        {
+            var day = DateOnly.FromDateTime(local.DateTime);
+            ShortDateText = LocalDateTimeFormat.MediumDate(day);
+            DateText = LocalDateTimeFormat.HasExactClock(item.PublishedAt)
+                ? LocalDateTimeFormat.DateTimeWithZone(item.PublishedAt!.Value)
+                : LocalDateTimeFormat.LongDate(day);
+        }
+        else
+        {
+            ShortDateText = item.Date ?? "";
+            DateText = item.Date ?? "";
+        }
         bool soon = string.Equals(item.Status, "soon", StringComparison.OrdinalIgnoreCase);
         StatusText = soon ? "COMING SOON" : "LIVE";
         StatusColor = soon ? "#FF9F1C" : "#3DDC84";
@@ -426,7 +438,12 @@ public sealed class MilestoneDayGroup
     public string CountText => $"{Items.Count} {(Items.Count == 1 ? "entry" : "entries")}";
 
     public MilestoneDayGroup(FeedMilestoneDay day)
-        : this(day.Date, day.Url, day.Items.Select(i => new MilestoneEntryItem(i)).ToList()) { }
+        : this(FormatDayDate(day), day.Url, day.Items.Select(i => new MilestoneEntryItem(i)).ToList()) { }
+
+    static string FormatDayDate(FeedMilestoneDay day) =>
+        LocalDateTimeFormat.ToLocal(day.PublishedAt, day.Date) is { } local
+            ? LocalDateTimeFormat.LongDate(DateOnly.FromDateTime(local.DateTime))
+            : day.Date;
 
     public MilestoneDayGroup(string date, string? url, List<MilestoneEntryItem> items)
     {

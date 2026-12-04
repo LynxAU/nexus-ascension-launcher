@@ -22,6 +22,9 @@ public sealed record FeedStatus
     /// <summary>online, degraded, maintenance or offline.</summary>
     [JsonPropertyName("state")] public string State { get; init; } = "";
     [JsonPropertyName("message")] public string? Message { get; init; }
+    [JsonPropertyName("rawMessage")] public string? RawMessage { get; init; }
+    [JsonPropertyName("startsAt")] public DateTimeOffset? StartsAt { get; init; }
+    [JsonPropertyName("endsAt")] public DateTimeOffset? EndsAt { get; init; }
     [JsonPropertyName("updated")] public DateTimeOffset? Updated { get; init; }
 }
 
@@ -30,6 +33,8 @@ public sealed record FeedItem
     [JsonPropertyName("title")] public string Title { get; init; } = "";
     /// <summary>A calendar date, YYYY-MM-DD.</summary>
     [JsonPropertyName("date")] public string? Date { get; init; }
+    /// <summary>UTC instant when published (for local timezone display).</summary>
+    [JsonPropertyName("publishedAt")] public DateTimeOffset? PublishedAt { get; init; }
     [JsonPropertyName("tag")] public string? Tag { get; init; }
     [JsonPropertyName("summary")] public string? Summary { get; init; }
     /// <summary>Opened in the browser on click; https only (or http on loopback / a private LAN address).</summary>
@@ -44,6 +49,7 @@ public sealed record FeedPatchNote
     [JsonPropertyName("version")] public string Version { get; init; } = "";
     [JsonPropertyName("title")] public string Title { get; init; } = "";
     [JsonPropertyName("date")] public string? Date { get; init; }
+    [JsonPropertyName("publishedAt")] public DateTimeOffset? PublishedAt { get; init; }
     [JsonPropertyName("status")] public string? Status { get; init; }
     [JsonPropertyName("summary")] public string? Summary { get; init; }
     [JsonPropertyName("url")] public string? Url { get; init; }
@@ -55,6 +61,7 @@ public sealed record FeedPatchNote
 public sealed record FeedMilestoneDay
 {
     [JsonPropertyName("date")] public string Date { get; init; } = "";
+    [JsonPropertyName("publishedAt")] public DateTimeOffset? PublishedAt { get; init; }
     [JsonPropertyName("url")] public string? Url { get; init; }
     [JsonPropertyName("items")] public List<FeedMilestoneItem> Items { get; init; } = [];
 }
@@ -72,6 +79,7 @@ public sealed record FeedPhase1
 {
     [JsonPropertyName("updated")] public string? Updated { get; init; }
     [JsonPropertyName("updatedLabel")] public string? UpdatedLabel { get; init; }
+    [JsonPropertyName("updatedAt")] public DateTimeOffset? UpdatedAt { get; init; }
     [JsonPropertyName("url")] public string? Url { get; init; }
     [JsonPropertyName("groups")] public List<FeedProgressGroup> Groups { get; init; } = [];
     [JsonPropertyName("sections")] public List<FeedPhase1Section> Sections { get; init; } = [];
@@ -159,7 +167,12 @@ public static partial class LauncherFeedClient
             return new(null, $"The news feed has schema version {feed.Version}; this launcher reads version 1.");
 
         FeedStatus? status = feed.Status is { } s && States.Contains(s.State.ToLowerInvariant())
-            ? s with { State = s.State.ToLowerInvariant(), Message = Text(s.Message, 140) }
+            ? s with
+            {
+                State = s.State.ToLowerInvariant(),
+                Message = Text(s.Message, 140),
+                RawMessage = Text(s.RawMessage, 140),
+            }
             : null;
 
         var items = (feed.News ?? [])
@@ -169,6 +182,7 @@ public static partial class LauncherFeedClient
             {
                 Title = Text(n.Title, 80)!,
                 Date = ValidDate(n.Date),
+                PublishedAt = n.PublishedAt,
                 Tag = Text(n.Tag, 24),
                 Summary = Text(n.Summary, 240),
                 Url = SafeUrl(n.Url, "news link"),
@@ -185,6 +199,7 @@ public static partial class LauncherFeedClient
                 Version = Text(p.Version, 40) ?? "Update",
                 Title = Text(p.Title, 120)!,
                 Date = ValidDate(p.Date),
+                PublishedAt = p.PublishedAt,
                 Status = p.Status?.ToLowerInvariant() is "live" or "soon" ? p.Status.ToLowerInvariant() : "live",
                 Summary = Text(p.Summary, 480),
                 Url = SafeUrl(p.Url, "patch note link"),
@@ -200,6 +215,7 @@ public static partial class LauncherFeedClient
             .Select(d => new FeedMilestoneDay
             {
                 Date = Text(d.Date, 40)!,
+                PublishedAt = d.PublishedAt,
                 Url = SafeUrl(d.Url, "milestone link"),
                 Items = (d.Items ?? [])
                     .Where(m => !string.IsNullOrWhiteSpace(m.Title))
@@ -289,6 +305,7 @@ public static partial class LauncherFeedClient
         {
             Updated = ValidDate(ph.Updated),
             UpdatedLabel = Text(ph.UpdatedLabel, 40),
+            UpdatedAt = ph.UpdatedAt,
             Url = SafeUrl(ph.Url, "phase 1 tracker link"),
             Groups = groups,
             Sections = sections,
