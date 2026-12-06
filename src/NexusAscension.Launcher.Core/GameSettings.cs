@@ -22,6 +22,40 @@ public static class GameSettings
         }
     }
 
+    /// <summary>
+    /// Returns the client's per-user AppData Addons directories where WildStar actually loads third-party addons.
+    /// </summary>
+    public static IReadOnlyList<string> WildStarAddonDirs(string winePrefix) =>
+        WildStarAddonDirs(winePrefix, OperatingSystem.IsWindows(), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+
+    public static IReadOnlyList<string> WildStarAddonDirs(string winePrefix, bool isWindows, string? appDataDir)
+    {
+        var dirs = new List<string>();
+        if (isWindows)
+        {
+            if (!string.IsNullOrWhiteSpace(appDataDir))
+                dirs.Add(Path.Combine(appDataDir, "NCSOFT", "WildStar", "Addons"));
+            return dirs;
+        }
+
+        if (string.IsNullOrWhiteSpace(winePrefix))
+            return dirs;
+
+        string users = Path.Combine(winePrefix, "drive_c", "users");
+        if (!Directory.Exists(users))
+            return dirs;
+
+        foreach (string user in Directory.EnumerateDirectories(users))
+        {
+            if (string.Equals(Path.GetFileName(user), "Public", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string roaming = Path.Combine(user, "AppData", "Roaming");
+            if (Directory.Exists(roaming))
+                dirs.Add(Path.Combine(roaming, "NCSOFT", "WildStar", "Addons"));
+        }
+        return dirs;
+    }
+
     /// <summary>Points the game's remembered-username at the launcher's account.
     /// Returns the paths that were touched.</summary>
     public static List<string> SeedRememberedAccount(string winePrefix, string accountName)

@@ -167,21 +167,31 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
             if (source is null || !Directory.EnumerateDirectories(source).Any())
                 return new(0, [], "No addons found beside the launcher, so character select won't enter the world by itself.");
 
+            var destinations = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            {
+                Path.GetFullPath(GameAddonsDir),
+            };
+            foreach (string dir in GameSettings.WildStarAddonDirs(WinePrefix))
+                destinations.Add(Path.GetFullPath(dir));
+
             int copied = 0;
             var names = new List<string>();
             foreach (string addon in Directory.EnumerateDirectories(source))
             {
                 string name = Path.GetFileName(addon);
-                string dest = Path.Combine(GameAddonsDir, name);
-                Directory.CreateDirectory(dest);
-                foreach (string file in Directory.EnumerateFiles(addon, "*", SearchOption.AllDirectories))
-                {
-                    string target = Path.Combine(dest, Path.GetRelativePath(addon, file));
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    File.Copy(file, target, overwrite: true);
-                    copied++;
-                }
                 names.Add(name);
+                foreach (string destRoot in destinations)
+                {
+                    string dest = Path.Combine(destRoot, name);
+                    Directory.CreateDirectory(dest);
+                    foreach (string file in Directory.EnumerateFiles(addon, "*", SearchOption.AllDirectories))
+                    {
+                        string target = Path.Combine(dest, Path.GetRelativePath(addon, file));
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        File.Copy(file, target, overwrite: true);
+                        copied++;
+                    }
+                }
             }
             return copied > 0 ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
         }

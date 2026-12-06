@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<Addon Author="Nexus Ascension" APIVersion="3" Name="NexusBugReport" Description="In-game bug report window: /bug">
+<Addon Author="Nexus Ascension" APIVersion="16" Name="NexusBugReport" Description="In-game bug report window and ticket inbox: /bug, /bugs, /tickets">
     <Script Name="NexusBugReport.lua"/>
     <Form Name="NexusBugReport.xml"/>
 </Addon>

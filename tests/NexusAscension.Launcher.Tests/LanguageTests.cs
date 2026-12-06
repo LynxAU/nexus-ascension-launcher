@@ -163,10 +163,73 @@ public class AddonTests
         foreach (string f in new[] { "toc.xml", "NexusBugReport.lua", "NexusBugReport.xml" })
             Assert.True(File.Exists(Path.Combine(dir, f)), f);
         string toc = File.ReadAllText(Path.Combine(dir, "toc.xml"));
+        Assert.Contains("APIVersion=\"16\"", toc);
         Assert.Contains("Name=\"NexusBugReport\"", toc);
         Assert.Contains("NexusBugReport.lua", toc);
         Assert.Contains("NexusBugReport.xml", toc);
         System.Xml.Linq.XDocument.Load(Path.Combine(dir, "NexusBugReport.xml"));   // well-formed
+    }
+
+    [Fact]
+    public void WildStar_Addon_Dirs_Resolves_Windows_And_Wine_Prefix_Skipping_Public()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "na-addons-dirs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string winDir = Assert.Single(GameSettings.WildStarAddonDirs(tmp, isWindows: true, @"C:\Users\Hara\AppData\Roaming"));
+            Assert.Equal(Path.Combine(@"C:\Users\Hara\AppData\Roaming", "NCSOFT", "WildStar", "Addons"), winDir);
+
+            string publicRoaming = Path.Combine(tmp, "drive_c", "users", "Public", "AppData", "Roaming");
+            string steamUserRoaming = Path.Combine(tmp, "drive_c", "users", "steamuser", "AppData", "Roaming");
+            string noRoamingUser = Path.Combine(tmp, "drive_c", "users", "other");
+            Directory.CreateDirectory(publicRoaming);
+            Directory.CreateDirectory(steamUserRoaming);
+            Directory.CreateDirectory(noRoamingUser);
+
+            IReadOnlyList<string> wineDirs = GameSettings.WildStarAddonDirs(tmp, isWindows: false, appDataDir: null);
+            string expected = Path.Combine(steamUserRoaming, "NCSOFT", "WildStar", "Addons");
+            Assert.Equal([expected], wineDirs);
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public void Deploy_Addons_Copies_AutoEnter_And_NexusBugReport_Into_Wine_AppData_And_Game_Addons()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "na-deploy-addons-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string prefix = Path.Combine(tmp, "prefix");
+            string game = Path.Combine(prefix, "drive_c", "Program Files (x86)", "NCSOFT", "WildStar");
+            string roaming = Path.Combine(prefix, "drive_c", "users", "steamuser", "AppData", "Roaming");
+            Directory.CreateDirectory(Path.Combine(game, "Client64"));
+            File.WriteAllText(Path.Combine(game, "Client64", "WildStar64.exe"), "x");
+            Directory.CreateDirectory(roaming);
+
+            var svc = new GameLauncherService(new LauncherConfig { GamePath = game, WinePrefix = prefix });
+            var res = svc.DeployAddons();
+
+            Assert.Null(res.Warning);
+            Assert.True(res.Files > 0);
+            Assert.Contains("AutoEnter", res.Addons);
+            Assert.Contains("NexusBugReport", res.Addons);
+
+            string appDataAddons = Path.Combine(roaming, "NCSOFT", "WildStar", "Addons");
+            foreach (string root in new[] { svc.GameAddonsDir, appDataAddons })
+            {
+                Assert.True(File.Exists(Path.Combine(root, "AutoEnter", "toc.xml")), root);
+                Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "toc.xml")), root);
+                Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.lua")), root);
+                Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.xml")), root);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch (IOException) { }
+        }
     }
 
     [Fact]

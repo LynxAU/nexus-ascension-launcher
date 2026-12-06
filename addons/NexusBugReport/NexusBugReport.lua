@@ -1,17 +1,21 @@
--- NexusBugReport: an in-game bug report window.
+-- NexusBugReport: an in-game bug report window, ticket inbox, and two-way reply client.
 --
 --   /bug  or  /bugreport      open the window (also in the Interface menu as "Report a Bug")
+--   /bugs or  /tickets        open directly to the My Tickets tab
 --
--- The window takes a category, an optional "Include my target" toggle, and a description (up to 2000 characters).
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.2","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.4","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
 --                                    (when "Include my target" is unchecked) leaves the selected target out
--- The server swallows these lines (they are never shown as chat) and answers with a system line, "Bug report #N
--- received. Thanks!", which is shown in the window alongside the website screenshot hint. No credentials and no names
--- of other players are sent, and the addon never types a tilde or backtick: those characters are JSON-escaped.
+-- Ticket inbox protocol (v0.8.4+):
+--   !bugi hello                      marks this session as v0.8.4+ addon-capable for [NA-BUGI] frames
+--   !bugi list / !bugi show <num>    fetches recent tickets / thread detail via chunked [NA-BUGI] system frames
+--   !bugi reply <num> #<key>         posts a follow-up reply (up to 800 chars) reassembling via !bugp
+--   !bugi poll                       checks unread team replies
+-- The server swallows these lines (they are never shown as chat), and ChatLog is hooked idempotently so
+-- [NA-BUGI] protocol lines never appear in visible chat windows.
 
 require "Window"
 require "Apollo"
@@ -20,14 +24,18 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.2"
-local kMaxChars      = 2000   -- description limit
+local kAddonVersion  = "0.8.4"
+local kMaxChars      = 2000   -- new report description limit
+local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
 local kLineMax       = 440    -- whole chat line, including the "/s " the client needs
 local kMaxChunks     = 64     -- the server's limit
 local kSendInterval  = 0.1    -- seconds between chat lines
 local kErrorKeep     = 5
 local kReplyWindow   = 20     -- seconds the window listens for the server's answer after the last line
+local kBugiPrefix    = "[NA-BUGI] "
+local kHelloMaxAttempts = 10
+local kHelloRetrySec = 2.0
 
 local ktCategories = {
 	quest    = "Quest",
@@ -44,6 +52,16 @@ local ktCategoryPrefixes = {
 	ui       = "UI issue: ",
 }
 
+local ktStatusLabels = {
+	["new"]       = "New",
+	["posted"]    = "Outstanding",
+	["looking"]   = "In progress",
+	["fixed"]     = "Fixed",
+	["resolved"]  = "Resolved",
+	["duplicate"] = "Duplicate",
+	["rejected"]  = "Won't fix",
+}
+
 local ktLanguages = {
 	["Cancel"]    = "en",
 	["Abbrechen"] = "de",
@@ -51,7 +69,7 @@ local ktLanguages = {
 }
 
 -----------------------------------------------------------------------------------------------
--- Pure helpers (no client API): JSON and chunking
+-- Pure helpers (no client API): JSON encode/decode, UTF-8 chunking, and [NA-BUGI] reassembly
 -----------------------------------------------------------------------------------------------
 
 local ktEscapes = { ['"'] = '\\"', ['\\'] = '\\\\', ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t' }
@@ -100,6 +118,171 @@ local function JsonEncode(v)
 	return "{" .. table.concat(out, ",") .. "}"
 end
 
+local function CodepointToUtf8(cp)
+	if cp < 0x80 then
+		return string.char(cp)
+	elseif cp < 0x800 then
+		return string.char(0xC0 + math.floor(cp / 64), 0x80 + (cp % 64))
+	elseif cp < 0x10000 then
+		return string.char(
+			0xE0 + math.floor(cp / 4096),
+			0x80 + (math.floor(cp / 64) % 64),
+			0x80 + (cp % 64)
+		)
+	end
+	return string.char(
+		0xF0 + math.floor(cp / 262144),
+		0x80 + (math.floor(cp / 4096) % 64),
+		0x80 + (math.floor(cp / 64) % 64),
+		0x80 + (cp % 64)
+	)
+end
+
+local ktUnescape = { ['"'] = '"', ['\\'] = '\\', ['/'] = '/', b = '\b', f = '\f', n = '\n', r = '\r', t = '\t' }
+
+-- Pure Lua 5.1 JSON decoder (returns value, err).
+local function JsonDecode(str)
+	if type(str) ~= "string" then return nil, "expected string" end
+	local pos = 1
+	local len = #str
+
+	local function skipWs()
+		local _, j = str:find("^[ \t\r\n]+", pos)
+		if j then pos = j + 1 end
+	end
+
+	local parseValue
+
+	local function parseString()
+		pos = pos + 1 -- skip opening quote
+		local out = {}
+		while pos <= len do
+			local c = str:sub(pos, pos)
+			if c == '"' then
+				pos = pos + 1
+				return table.concat(out)
+			elseif c == '\\' then
+				local esc = str:sub(pos + 1, pos + 1)
+				if esc == "" then return nil, "unterminated escape" end
+				if esc == "u" then
+					local hex = str:sub(pos + 2, pos + 5)
+					if not hex:match("^%x%x%x%x$") then return nil, "bad unicode escape" end
+					local cp = tonumber(hex, 16)
+					pos = pos + 6
+					if cp >= 0xD800 and cp <= 0xDBFF and str:sub(pos, pos + 1) == "\\u" then
+						local hex2 = str:sub(pos + 2, pos + 5)
+						local cp2 = hex2:match("^%x%x%x%x$") and tonumber(hex2, 16) or nil
+						if cp2 and cp2 >= 0xDC00 and cp2 <= 0xDFFF then
+							cp = 0x10000 + (cp - 0xD800) * 1024 + (cp2 - 0xDC00)
+							pos = pos + 6
+						end
+					end
+					out[#out + 1] = CodepointToUtf8(cp)
+				else
+					local rep = ktUnescape[esc]
+					if not rep then return nil, "invalid escape: " .. esc end
+					out[#out + 1] = rep
+					pos = pos + 2
+				end
+			else
+				local nxt = str:find('["\\]', pos)
+				if not nxt then return nil, "unterminated string" end
+				out[#out + 1] = str:sub(pos, nxt - 1)
+				pos = nxt
+			end
+		end
+		return nil, "unterminated string"
+	end
+
+	local function parseNumber()
+		local s, e = str:find("^-?%d+%.?%d*[eE]?[+-]?%d*", pos)
+		if not s then return nil, "invalid number" end
+		local n = tonumber(str:sub(s, e))
+		if n == nil then return nil, "bad number" end
+		pos = e + 1
+		return n
+	end
+
+	local function parseArray()
+		pos = pos + 1
+		local arr = {}
+		skipWs()
+		if str:sub(pos, pos) == "]" then
+			pos = pos + 1
+			return arr
+		end
+		while pos <= len do
+			local val, err = parseValue()
+			if err then return nil, err end
+			arr[#arr + 1] = val
+			skipWs()
+			local ch = str:sub(pos, pos)
+			if ch == "]" then
+				pos = pos + 1
+				return arr
+			elseif ch == "," then
+				pos = pos + 1
+			else
+				return nil, "expected , or ] in array"
+			end
+		end
+		return nil, "unterminated array"
+	end
+
+	local function parseObject()
+		pos = pos + 1
+		local obj = {}
+		skipWs()
+		if str:sub(pos, pos) == "}" then
+			pos = pos + 1
+			return obj
+		end
+		while pos <= len do
+			skipWs()
+			if str:sub(pos, pos) ~= '"' then return nil, "expected object key" end
+			local k, err = parseString()
+			if err then return nil, err end
+			skipWs()
+			if str:sub(pos, pos) ~= ":" then return nil, "expected :" end
+			pos = pos + 1
+			local v, verr = parseValue()
+			if verr then return nil, verr end
+			obj[k] = v
+			skipWs()
+			local ch = str:sub(pos, pos)
+			if ch == "}" then
+				pos = pos + 1
+				return obj
+			elseif ch == "," then
+				pos = pos + 1
+			else
+				return nil, "expected , or } in object"
+			end
+		end
+		return nil, "unterminated object"
+	end
+
+	parseValue = function()
+		skipWs()
+		if pos > len then return nil, "unexpected end" end
+		local ch = str:sub(pos, pos)
+		if ch == '"' then return parseString() end
+		if ch == "{" then return parseObject() end
+		if ch == "[" then return parseArray() end
+		if str:sub(pos, pos + 3) == "true" then pos = pos + 4 return true end
+		if str:sub(pos, pos + 4) == "false" then pos = pos + 5 return false end
+		if str:sub(pos, pos + 3) == "null" then pos = pos + 4 return nil end
+		if ch == "-" or (ch >= "0" and ch <= "9") then return parseNumber() end
+		return nil, "unexpected token at " .. pos
+	end
+
+	local val, err = parseValue()
+	if err then return nil, err end
+	skipWs()
+	if pos <= len then return nil, "trailing characters" end
+	return val, nil
+end
+
 -- Splits a string into pieces of at most nMax bytes: never inside a UTF-8 character, and never leaving a space at the
 -- end or start of a piece (chat trims them; the server joins the pieces as they come).
 local function SplitChunks(s, nMax)
@@ -121,9 +304,117 @@ local function SplitChunks(s, nMax)
 	return tChunks
 end
 
+local function IsBugiChatLine(strLine)
+	return type(strLine) == "string" and strLine:sub(1, #kBugiPrefix) == kBugiPrefix
+end
+
+local function ParseBugiLine(strLine)
+	if not IsBugiChatLine(strLine) then return nil end
+	local strRest = strLine:sub(#kBugiPrefix + 1)
+	local strKey, strIdx, strTotal, strChunk = strRest:match("^(%S+)%s+(%d+)/(%d+)%s(.*)$")
+	if not strKey then return nil end
+	local nIdx = tonumber(strIdx)
+	local nTotal = tonumber(strTotal)
+	if not nIdx or not nTotal or nIdx < 1 or nTotal < 1 or nIdx > nTotal or nTotal > 128 then
+		return nil
+	end
+	return { key = strKey, index = nIdx, total = nTotal, chunk = strChunk }
+end
+
+local function NewBugiAssembler()
+	return {}
+end
+
+-- Feed one [NA-BUGI] line into assembler state; returns (key, decodedTableOrText, err) once complete, else nil.
+local function ReassembleBugiLine(tState, strLine)
+	local tPart = ParseBugiLine(strLine)
+	if not tPart then return nil end
+	local cur = tState[tPart.key]
+	if not cur or cur.total ~= tPart.total or (tPart.index == 1 and cur.parts[1] ~= nil) then
+		cur = { total = tPart.total, parts = {}, count = 0 }
+		tState[tPart.key] = cur
+	end
+	if cur.parts[tPart.index] == nil then
+		cur.count = cur.count + 1
+	end
+	cur.parts[tPart.index] = tPart.chunk
+	if cur.count >= cur.total then
+		local tOrdered = {}
+		for i = 1, cur.total do
+			if cur.parts[i] == nil then return nil end
+			tOrdered[i] = cur.parts[i]
+		end
+		tState[tPart.key] = nil
+		local strPayload = table.concat(tOrdered)
+		local vDecoded, strErr = JsonDecode(strPayload)
+		return tPart.key, vDecoded, strErr, strPayload
+	end
+	return nil
+end
+
+local function ExtractChatText(tMessage)
+	if type(tMessage) ~= "table" then return "" end
+	local tParts = {}
+	for _, tSeg in ipairs(tMessage.arMessageSegments or {}) do
+		tParts[#tParts + 1] = tSeg.strText or ""
+	end
+	return table.concat(tParts)
+end
+
+local function ShouldSuppressChatMessage(channel, tMessage)
+	local nType = channel and channel.GetType and channel:GetType() or nil
+	if ChatSystemLib and ChatSystemLib.ChatChannel_System and nType ~= nil and nType ~= ChatSystemLib.ChatChannel_System then
+		return false
+	end
+	return IsBugiChatLine(ExtractChatText(tMessage))
+end
+
+local function FormatStatusLabel(strCode)
+	return ktStatusLabels[strCode] or tostring(strCode or "")
+end
+
+local function FormatTimestamp(nEpoch)
+	if type(nEpoch) ~= "number" or nEpoch <= 0 then return "" end
+	local ok, str = pcall(os.date, "%Y-%m-%d %H:%M", nEpoch)
+	return ok and str or ""
+end
+
+local function TrimText(s)
+	return tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function Utf8Len(s)
+	local _, n = tostring(s or ""):gsub("[^\128-\191]", "")
+	return n
+end
+
+local function EstimateWrappedHeight(strText, nCharsPerLine, nLineHeight, nMinHeight)
+	local s = tostring(strText or "")
+	if s == "" then return nMinHeight or 0 end
+	local nTotalLines = 0
+	local nPos = 1
+	while true do
+		local nNl = s:find("\n", nPos, true)
+		local strSeg = nNl and s:sub(nPos, nNl - 1) or s:sub(nPos)
+		local nChars = Utf8Len(strSeg)
+		nTotalLines = nTotalLines + math.max(1, math.ceil(nChars / nCharsPerLine))
+		if not nNl then break end
+		nPos = nNl + 1
+	end
+	return math.max(nMinHeight or nLineHeight, nTotalLines * nLineHeight + 8)
+end
+
 -- Exposed for tests run outside the client.
 NexusBugReport.JsonEncode = JsonEncode
+NexusBugReport.JsonDecode = JsonDecode
 NexusBugReport.SplitChunks = SplitChunks
+NexusBugReport.IsBugiChatLine = IsBugiChatLine
+NexusBugReport.ParseBugiLine = ParseBugiLine
+NexusBugReport.NewBugiAssembler = NewBugiAssembler
+NexusBugReport.ReassembleBugiLine = ReassembleBugiLine
+NexusBugReport.ShouldSuppressChatMessage = ShouldSuppressChatMessage
+NexusBugReport.FormatStatusLabel = FormatStatusLabel
+NexusBugReport.EstimateWrappedHeight = EstimateWrappedHeight
 
 -----------------------------------------------------------------------------------------------
 -- Addon
@@ -144,10 +435,26 @@ function NexusBugReport:OnLoad()
 	self.tErrors = {}
 	self.strCategory = "other"
 	self.tQueue = nil
+	self.strQueueMode = nil
 	self.fReplyUntil = 0
+	self.fReplyAckUntil = 0
+	self.strActiveTab = "new"
+	self.tBugiState = NewBugiAssembler()
+	self.tTickets = {}
+	self.nSelectedTicketId = nil
+	self.tCurrentDetail = nil
+	self.nUnreadCount = 0
+	self.nLastToastMaxId = 0
+	self.nToastReportId = nil
+	self.bHelloAcked = false
+	self.nHelloAttempts = 0
+	self.tTicketRowForms = {}
+	self.tCommentForms = {}
 
 	Apollo.RegisterEventHandler("ChatMessage", "OnChatMessage", self)
 	Apollo.RegisterEventHandler("LuaError", "OnLuaError", self)
+	Apollo.RegisterEventHandler("ChangeWorld", "OnWorldEntered", self)
+	Apollo.RegisterEventHandler("CharacterCreated", "OnWorldEntered", self)
 
 	self.xmlDoc = XmlDoc.CreateFromFile("NexusBugReport.xml")
 	self.xmlDoc:RegisterCallback("OnDocumentReady", self)
@@ -158,6 +465,14 @@ function NexusBugReport:OnDocumentReady()
 
 	self.wndMain = Apollo.LoadForm(self.xmlDoc, "NexusBugReportForm", nil, self)
 	self.wndMain:Show(false, true)
+	self.wndHeader = self.wndMain:FindChild("Header")
+	self.wndTabNew = self.wndMain:FindChild("TabNewReport")
+	self.wndTabTickets = self.wndMain:FindChild("TabMyTickets")
+	self.wndUnreadBadge = self.wndMain:FindChild("UnreadBadge")
+	self.wndNewPanel = self.wndMain:FindChild("NewReportPanel")
+	self.wndTicketsPanel = self.wndMain:FindChild("MyTicketsPanel")
+
+	-- New Report controls
 	self.wndDescription = self.wndMain:FindChild("Description")
 	self.wndCounter = self.wndMain:FindChild("Counter")
 	self.wndStatus = self.wndMain:FindChild("Status")
@@ -169,17 +484,98 @@ function NexusBugReport:OnDocumentReady()
 	self.wndCategoryList = self.wndMain:FindChild("CategoryList")
 	self.wndDescription:SetMaxTextLength(kMaxChars)
 
+	-- My Tickets controls
+	self.wndTicketsStatus = self.wndMain:FindChild("TicketsStatus")
+	self.wndTicketsList = self.wndMain:FindChild("TicketsList")
+	self.wndTicketsEmpty = self.wndMain:FindChild("TicketsEmptyLabel")
+	self.wndTicketDetail = self.wndMain:FindChild("TicketDetailPanel")
+	self.wndDetailHeader = self.wndMain:FindChild("DetailHeader")
+	self.wndDetailScroll = self.wndMain:FindChild("DetailScroll")
+	self.wndDetailDescription = self.wndMain:FindChild("DetailDescription")
+	self.wndDetailResolution = self.wndMain:FindChild("DetailResolution")
+	self.wndDetailComments = self.wndMain:FindChild("DetailComments")
+	self.wndReplySection = self.wndMain:FindChild("ReplySection")
+	self.wndReplyBox = self.wndMain:FindChild("ReplyBox")
+	self.wndReplyCounter = self.wndMain:FindChild("ReplyCounter")
+	self.wndReplyStatus = self.wndMain:FindChild("ReplyStatus")
+	self.wndSendReplyBtn = self.wndMain:FindChild("SendReplyBtn")
+	self.wndReplyClosedNotice = self.wndMain:FindChild("ReplyClosedNotice")
+	if self.wndReplyBox then self.wndReplyBox:SetMaxTextLength(kReplyMaxChars) end
+
+	-- Floating HUD notification toast
+	self.wndToast = Apollo.LoadForm(self.xmlDoc, "NexusBugNotifyToast", nil, self)
+	if self.wndToast then
+		self.wndToast:Show(false, true)
+		self.wndToastText = self.wndToast:FindChild("ToastText")
+	end
+
 	Apollo.RegisterSlashCommand("bug", "OnSlash", self)
 	Apollo.RegisterSlashCommand("bugreport", "OnSlash", self)
+	Apollo.RegisterSlashCommand("bugs", "OnSlashTickets", self)
+	Apollo.RegisterSlashCommand("tickets", "OnSlashTickets", self)
 	Apollo.RegisterEventHandler("NexusBugReport_Toggle", "OnSlash", self)
 	Apollo.RegisterEventHandler("TargetUnitChanged", "OnTargetChanged", self)
 	Apollo.RegisterEventHandler("InterfaceMenuListHasLoaded", "OnInterfaceMenuListHasLoaded", self)
 	self:OnInterfaceMenuListHasLoaded()
+	self:EnsureChatLogHook()
+	self:ScheduleHello()
 end
 
 function NexusBugReport:OnInterfaceMenuListHasLoaded()
 	Event_FireGenericEvent("InterfaceMenuList_NewAddOn", "Report a Bug",
 		{ "NexusBugReport_Toggle", "", "Icon_Windows32_UI_CRB_InterfaceMenu_SupportTicket" })
+end
+
+function NexusBugReport:EnsureChatLogHook()
+	pcall(function()
+		local chatLog = Apollo.GetAddon("ChatLog")
+		if chatLog and type(chatLog.OnChatMessage) == "function" and not chatLog.__naBugiHooked then
+			local fnOrig = chatLog.OnChatMessage
+			chatLog.__naBugiHooked = true
+			chatLog.OnChatMessage = function(selfLog, channel, tMessage, ...)
+				local okSuppress, bDrop = pcall(ShouldSuppressChatMessage, channel, tMessage)
+				if okSuppress and bDrop then
+					return
+				end
+				return fnOrig(selfLog, channel, tMessage, ...)
+			end
+		end
+	end)
+end
+
+function NexusBugReport:ScheduleHello()
+	if self.bHelloAcked then return end
+	if self.timerHello then self.timerHello:Stop() self.timerHello = nil end
+	self.timerHello = ApolloTimer.Create(0.8, false, "TrySendHello", self)
+end
+
+function NexusBugReport:OnWorldEntered()
+	self:EnsureChatLogHook()
+	self.bHelloAcked = false
+	self.nHelloAttempts = 0
+	self:ScheduleHello()
+end
+
+function NexusBugReport:TrySendHello()
+	if self.bHelloAcked then return end
+	local ok, unitPlayer = pcall(GameLib.GetPlayerUnit)
+	if ok and unitPlayer ~= nil then
+		if self.nHelloAttempts >= kHelloMaxAttempts then
+			self.timerHello = nil
+			return
+		end
+		self.nHelloAttempts = self.nHelloAttempts + 1
+		pcall(ChatSystemLib.Command, "/s !bugi hello")
+		if self.nHelloAttempts < kHelloMaxAttempts and not self.bHelloAcked then
+			if self.timerHello then self.timerHello:Stop() end
+			self.timerHello = ApolloTimer.Create(kHelloRetrySec, false, "TrySendHello", self)
+		else
+			self.timerHello = nil
+		end
+	else
+		if self.timerHello then self.timerHello:Stop() end
+		self.timerHello = ApolloTimer.Create(1.5, false, "TrySendHello", self)
+	end
 end
 
 -----------------------------------------------------------------------------------------------
@@ -194,12 +590,28 @@ end
 
 function NexusBugReport:OnChatMessage(channel, tMessage)
 	pcall(function()
-		if self.fReplyUntil <= 0 then return end
 		if channel:GetType() ~= ChatSystemLib.ChatChannel_System then return end
-		local tParts = {}
-		for _, tSeg in ipairs(tMessage.arMessageSegments or {}) do tParts[#tParts + 1] = tSeg.strText end
-		local strLine = table.concat(tParts)
+		local strLine = ExtractChatText(tMessage)
 
+		if IsBugiChatLine(strLine) then
+			self:EnsureChatLogHook()
+			local strKey, vData = ReassembleBugiLine(self.tBugiState, strLine)
+			if strKey ~= nil then
+				self:HandleBugiPayload(strKey, vData)
+			end
+			return
+		end
+
+		if strLine:find("You have ") and strLine:find("unread repl") and strLine:find("bug report") then
+			local strNum = strLine:match("#(%d+)")
+			local nNum = strNum and tonumber(strNum) or nil
+			if self.nUnreadCount <= 0 and self.wndToast and not self.wndToast:IsShown() then
+				self:ShowNotifyToast(1, nNum)
+			end
+			return
+		end
+
+		if self.fReplyUntil <= 0 then return end
 		if strLine:find("ug report") or strLine:find("Bug report") then
 			local bReceived = strLine:find("received") ~= nil
 			local strShown = bReceived and (strLine .. " Add screenshots at nexusascension.com/account") or strLine
@@ -208,6 +620,133 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 			self.fReplyUntil = 0
 		end
 	end)
+end
+
+function NexusBugReport:HandleBugiPayload(strKey, vData)
+	if type(vData) ~= "table" then return end
+	if not self.bHelloAcked then
+		self.bHelloAcked = true
+		if self.timerHello then self.timerHello:Stop() self.timerHello = nil end
+	end
+	if strKey == "list" then
+		if vData.ok then
+			self.tTickets = vData.tickets or {}
+			self:UpdateUnreadFromTickets()
+			self:RenderTicketList()
+			self:ShowTicketsStatus("", true)
+		else
+			self:ShowTicketsStatus("Could not load tickets right now. Please try again.", false)
+		end
+	elseif strKey == "detail" then
+		if vData.ok then
+			self.tCurrentDetail = vData
+			self:MarkTicketReadLocally(vData.id)
+			self:RenderTicketDetail(vData)
+			self:ShowTicketsStatus("", true)
+		else
+			self:ShowTicketsStatus("Ticket #" .. tostring(vData.id or "?") .. " could not be loaded.", false)
+		end
+	elseif strKey == "reply" then
+		self.fReplyAckUntil = 0
+		if self.timerReply then self.timerReply:Stop() self.timerReply = nil end
+		if vData.ok then
+			if self.wndReplyBox then self.wndReplyBox:SetText("") self:UpdateReplyCounter() end
+			self:ShowReplyStatus("Reply posted!", true)
+			if self.nSelectedTicketId then
+				self:FetchTicketDetail(self.nSelectedTicketId)
+			end
+		else
+			self:ShowReplyStatus(vData.msg or "Could not send reply.", false)
+		end
+		if self.wndSendReplyBtn then self.wndSendReplyBtn:Enable(true) end
+	elseif strKey == "notify" or strKey == "unread" then
+		local nUnread = tonumber(vData.unread) or 0
+		local nMaxId = tonumber(vData.max_id) or 0
+		local tReports = type(vData.reports) == "table" and vData.reports or {}
+		self:SetUnreadBadge(nUnread)
+		if strKey == "notify" and nUnread > 0 and nMaxId > self.nLastToastMaxId then
+			self.nLastToastMaxId = nMaxId
+			self:ShowNotifyToast(nUnread, tonumber(tReports[1]))
+		end
+	end
+end
+
+function NexusBugReport:SetUnreadBadge(nCount)
+	nCount = tonumber(nCount) or 0
+	self.nUnreadCount = nCount
+	if self.wndUnreadBadge then
+		if nCount > 0 then
+			self.wndUnreadBadge:SetText(tostring(nCount))
+			self.wndUnreadBadge:Show(true)
+		else
+			self.wndUnreadBadge:SetText("")
+			self.wndUnreadBadge:Show(false)
+		end
+	end
+	if self.wndTabTickets then
+		if nCount > 0 then
+			self.wndTabTickets:SetText("My Tickets (" .. tostring(nCount) .. ")")
+		else
+			self.wndTabTickets:SetText("My Tickets")
+		end
+	end
+end
+
+function NexusBugReport:UpdateUnreadFromTickets()
+	local nUnread = 0
+	for _, t in ipairs(self.tTickets or {}) do
+		if (tonumber(t.unread) or 0) > 0 then
+			nUnread = nUnread + 1
+		end
+	end
+	self:SetUnreadBadge(nUnread)
+end
+
+function NexusBugReport:MarkTicketReadLocally(nId)
+	local bChanged = false
+	for _, t in ipairs(self.tTickets or {}) do
+		if t.id == nId and (tonumber(t.unread) or 0) > 0 then
+			t.unread = 0
+			bChanged = true
+		end
+	end
+	if bChanged then
+		self:UpdateUnreadFromTickets()
+		self:RenderTicketList()
+	end
+	if self.nUnreadCount == 0 and self.wndToast and self.wndToast:IsShown() then
+		self.wndToast:Show(false)
+	end
+end
+
+function NexusBugReport:ShowNotifyToast(nUnread, nReportId)
+	self.nToastReportId = nReportId
+	if not self.wndToast then return end
+	local strMsg
+	if nReportId then
+		if nUnread > 1 then
+			strMsg = string.format("You have %d unread replies (latest: #%d). Click to open.", nUnread, nReportId)
+		else
+			strMsg = string.format("You have a new reply on bug report #%d. Click to view.", nReportId)
+		end
+	else
+		strMsg = string.format("You have %d unread ticket reply(s). Click to view.", nUnread)
+	end
+	if self.wndToastText then self.wndToastText:SetText(strMsg) end
+	self.wndToast:Show(true)
+end
+
+function NexusBugReport:OnToastClick()
+	if self.wndToast then self.wndToast:Show(false) end
+	self:OpenWindow("tickets")
+	if self.nToastReportId then
+		self.nSelectedTicketId = self.nToastReportId
+		self:FetchTicketDetail(self.nToastReportId)
+	end
+end
+
+function NexusBugReport:OnToastDismiss()
+	if self.wndToast then self.wndToast:Show(false) end
 end
 
 function NexusBugReport:OnLuaError(tAddon, strError)
@@ -256,8 +795,6 @@ function NexusBugReport:GatherClient()
 	return t
 end
 
--- The text the window shows for the current target: its name and, when the client's unit API exposes one, the
--- creature id (the server also names the target and its NPC id in its answer). Another player is never named.
 function NexusBugReport:TargetText()
 	local ok, strText = pcall(function()
 		local unitPlayer = GameLib.GetPlayerUnit()
@@ -286,15 +823,18 @@ function NexusBugReport:OnTargetChanged()
 end
 
 -----------------------------------------------------------------------------------------------
--- Window
+-- Window & Tabs
 -----------------------------------------------------------------------------------------------
 
-function NexusBugReport:OnSlash()
+function NexusBugReport:OpenWindow(strTab)
 	if self.wndMain == nil then return end
-	if self.wndMain:IsShown() then
-		self:CloseWindow()
+	self:EnsureChatLogHook()
+	if not self.bHelloAcked then self:TrySendHello() end
+	self.wndMain:Invoke()
+	if strTab == "tickets" then
+		self:SwitchTab("tickets")
 	else
-		self.wndMain:Invoke()
+		self:SwitchTab("new")
 		self.wndDescription:SetFocus()
 		self:UpdateCounter()
 		self:RefreshTarget()
@@ -302,15 +842,69 @@ function NexusBugReport:OnSlash()
 	end
 end
 
+function NexusBugReport:OnSlash()
+	if self.wndMain == nil then return end
+	if self.wndMain:IsShown() then
+		self:CloseWindow()
+	else
+		self:OpenWindow("new")
+	end
+end
+
+function NexusBugReport:OnSlashTickets()
+	if self.wndMain == nil then return end
+	if self.wndMain:IsShown() and self.strActiveTab == "tickets" then
+		self:CloseWindow()
+	else
+		self:OpenWindow("tickets")
+	end
+end
+
+function NexusBugReport:SwitchTab(strTab)
+	self.strActiveTab = strTab
+	local bTickets = (strTab == "tickets")
+	if self.wndTabNew then self.wndTabNew:SetCheck(not bTickets) end
+	if self.wndTabTickets then self.wndTabTickets:SetCheck(bTickets) end
+	if self.wndNewPanel then self.wndNewPanel:Show(not bTickets) end
+	if self.wndTicketsPanel then self.wndTicketsPanel:Show(bTickets) end
+	if self.wndHeader then
+		self.wndHeader:SetText(bTickets and "My Bug Tickets" or "Report a Bug")
+	end
+	if bTickets then
+		self:ShowTicketListPane()
+		self:FetchTicketList()
+	end
+end
+
+function NexusBugReport:OnTabNewReport()
+	self:SwitchTab("new")
+end
+
+function NexusBugReport:OnTabMyTickets()
+	self:SwitchTab("tickets")
+end
+
 function NexusBugReport:CloseWindow()
-	self.wndCategoryList:Show(false)
-	self.wndCategoryBtn:SetCheck(false)
-	self.wndMain:Show(false)
+	if self.wndCategoryList then self.wndCategoryList:Show(false) end
+	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
+	if self.wndMain then self.wndMain:Show(false) end
 end
 
 function NexusBugReport:ShowStatus(strText, bGood)
 	self.wndStatus:SetText(strText or "")
 	self.wndStatus:SetTextColor(ApolloColor.new(bGood and "UI_TextHoloBodyHighlight" or "ffff6a6a"))
+end
+
+function NexusBugReport:ShowTicketsStatus(strText, bGood)
+	if not self.wndTicketsStatus then return end
+	self.wndTicketsStatus:SetText(strText or "")
+	self.wndTicketsStatus:SetTextColor(ApolloColor.new(bGood and "UI_TextHoloBodyHighlight" or "ffff6a6a"))
+end
+
+function NexusBugReport:ShowReplyStatus(strText, bGood)
+	if not self.wndReplyStatus then return end
+	self.wndReplyStatus:SetText(strText or "")
+	self.wndReplyStatus:SetTextColor(ApolloColor.new(bGood and "ff8ce99a" or "ffff6a6a"))
 end
 
 function NexusBugReport:UpdateCounter()
@@ -320,8 +914,20 @@ function NexusBugReport:UpdateCounter()
 	return nLen
 end
 
+function NexusBugReport:UpdateReplyCounter()
+	if not self.wndReplyBox or not self.wndReplyCounter then return 0 end
+	local nLen = Apollo.StringLength(self.wndReplyBox:GetText() or "")
+	self.wndReplyCounter:SetText(nLen .. " / " .. kReplyMaxChars)
+	self.wndReplyCounter:SetTextColor(ApolloColor.new(nLen >= kReplyMaxChars and "ffff6a6a" or "UI_TextHoloBody"))
+	return nLen
+end
+
 function NexusBugReport:OnDescriptionChanged()
 	self:UpdateCounter()
+end
+
+function NexusBugReport:OnReplyChanged()
+	self:UpdateReplyCounter()
 end
 
 function NexusBugReport:OnCategoryOpen()
@@ -348,7 +954,223 @@ function NexusBugReport:OnCancel()
 end
 
 -----------------------------------------------------------------------------------------------
--- Sending
+-- My Tickets: fetching, rendering, and replying
+-----------------------------------------------------------------------------------------------
+
+function NexusBugReport:FetchTicketList()
+	self:ShowTicketsStatus("Loading your bug reports...", true)
+	pcall(ChatSystemLib.Command, "/s !bugi list")
+end
+
+function NexusBugReport:FetchTicketDetail(nTicketId)
+	self:ShowTicketsStatus("Loading ticket #" .. tostring(nTicketId) .. "...", true)
+	pcall(ChatSystemLib.Command, string.format("/s !bugi show %d", nTicketId))
+end
+
+function NexusBugReport:OnRefreshTickets()
+	if self.wndTicketDetail and self.wndTicketDetail:IsShown() and self.nSelectedTicketId then
+		self:FetchTicketDetail(self.nSelectedTicketId)
+	else
+		self:FetchTicketList()
+	end
+end
+
+function NexusBugReport:ShowTicketListPane()
+	if self.wndTicketDetail then self.wndTicketDetail:Show(false) end
+	if self.wndTicketsList then self.wndTicketsList:Show(true) end
+	if self.wndTicketsEmpty then self.wndTicketsEmpty:Show(#self.tTickets == 0) end
+end
+
+function NexusBugReport:RenderTicketList()
+	if not self.wndTicketsList or not self.xmlDoc then return end
+	for _, wndRow in ipairs(self.tTicketRowForms) do
+		wndRow:Destroy()
+	end
+	self.tTicketRowForms = {}
+
+	if self.wndTicketsEmpty then
+		self.wndTicketsEmpty:Show((not self.wndTicketDetail or not self.wndTicketDetail:IsShown()) and #self.tTickets == 0)
+	end
+
+	for idx, t in ipairs(self.tTickets) do
+		local wndRow = Apollo.LoadForm(self.xmlDoc, "TicketRowForm", self.wndTicketsList, self)
+		local nTop = (idx - 1) * 66
+		wndRow:SetAnchorOffsets(0, nTop, -18, nTop + 64)
+
+		local btn = wndRow:FindChild("TicketRowBtn")
+		if btn then btn:SetData(t.id) end
+
+		local strZone = (t.zone and t.zone ~= "") and (" - " .. t.zone) or ""
+		local strDate = FormatTimestamp(t.at)
+		local strDatePart = strDate ~= "" and (" - " .. strDate) or ""
+		local strCat = ktCategories[t.cat] or tostring(t.cat or "Other")
+		local strTitle = string.format("#%d [%s] %s%s%s", t.id or 0, FormatStatusLabel(t.status), strCat, strZone, strDatePart)
+
+		local wndTitle = wndRow:FindChild("RowTitle")
+		if wndTitle then wndTitle:SetText(strTitle) end
+
+		local wndSummary = wndRow:FindChild("RowSummary")
+		if wndSummary then wndSummary:SetText(t.summary or "") end
+
+		local nReplies = tonumber(t.replies) or 0
+		local wndReplies = wndRow:FindChild("RowReplies")
+		if wndReplies then
+			wndReplies:SetText(nReplies == 1 and "1 reply" or (tostring(nReplies) .. " replies"))
+		end
+
+		local wndPill = wndRow:FindChild("NewReplyPill")
+		if wndPill then wndPill:Show((tonumber(t.unread) or 0) > 0) end
+
+		self.tTicketRowForms[#self.tTicketRowForms + 1] = wndRow
+	end
+	self.wndTicketsList:ArrangeChildrenVert()
+end
+
+function NexusBugReport:OnTicketRowClick(wndHandler)
+	local nId = wndHandler and wndHandler:GetData()
+	if not nId then return end
+	self.nSelectedTicketId = nId
+	self:FetchTicketDetail(nId)
+end
+
+function NexusBugReport:OnBackToList()
+	self.nSelectedTicketId = nil
+	self.tCurrentDetail = nil
+	self:ShowReplyStatus("", true)
+	self:ShowTicketListPane()
+end
+
+function NexusBugReport:RenderTicketDetail(d)
+	if not self.wndTicketDetail or not self.xmlDoc then return end
+	self.nSelectedTicketId = d.id
+	if self.wndTicketsList then self.wndTicketsList:Show(false) end
+	if self.wndTicketsEmpty then self.wndTicketsEmpty:Show(false) end
+	self.wndTicketDetail:Show(true)
+
+	local strZone = (d.zone and d.zone ~= "") and (" - " .. d.zone) or ""
+	local strCat = ktCategories[d.cat] or tostring(d.cat or "Other")
+	if self.wndDetailHeader then
+		self.wndDetailHeader:SetText(string.format("#%d - %s (%s%s)", d.id or 0, FormatStatusLabel(d.status), strCat, strZone))
+	end
+	local nYCursor = 6
+	local nDescH = EstimateWrappedHeight(d.desc or "", 64, 17, 42)
+	if self.wndDetailDescription then
+		self.wndDetailDescription:SetText(d.desc or "")
+		if self.wndDetailDescription.SetAnchorOffsets then
+			self.wndDetailDescription:SetAnchorOffsets(8, nYCursor, -22, nYCursor + nDescH)
+		end
+	end
+	nYCursor = nYCursor + nDescH + 8
+
+	local bHasNote = d.note ~= nil and d.note ~= ""
+	if self.wndDetailResolution then
+		if bHasNote then
+			local strNote = "Resolution note: " .. tostring(d.note)
+			local nNoteH = EstimateWrappedHeight(strNote, 64, 17, 26)
+			self.wndDetailResolution:SetText(strNote)
+			if self.wndDetailResolution.SetAnchorOffsets then
+				self.wndDetailResolution:SetAnchorOffsets(8, nYCursor, -22, nYCursor + nNoteH)
+			end
+			self.wndDetailResolution:Show(true)
+			nYCursor = nYCursor + nNoteH + 8
+		else
+			self.wndDetailResolution:SetText("")
+			self.wndDetailResolution:Show(false)
+		end
+	end
+
+	for _, wndC in ipairs(self.tCommentForms) do
+		wndC:Destroy()
+	end
+	self.tCommentForms = {}
+
+	local nY = 0
+	for _, c in ipairs(d.comments or {}) do
+		local wndC = Apollo.LoadForm(self.xmlDoc, "TicketCommentForm", self.wndDetailComments, self)
+		local bTeam = (c.author == "team")
+		local wndAuth = wndC:FindChild("CommentAuthor")
+		local wndTime = wndC:FindChild("CommentTime")
+		local wndBody = wndC:FindChild("CommentBody")
+		if wndAuth then
+			wndAuth:SetText(bTeam and "Nexus Ascension Team" or "You")
+			wndAuth:SetTextColor(ApolloColor.new(bTeam and "ffffd166" or "UI_TextHoloTitle"))
+		end
+		if wndTime then
+			wndTime:SetText(FormatTimestamp(c.at))
+		end
+		if wndBody then
+			wndBody:SetText(c.body or "")
+			wndBody:SetTextColor(ApolloColor.new(bTeam and "UI_TextHoloBodyHighlight" or "UI_TextHoloBody"))
+		end
+		local nBodyH = EstimateWrappedHeight(c.body or "", 60, 17, 22)
+		local nH = 26 + nBodyH
+		wndC:SetAnchorOffsets(0, nY, 0, nY + nH)
+		nY = nY + nH + 4
+		self.tCommentForms[#self.tCommentForms + 1] = wndC
+	end
+	if self.wndDetailComments then
+		self.wndDetailComments:SetAnchorOffsets(4, nYCursor, -18, nYCursor + math.max(40, nY))
+	end
+	if self.wndDetailScroll then
+		self.wndDetailScroll:RecalculateContentExtents()
+	end
+
+	local bCanReply = d.can_reply == true
+	if self.wndReplySection then self.wndReplySection:Show(bCanReply) end
+	if self.wndReplyClosedNotice then self.wndReplyClosedNotice:Show(not bCanReply) end
+	self:UpdateReplyCounter()
+	self:ShowReplyStatus("", true)
+end
+
+function NexusBugReport:BuildReplyLines(nReportId, strBody)
+	local strClean = TrimText(strBody)
+	if strClean == "" then return nil, "Please write a reply first." end
+	if Utf8Len(strClean) > kReplyMaxChars then
+		return nil, "Replies are limited to " .. kReplyMaxChars .. " characters."
+	end
+	local strKey = string.format("r%d%04d", math.floor(GameLib.GetGameTime() or 0) % 100000, math.random(0, 9999))
+	local nOverhead = #("/s !bugp " .. strKey .. " 64/64 ")
+	local nChunk = kLineMax - nOverhead
+	local strPayload = JsonEncode({ body = strClean })
+	local tChunks = SplitChunks(strPayload, nChunk)
+	if #tChunks > kMaxChunks then
+		return nil, "Reply is too long to send."
+	end
+	local tLines = {}
+	for i, strChunk in ipairs(tChunks) do
+		tLines[#tLines + 1] = string.format("/s !bugp %s %d/%d %s", strKey, i, #tChunks, strChunk)
+	end
+	tLines[#tLines + 1] = string.format("/s !bugi reply %d #%s", tonumber(nReportId) or 0, strKey)
+	return tLines
+end
+
+function NexusBugReport:OnSendReply()
+	if self.tQueue then return end
+	if not self.nSelectedTicketId then return end
+	local strBody = TrimText(self.wndReplyBox and self.wndReplyBox:GetText() or "")
+	if Apollo.StringLength(strBody) < 1 then
+		self:ShowReplyStatus("Please enter a reply.", false)
+		return
+	end
+	if Apollo.StringLength(strBody) > kReplyMaxChars then
+		self:ShowReplyStatus("Replies are limited to " .. kReplyMaxChars .. " characters.", false)
+		return
+	end
+	local tLines, strProblem = self:BuildReplyLines(self.nSelectedTicketId, strBody)
+	if not tLines then
+		self:ShowReplyStatus(strProblem, false)
+		return
+	end
+	self.tQueue = tLines
+	self.strQueueMode = "reply"
+	self.nTotal = #tLines
+	if self.wndSendReplyBtn then self.wndSendReplyBtn:Enable(false) end
+	self:ShowReplyStatus("Sending reply...", true)
+	self.timerSend = ApolloTimer.Create(kSendInterval, true, "OnSendTick", self)
+end
+
+-----------------------------------------------------------------------------------------------
+-- Sending new bug reports (existing !bugp + !bug flow)
 -----------------------------------------------------------------------------------------------
 
 local function FormatDescription(strDescription, strCategory)
@@ -394,7 +1216,7 @@ end
 
 function NexusBugReport:OnSend()
 	if self.tQueue then return end
-	local strDescription = (self.wndDescription:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local strDescription = TrimText(self.wndDescription:GetText() or "")
 	local nLen = Apollo.StringLength(strDescription)
 	if nLen < kMinChars then
 		self:ShowStatus("Please describe the problem in at least " .. kMinChars .. " characters.", false)
@@ -406,6 +1228,7 @@ function NexusBugReport:OnSend()
 		return
 	end
 	self.tQueue = tLines
+	self.strQueueMode = "report"
 	self.nTotal = #tLines
 	self.wndSend:Enable(false)
 	self:ShowStatus("Sending report (0/" .. self.nTotal .. ")...", true)
@@ -414,17 +1237,31 @@ end
 
 function NexusBugReport:OnSendTick()
 	local tQueue = self.tQueue
+	local strMode = self.strQueueMode
 	if not tQueue then self:StopSending() return end
 	local strLine = table.remove(tQueue, 1)
 	if strLine then
 		ChatSystemLib.Command(strLine)
-		self:ShowStatus("Sending report (" .. (self.nTotal - #tQueue) .. "/" .. self.nTotal .. ")...", true)
+		if strMode == "reply" then
+			self:ShowReplyStatus("Sending reply (" .. (self.nTotal - #tQueue) .. "/" .. self.nTotal .. ")...", true)
+		else
+			self:ShowStatus("Sending report (" .. (self.nTotal - #tQueue) .. "/" .. self.nTotal .. ")...", true)
+		end
 	end
 	if #tQueue == 0 then
 		self:StopSending()
-		self.fReplyUntil = 1
-		self:ShowStatus("Report sent. Waiting for the server...", true)
-		self.timerReply = ApolloTimer.Create(kReplyWindow, false, "OnReplyTimeout", self)
+		if strMode == "reply" then
+			self.fReplyAckUntil = 1
+			if self.wndSendReplyBtn then self.wndSendReplyBtn:Enable(false) end
+			self:ShowReplyStatus("Reply sent. Waiting for confirmation...", true)
+			if self.timerReply then self.timerReply:Stop() end
+			self.timerReply = ApolloTimer.Create(kReplyWindow, false, "OnReplyTimeout", self)
+		else
+			self.fReplyUntil = 1
+			self:ShowStatus("Report sent. Waiting for the server...", true)
+			if self.timerReply then self.timerReply:Stop() end
+			self.timerReply = ApolloTimer.Create(kReplyWindow, false, "OnReplyTimeout", self)
+		end
 	end
 end
 
@@ -433,12 +1270,19 @@ function NexusBugReport:OnReplyTimeout()
 		self.fReplyUntil = 0
 		self:ShowStatus("No answer from the server yet. Your report may still arrive.", false)
 	end
+	if self.fReplyAckUntil > 0 then
+		self.fReplyAckUntil = 0
+		if self.wndSendReplyBtn then self.wndSendReplyBtn:Enable(true) end
+		self:ShowReplyStatus("No answer from the server yet. Click Refresh to check your thread.", false)
+	end
 end
 
 function NexusBugReport:StopSending()
 	self.tQueue = nil
+	self.strQueueMode = nil
 	if self.timerSend then self.timerSend:Stop() self.timerSend = nil end
-	self.wndSend:Enable(true)
+	if self.wndSend then self.wndSend:Enable(true) end
+	if self.wndSendReplyBtn then self.wndSendReplyBtn:Enable(true) end
 end
 
 local NexusBugReportInst = NexusBugReport:new()
