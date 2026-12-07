@@ -29,6 +29,8 @@ local function make_widget(name)
 		_enabled = true,
 		_data = nil,
 		_destroyed = false,
+		_offsets = nil,
+		_to_front_count = 0,
 	}
 	function w:GetName() return self._name end
 	function w:SetText(t) self._text = tostring(t or "") end
@@ -44,9 +46,10 @@ local function make_widget(name)
 	function w:SetTextColor() end
 	function w:SetData(d) self._data = d end
 	function w:GetData() return self._data end
-	function w:SetAnchorOffsets() end
+	function w:SetAnchorOffsets(l, t, r, b) self._offsets = { l, t, r, b } end
 	function w:ArrangeChildrenVert() end
 	function w:RecalculateContentExtents() end
+	function w:ToFront() self._to_front_count = self._to_front_count + 1 end
 	function w:Destroy() self._destroyed = true end
 	function w:FindChild(cname)
 		if not children[cname] then
@@ -74,9 +77,16 @@ _G.ChatSystemLib = {
 	end,
 }
 _G.GameLib = {
+	CodeEnumAddonSaveLevel = {
+		General = 1,
+		Account = 2,
+		Realm = 3,
+		Character = 4,
+	},
 	GetGameTime = function() return 12345 end,
 	GetFrameRate = function() return 60.0 end,
 	GetLatency = function() return 42 end,
+	GetCurrentZoneId = function() return 10 end,
 	GetPlayerUnit = function()
 		return {
 			GetTarget = function() return nil end,
@@ -347,5 +357,435 @@ assert_eq(A.wndTabTickets:GetText(), "My Tickets")
 -- 7. Dynamic height wrapping prevents long multi-line descriptions from overlapping comments
 assert_true(A.EstimateWrappedHeight("line1\nline2\nline3", 64, 17, 42) > 42, "explicit newlines expand height")
 assert_true(A.EstimateWrappedHeight(string.rep("w", 1500), 64, 17, 42) >= 400, "long descriptions expand cleanly")
+
+-- 8. GatherActiveQuests: filtering, deduplication, sorting, fallback, and pcall safety
+_G.QuestLib = nil
+local q_none = A:GatherActiveQuests()
+assert_eq(#q_none, 0, "nil QuestLib returns empty quest list")
+
+local function make_quest(id, title, state, hidden)
+	return {
+		GetId = function() return id end,
+		GetTitle = function() return title end,
+		GetState = function() return state end,
+		ShouldHideFromQuestLog = function() return hidden == true end,
+	}
+end
+
+_G.QuestLib = {
+	GetAllEpisodes = function(bAllZones, bCompleted)
+		assert_eq(bAllZones, true)
+		assert_eq(bCompleted, true)
+		return {
+			{
+				GetAllQuests = function()
+					return {
+						make_quest(202, "Zebra Hunt", 1, false),
+						make_quest(105, "Alpha Patrol", 2, false),
+						make_quest(106, "Botched Run", 4, false),
+						make_quest(107, "Completed Task", 3, false),
+						make_quest(108, "Abandoned Task", 5, false),
+						make_quest(109, "Hidden Log Quest", 1, true),
+						make_quest(105, "Alpha Patrol Duplicate", 1, false),
+					}
+				end,
+			},
+			{
+				GetTrackedQuests = function()
+					return {
+						make_quest(104, "Alpha Patrol", 1, false),
+						make_quest(300, "  Trimmed Quest  ", 1, false),
+					}
+				end,
+			},
+		}
+	end,
+}
+
+local gathered = A:GatherActiveQuests()
+assert_eq(#gathered, 5, "expected 5 active non-hidden deduplicated quests")
+assert_eq(gathered[1].id, 104, "same-title tie-break sorts by id")
+assert_eq(gathered[1].title, "Alpha Patrol")
+assert_eq(gathered[2].id, 105)
+assert_eq(gathered[3].id, 106)
+assert_eq(gathered[4].id, 300)
+assert_eq(gathered[4].title, "Trimmed Quest")
+assert_eq(gathered[5].id, 202)
+
+-- Fallback to GetTrackedEpisodes when GetAllEpisodes errors
+_G.QuestLib = {
+	GetAllEpisodes = function() error("boom") end,
+	GetTrackedEpisodes = function()
+		return {
+			{
+				GetTrackedQuests = function()
+					return { make_quest(777, "Fallback Quest", 1, false) }
+				end,
+			},
+		}
+	end,
+}
+local fallback_quests = A:GatherActiveQuests()
+assert_eq(#fallback_quests, 1)
+assert_eq(fallback_quests[1].id, 777)
+assert_eq(fallback_quests[1].title, "Fallback Quest")
+
+-- Restore multi-quest mock for UI dropdown tests
+_G.QuestLib = {
+	GetAllEpisodes = function()
+		return {
+			{
+				GetAllQuests = function()
+					return {
+						make_quest(4201, "The Missing Bot", 1, false),
+						make_quest(4202, "Arena Trial", 4, false),
+					}
+				end,
+			},
+		}
+	end,
+}
+
+-- 9. Quest dropdown UI flow, layout shifts, FormatDescription, and BuildLines payload
+A:OnLoad()
+A:OnDocumentReady()
+assert_eq(A.strCategory, "other")
+assert_true(not A.wndQuestPickerRow:IsShown(), "QuestPickerRow hidden for default category")
+assert_eq(A.wndDescriptionLabel._offsets[2], 74)
+assert_eq(A.wndDescriptionLabel._offsets[4], 96)
+assert_eq(A.wndDescription._offsets[2], 100)
+assert_eq(A.wndDescription._offsets[4], -130)
+
+-- OnCategoryOpen closes QuestList, unchecks QuestBtn, shows CategoryList and brings to front
+A.wndQuestList:Show(true)
+A.wndQuestBtn:SetCheck(true)
+A:OnCategoryOpen()
+assert_true(not A.wndQuestList:IsShown(), "OnCategoryOpen closes QuestList")
+assert_true(not A.wndQuestBtn:IsChecked(), "OnCategoryOpen unchecks QuestBtn")
+assert_true(A.wndCategoryList:IsShown())
+assert_true(A.wndCategoryList._to_front_count >= 1)
+
+-- Guarded ToFront works even when ToFront is absent on mock
+local saved_cat_to_front = A.wndCategoryList.ToFront
+A.wndCategoryList.ToFront = nil
+A:OnCategoryOpen()
+A.wndCategoryList.ToFront = saved_cat_to_front
+
+-- Selecting Quest category reveals QuestPickerRow and shifts Description down
+A:OnCategoryPick(make_widget("Cat_quest"))
+assert_eq(A.strCategory, "quest")
+assert_true(A.wndQuestPickerRow:IsShown(), "QuestPickerRow shown for quest category")
+assert_eq(A.wndDescriptionLabel._offsets[2], 108)
+assert_eq(A.wndDescriptionLabel._offsets[4], 130)
+assert_eq(A.wndDescription._offsets[2], 134)
+assert_eq(A.wndDescription._offsets[4], -130)
+
+-- Opening Quest dropdown closes CategoryList, populates "(None / not listed)" + sorted active quests
+A.wndCategoryList:Show(true)
+A.wndCategoryBtn:SetCheck(true)
+A:OnQuestOpen()
+assert_true(not A.wndCategoryList:IsShown(), "OnQuestOpen closes CategoryList")
+assert_true(not A.wndCategoryBtn:IsChecked(), "OnQuestOpen unchecks CategoryBtn")
+assert_true(A.wndQuestList:IsShown(), "OnQuestOpen shows QuestList")
+assert_true(A.wndQuestList._to_front_count >= 1, "OnQuestOpen brings QuestList to front")
+assert_eq(#A.tQuestRowForms, 3)
+assert_eq(A.tQuestRowForms[1]:FindChild("QuestOptionBtn"):GetText(), "(None / not listed)")
+assert_eq(A.tQuestRowForms[2]:FindChild("QuestOptionBtn"):GetText(), "Arena Trial (#4202)")
+assert_eq(A.tQuestRowForms[3]:FindChild("QuestOptionBtn"):GetText(), "The Missing Bot (#4201)")
+
+-- Picking a quest populates selection and closes dropdown
+A:OnQuestPick(A.tQuestRowForms[3]:FindChild("QuestOptionBtn"))
+assert_true(A.tSelectedQuest ~= nil and A.tSelectedQuest.id == 4201)
+assert_eq(A.tSelectedQuest.title, "The Missing Bot")
+assert_eq(A.wndQuestBtn:GetText(), "The Missing Bot (#4201)")
+assert_true(not A.wndQuestBtn:IsChecked())
+assert_true(not A.wndQuestList:IsShown())
+
+-- Picking "(None / not listed)" clears selection
+A:OnQuestOpen()
+A:OnQuestPick(A.tQuestRowForms[1]:FindChild("QuestOptionBtn"))
+assert_eq(A.tSelectedQuest, nil)
+assert_eq(A.wndQuestBtn:GetText(), "(None / not listed)")
+
+-- SwitchTab & CloseWindow hide QuestList and uncheck QuestBtn
+A:OnQuestOpen()
+A.wndQuestBtn:SetCheck(true)
+A:SwitchTab("tickets")
+assert_true(not A.wndQuestList:IsShown(), "SwitchTab hides QuestList")
+assert_true(not A.wndQuestBtn:IsChecked(), "SwitchTab unchecks QuestBtn")
+A:SwitchTab("new")
+A:OnQuestOpen()
+A.wndQuestBtn:SetCheck(true)
+A:CloseWindow()
+assert_true(not A.wndQuestList:IsShown(), "CloseWindow hides QuestList")
+assert_true(not A.wndQuestBtn:IsChecked(), "CloseWindow unchecks QuestBtn")
+
+-- Selecting another category clears selected quest and restores layout
+A:OpenWindow("new")
+A:OnQuestOpen()
+A:OnQuestPick(A.tQuestRowForms[2]:FindChild("QuestOptionBtn"))
+assert_true(A.tSelectedQuest ~= nil)
+A:OnCategoryPick(make_widget("Cat_combat"))
+assert_eq(A.strCategory, "combat")
+assert_eq(A.tSelectedQuest, nil)
+assert_true(not A.wndQuestPickerRow:IsShown())
+assert_eq(A.wndQuestBtn:GetText(), "(None / not listed)")
+assert_eq(A.wndDescriptionLabel._offsets[2], 74)
+assert_eq(A.wndDescription._offsets[2], 100)
+
+-- FormatDescription & BuildLines with and without selected quest
+assert_eq(A.FormatDescription("  NPC won't talk  ", "quest", nil), "Quest: NPC won't talk")
+assert_eq(
+	A.FormatDescription("  NPC won't talk  ", "quest", { id = 4201, title = "The Missing Bot" }),
+	"Quest [The Missing Bot #4201]: NPC won't talk"
+)
+assert_eq(
+	A.FormatDescription("Quest [The Missing Bot #4201]: Already prefixed", "quest", { id = 4201, title = "The Missing Bot" }),
+	"Quest [The Missing Bot #4201]: Already prefixed"
+)
+
+local function decode_report_payload(lines)
+	local chunks = {}
+	for i = 1, #lines - 1 do
+		local _, _, _, ch = lines[i]:match("^/s !bugp (%w+) (%d+)/(%d+) (.+)$")
+		chunks[#chunks + 1] = ch
+	end
+	return A.JsonDecode(table.concat(chunks))
+end
+
+local lines_no_quest = A:BuildLines("NPC won't talk", "quest", A:GatherClient(), true, nil)
+local doc_no_quest = decode_report_payload(lines_no_quest)
+assert_eq(doc_no_quest.description, "Quest: NPC won't talk")
+assert_eq(doc_no_quest.quest_id, nil)
+assert_eq(doc_no_quest.quest_title, nil)
+
+local lines_with_quest = A:BuildLines("NPC won't talk", "quest", A:GatherClient(), true, { id = 4201, title = "The Missing Bot" })
+local doc_with_quest = decode_report_payload(lines_with_quest)
+assert_eq(doc_with_quest.description, "Quest [The Missing Bot #4201]: NPC won't talk")
+assert_eq(doc_with_quest.quest_id, 4201)
+assert_eq(doc_with_quest.quest_title, "The Missing Bot")
+
+-- 10. XML structural regression checks and version sync
+local function read_all(path)
+	local f, err = io.open(path, "r")
+	assert_true(f ~= nil, "failed to open " .. path .. ": " .. tostring(err))
+	local s = f:read("*a")
+	f:close()
+	return s
+end
+
+local xml_src = read_all(script_dir .. "../addons/NexusBugReport/NexusBugReport.xml")
+local props_src = read_all(script_dir .. "../Directory.Build.props")
+
+local function find_control_tag(name)
+	local pattern = '<Control%s[^>]*Name="' .. name .. '"[^>]*>'
+	local s, e = xml_src:find(pattern)
+	assert_true(s ~= nil, "missing control in XML: " .. name)
+	return xml_src:sub(s, e), s, e
+end
+
+local new_panel_tag, new_panel_pos = find_control_tag("NewReportPanel")
+local tickets_panel_tag, tickets_panel_pos = find_control_tag("MyTicketsPanel")
+assert_true(new_panel_tag:find('IgnoreMouse="1"') ~= nil, "NewReportPanel must have IgnoreMouse=\"1\"")
+assert_true(tickets_panel_tag:find('IgnoreMouse="1"') ~= nil, "MyTicketsPanel must have IgnoreMouse=\"1\"")
+local new_panel_top = tonumber(new_panel_tag:match('TAnchorOffset="(%d+)"'))
+local tickets_panel_top = tonumber(tickets_panel_tag:match('TAnchorOffset="(%d+)"'))
+assert_true(new_panel_top ~= nil and new_panel_top >= 104, "NewReportPanel TAnchorOffset must be >= 104")
+assert_true(tickets_panel_top ~= nil and tickets_panel_top >= 104, "MyTicketsPanel TAnchorOffset must be >= 104")
+
+local _, close_pos = find_control_tag("CloseBtn")
+local _, tab_new_pos = find_control_tag("TabNewReport")
+local _, tab_tickets_pos = find_control_tag("TabMyTickets")
+local _, badge_pos = find_control_tag("UnreadBadge")
+assert_true(close_pos > new_panel_pos and close_pos > tickets_panel_pos, "CloseBtn must come after both panels")
+assert_true(tab_new_pos > new_panel_pos and tab_new_pos > tickets_panel_pos, "TabNewReport must come after both panels")
+assert_true(tab_tickets_pos > new_panel_pos and tab_tickets_pos > tickets_panel_pos, "TabMyTickets must come after both panels")
+assert_true(badge_pos > new_panel_pos and badge_pos > tickets_panel_pos, "UnreadBadge must come after both panels")
+
+local _, desc_pos = find_control_tag("Description")
+local _, cat_list_pos = find_control_tag("CategoryList")
+local _, quest_list_pos = find_control_tag("QuestList")
+assert_true(cat_list_pos > desc_pos and cat_list_pos < tickets_panel_pos, "CategoryList must follow Description inside NewReportPanel")
+assert_true(quest_list_pos > desc_pos and quest_list_pos < tickets_panel_pos, "QuestList must follow Description inside NewReportPanel")
+
+find_control_tag("QuestPickerRow")
+find_control_tag("QuestLabel")
+find_control_tag("QuestBtn")
+find_control_tag("QuestOptionBtn")
+assert_true(xml_src:find('<Form%s+Name="QuestOptionForm"') ~= nil, "missing QuestOptionForm")
+
+local detail_comments_tag = find_control_tag("DetailComments")
+assert_true(detail_comments_tag:find('IgnoreMouse="1"') ~= nil, "DetailComments must have IgnoreMouse=\"1\"")
+
+local props_ver = props_src:match("<Version>([^<]+)</Version>")
+assert_true(props_ver ~= nil and props_ver ~= "", "Directory.Build.props must declare <Version>")
+assert_eq(A:GatherClient().version, props_ver, "kAddonVersion must match Directory.Build.props")
+
+-- 11. Completed quests: OnQuestStateChanged, OnSave/OnRestore, cold-start zone fallback, UI, and payload
+_G.Quest = { QuestState_Completed = 3 }
+A:OnLoad()
+assert_eq(#A.tRecentCompleted, 0)
+
+-- Non-completed and hidden quests are ignored
+A:OnQuestStateChanged(make_quest(10, "Accepted Quest", 1, false), 1)
+A:OnQuestStateChanged(make_quest(11, "Hidden Completed", 3, true), 3)
+assert_eq(#A.tRecentCompleted, 0)
+
+-- Completed userdata quests + numeric ID (with and without QuestLib.GetQuest)
+_G.QuestLib = {
+	GetQuest = function(id)
+		if id == 202 then return make_quest(202, "Second Quest", 3, false) end
+		return nil
+	end,
+}
+A:OnQuestStateChanged(make_quest(201, "First Quest", 3, false), 3)
+A:OnQuestStateChanged(202, 3)
+A:OnQuestStateChanged(203, 3)
+A:OnQuestStateChanged(make_quest(204, "Fourth Quest", 3, false), 3)
+A:OnQuestStateChanged(make_quest(205, "Fifth Quest", 3, false), 3)
+assert_eq(#A.tRecentCompleted, 5)
+assert_eq(A.tRecentCompleted[1].id, 205)
+assert_eq(A.tRecentCompleted[3].id, 203)
+assert_eq(A.tRecentCompleted[3].title, "Quest #203")
+assert_eq(A.tRecentCompleted[4].title, "Second Quest")
+assert_eq(A.tRecentCompleted[5].id, 201)
+
+-- 6th completion evicts oldest (201)
+A:OnQuestStateChanged(make_quest(206, "Sixth Quest", 3, false), 3)
+assert_eq(#A.tRecentCompleted, 5)
+assert_eq(A.tRecentCompleted[1].id, 206)
+assert_eq(A.tRecentCompleted[5].id, 202)
+
+-- Re-completing an existing entry (203) moves it to index 1 without duplicating
+A:OnQuestStateChanged(make_quest(203, "Third Named", 3, false), 3)
+assert_eq(#A.tRecentCompleted, 5)
+assert_eq(A.tRecentCompleted[1].id, 203)
+assert_eq(A.tRecentCompleted[1].title, "Third Named")
+assert_eq(A.tRecentCompleted[2].id, 206)
+assert_eq(A.tRecentCompleted[5].id, 202)
+
+-- OnSave / OnRestore: Account level ignored; Character level round-trips and caps at 5
+assert_eq(A:OnSave(GameLib.CodeEnumAddonSaveLevel.Account), nil)
+local saved_char = A:OnSave(GameLib.CodeEnumAddonSaveLevel.Character)
+assert_true(saved_char ~= nil and #saved_char.tRecentCompleted == 5)
+
+local inst2 = getmetatable(A):new()
+inst2:OnRestore(GameLib.CodeEnumAddonSaveLevel.Account, saved_char)
+assert_eq(inst2.tRecentCompleted, nil)
+inst2:OnRestore(GameLib.CodeEnumAddonSaveLevel.Character, {
+	tRecentCompleted = {
+		{ id = 901, title = "Saved A" },
+		{ id = 902, title = "Saved B" },
+		{ id = 901, title = "Duplicate Ignored" },
+		{ id = -5, title = "Invalid Id" },
+		{ id = 903, title = "Saved C" },
+		{ id = 904, title = "Saved D" },
+		{ id = 905, title = "Saved E" },
+		{ id = 906, title = "Over Cap" },
+	},
+})
+inst2:OnLoad() -- must preserve restored tRecentCompleted
+assert_eq(#inst2.tRecentCompleted, 5)
+assert_eq(inst2.tRecentCompleted[1].id, 901)
+assert_eq(inst2.tRecentCompleted[5].id, 905)
+
+-- Cold-start fallback: skips active IDs, prefers current zone episodes in reverse order
+A:OnLoad()
+A.tRecentCompleted = { { id = 500, title = "Tracked Recent" }, { id = 4201, title = "Repeatable Active" } }
+_G.QuestLib = {
+	GetAllEpisodes = function(bAllZones, bCompleted)
+		assert_eq(bAllZones, true)
+		assert_eq(bCompleted, true)
+		return {
+			{
+				GetZoneId = function() return 99 end,
+				GetAllQuests = function()
+					return {
+						make_quest(601, "Other Zone 1", 3, false),
+						make_quest(602, "Other Zone 2", 3, false),
+					}
+				end,
+			},
+			{
+				GetZoneId = function() return 10 end,
+				GetAllQuests = function()
+					return {
+						make_quest(4201, "Repeatable Active", 1, false),
+						make_quest(701, "Current Zone Old", 3, false),
+						make_quest(702, "Current Zone Hidden", 3, true),
+						make_quest(703, "Current Zone New", 3, false),
+					}
+				end,
+			},
+			{
+				GetZoneId = function() return 10 end,
+				GetAllQuests = function()
+					return {
+						make_quest(704, "Current Zone Latest", 3, false),
+					}
+				end,
+			},
+		}
+	end,
+}
+
+local recent_cold = A:GatherRecentCompletedQuests({ [4201] = true })
+assert_eq(#recent_cold, 5)
+assert_eq(recent_cold[1].id, 500)
+assert_eq(recent_cold[2].id, 704)
+assert_eq(recent_cold[3].id, 703)
+assert_eq(recent_cold[4].id, 701)
+assert_eq(recent_cold[5].id, 602)
+
+-- Current zone fallback via GetCurrentZoneMap when GetCurrentZoneId returns nil
+local orig_get_zone_id = GameLib.GetCurrentZoneId
+GameLib.GetCurrentZoneId = nil
+GameLib.GetCurrentZoneMap = function() return { id = 99 } end
+A.tRecentCompleted = {}
+local recent_map = A:GatherRecentCompletedQuests({})
+assert_eq(recent_map[1].id, 602)
+assert_eq(recent_map[2].id, 601)
+GameLib.GetCurrentZoneId = orig_get_zone_id
+GameLib.GetCurrentZoneMap = nil
+
+-- OnQuestOpen renders active quests first, then [Completed] quests; picking completed updates UI & payload
+A:OnDocumentReady()
+A.tRecentCompleted = { { id = 704, title = "Current Zone Latest" } }
+A:OnCategoryPick(make_widget("Cat_quest"))
+A:OnQuestOpen()
+assert_eq(#A.tQuestRowForms, 7)
+assert_eq(A.tQuestRowForms[1]:FindChild("QuestOptionBtn"):GetText(), "(None / not listed)")
+assert_eq(A.tQuestRowForms[2]:FindChild("QuestOptionBtn"):GetText(), "Repeatable Active (#4201)")
+assert_eq(A.tQuestRowForms[3]:FindChild("QuestOptionBtn"):GetText(), "[Completed] Current Zone Latest (#704)")
+assert_eq(A.tQuestRowForms[4]:FindChild("QuestOptionBtn"):GetText(), "[Completed] Current Zone New (#703)")
+assert_eq(A.tQuestRowForms[5]:FindChild("QuestOptionBtn"):GetText(), "[Completed] Current Zone Old (#701)")
+assert_eq(A.tQuestRowForms[6]:FindChild("QuestOptionBtn"):GetText(), "[Completed] Other Zone 2 (#602)")
+assert_eq(A.tQuestRowForms[7]:FindChild("QuestOptionBtn"):GetText(), "[Completed] Other Zone 1 (#601)")
+
+A:OnQuestPick(A.tQuestRowForms[3]:FindChild("QuestOptionBtn"))
+assert_true(A.tSelectedQuest ~= nil and A.tSelectedQuest.id == 704)
+assert_eq(A.tSelectedQuest.completed, true)
+assert_eq(A.wndQuestBtn:GetText(), "[Completed] Current Zone Latest (#704)")
+
+assert_eq(
+	A.FormatDescription("Rewards never arrived", "quest", { id = 704, title = "Current Zone Latest", completed = true }),
+	"Quest [Current Zone Latest #704, completed]: Rewards never arrived"
+)
+assert_eq(
+	A.FormatDescription("Rewards never arrived", "quest", { id = 704, title = "", completed = true }),
+	"Quest [#704, completed]: Rewards never arrived"
+)
+
+local lines_completed = A:BuildLines("Rewards never arrived", "quest", A:GatherClient(), true, A.tSelectedQuest)
+local doc_completed = decode_report_payload(lines_completed)
+assert_eq(doc_completed.description, "Quest [Current Zone Latest #704, completed]: Rewards never arrived")
+assert_eq(doc_completed.quest_id, 704)
+assert_eq(doc_completed.quest_title, "Current Zone Latest")
+assert_eq(doc_completed.quest_completed, true)
+
+-- Non-completed quest omits quest_completed
+local lines_active = A:BuildLines("Step stuck", "quest", A:GatherClient(), true, { id = 4201, title = "Repeatable Active", completed = false })
+local doc_active = decode_report_payload(lines_active)
+assert_eq(doc_active.quest_completed, nil)
 
 print("NexusBugReport.test.lua: all assertions passed")

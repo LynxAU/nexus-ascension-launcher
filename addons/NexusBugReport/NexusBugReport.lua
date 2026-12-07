@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.5","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.6","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -24,7 +24,7 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.5"
+local kAddonVersion  = "0.8.6"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -32,6 +32,7 @@ local kLineMax       = 440    -- whole chat line, including the "/s " the client
 local kMaxChunks     = 64     -- the server's limit
 local kSendInterval  = 0.1    -- seconds between chat lines
 local kErrorKeep     = 5
+local kMaxRecentCompleted = 5
 local kReplyWindow   = 20     -- seconds the window listens for the server's answer after the last line
 local kBugiPrefix    = "[NA-BUGI] "
 local kHelloMaxAttempts = 10
@@ -434,6 +435,8 @@ end
 function NexusBugReport:OnLoad()
 	self.tErrors = {}
 	self.strCategory = "other"
+	self.tSelectedQuest = nil
+	self.tRecentCompleted = self.tRecentCompleted or {}
 	self.tQueue = nil
 	self.strQueueMode = nil
 	self.fReplyUntil = 0
@@ -450,14 +453,53 @@ function NexusBugReport:OnLoad()
 	self.nHelloAttempts = 0
 	self.tTicketRowForms = {}
 	self.tCommentForms = {}
+	self.tQuestRowForms = {}
 
 	Apollo.RegisterEventHandler("ChatMessage", "OnChatMessage", self)
 	Apollo.RegisterEventHandler("LuaError", "OnLuaError", self)
 	Apollo.RegisterEventHandler("ChangeWorld", "OnWorldEntered", self)
 	Apollo.RegisterEventHandler("CharacterCreated", "OnWorldEntered", self)
+	Apollo.RegisterEventHandler("QuestStateChanged", "OnQuestStateChanged", self)
 
 	self.xmlDoc = XmlDoc.CreateFromFile("NexusBugReport.xml")
 	self.xmlDoc:RegisterCallback("OnDocumentReady", self)
+end
+
+function NexusBugReport:OnSave(eLevel)
+	if not GameLib or not GameLib.CodeEnumAddonSaveLevel or eLevel ~= GameLib.CodeEnumAddonSaveLevel.Character then
+		return nil
+	end
+	local tOut = {}
+	for i, q in ipairs(self.tRecentCompleted or {}) do
+		if i > kMaxRecentCompleted then break end
+		if type(q) == "table" and type(q.id) == "number" and q.id > 0 then
+			local strTitle = TrimText(q.title or "")
+			if strTitle == "" then strTitle = "Quest #" .. tostring(q.id) end
+			tOut[#tOut + 1] = { id = q.id, title = strTitle }
+		end
+	end
+	return { tRecentCompleted = tOut }
+end
+
+function NexusBugReport:OnRestore(eLevel, tSavedData)
+	if not GameLib or not GameLib.CodeEnumAddonSaveLevel or eLevel ~= GameLib.CodeEnumAddonSaveLevel.Character then
+		return
+	end
+	if type(tSavedData) ~= "table" or type(tSavedData.tRecentCompleted) ~= "table" then
+		return
+	end
+	local tRestored = {}
+	local tSeen = {}
+	for _, q in ipairs(tSavedData.tRecentCompleted) do
+		if #tRestored >= kMaxRecentCompleted then break end
+		if type(q) == "table" and type(q.id) == "number" and q.id > 0 and not tSeen[q.id] then
+			tSeen[q.id] = true
+			local strTitle = TrimText(q.title or "")
+			if strTitle == "" then strTitle = "Quest #" .. tostring(q.id) end
+			tRestored[#tRestored + 1] = { id = q.id, title = strTitle }
+		end
+	end
+	self.tRecentCompleted = tRestored
 end
 
 function NexusBugReport:OnDocumentReady()
@@ -473,6 +515,7 @@ function NexusBugReport:OnDocumentReady()
 	self.wndTicketsPanel = self.wndMain:FindChild("MyTicketsPanel")
 
 	-- New Report controls
+	self.wndDescriptionLabel = self.wndMain:FindChild("DescriptionLabel")
 	self.wndDescription = self.wndMain:FindChild("Description")
 	self.wndCounter = self.wndMain:FindChild("Counter")
 	self.wndStatus = self.wndMain:FindChild("Status")
@@ -482,7 +525,14 @@ function NexusBugReport:OnDocumentReady()
 	self.wndIncludeTarget:SetCheck(true)
 	self.wndCategoryBtn = self.wndMain:FindChild("CategoryBtn")
 	self.wndCategoryList = self.wndMain:FindChild("CategoryList")
+	self.wndQuestPickerRow = self.wndMain:FindChild("QuestPickerRow")
+	self.wndQuestBtn = self.wndMain:FindChild("QuestBtn")
+	self.wndQuestList = self.wndMain:FindChild("QuestList")
 	self.wndDescription:SetMaxTextLength(kMaxChars)
+	if self.wndCategoryBtn then
+		self.wndCategoryBtn:SetText(ktCategories[self.strCategory] or "Other")
+	end
+	self:UpdateCategoryLayout()
 
 	-- My Tickets controls
 	self.wndTicketsStatus = self.wndMain:FindChild("TicketsStatus")
@@ -822,6 +872,204 @@ function NexusBugReport:OnTargetChanged()
 	if self.wndMain and self.wndMain:IsShown() then self:RefreshTarget() end
 end
 
+function NexusBugReport:GatherActiveQuests()
+	local tOut = {}
+	pcall(function()
+		if not QuestLib then return end
+		local tEpisodes = nil
+		if QuestLib.GetAllEpisodes then
+			local okEp, vEp = pcall(QuestLib.GetAllEpisodes, true, true)
+			if okEp and type(vEp) == "table" then tEpisodes = vEp end
+		end
+		if (not tEpisodes or #tEpisodes == 0) and QuestLib.GetTrackedEpisodes then
+			local okTr, vTr = pcall(QuestLib.GetTrackedEpisodes)
+			if okTr and type(vTr) == "table" then tEpisodes = vTr end
+		end
+		if type(tEpisodes) ~= "table" then return end
+
+		local tSeen = {}
+		for _, ep in ipairs(tEpisodes) do
+			if ep ~= nil then
+				local tQuests = nil
+				if ep.GetAllQuests then
+					local okQ, vQ = pcall(ep.GetAllQuests, ep)
+					if okQ and type(vQ) == "table" then tQuests = vQ end
+				end
+				if (not tQuests or #tQuests == 0) and ep.GetTrackedQuests then
+					local okTQ, vTQ = pcall(ep.GetTrackedQuests, ep)
+					if okTQ and type(vTQ) == "table" then tQuests = vTQ end
+				end
+				if type(tQuests) == "table" then
+					for _, q in ipairs(tQuests) do
+						pcall(function()
+							if q == nil then return end
+							local nState = q.GetState and q:GetState() or nil
+							if nState ~= 1 and nState ~= 2 and nState ~= 4 then return end
+							local bHide = q.ShouldHideFromQuestLog and q:ShouldHideFromQuestLog() or false
+							if bHide then return end
+							local nId = q.GetId and q:GetId() or nil
+							if type(nId) ~= "number" or nId <= 0 or tSeen[nId] then return end
+							local strTitle = TrimText(q.GetTitle and q:GetTitle() or "")
+							if strTitle == "" then strTitle = "Quest #" .. tostring(nId) end
+							tSeen[nId] = true
+							tOut[#tOut + 1] = { id = nId, title = strTitle, state = nState }
+						end)
+					end
+				end
+			end
+		end
+
+		table.sort(tOut, function(a, b)
+			local ta = string.lower(a.title or "")
+			local tb = string.lower(b.title or "")
+			if ta ~= tb then return ta < tb end
+			return (a.id or 0) < (b.id or 0)
+		end)
+	end)
+	return tOut
+end
+
+function NexusBugReport:OnQuestStateChanged(vQuest, eState)
+	pcall(function()
+		local q = nil
+		local nId = nil
+		if type(vQuest) == "number" then
+			nId = vQuest
+			if QuestLib and QuestLib.GetQuest then
+				local okQ, objQ = pcall(QuestLib.GetQuest, vQuest)
+				if okQ then q = objQ end
+			end
+		elseif vQuest ~= nil then
+			q = vQuest
+			if q.GetId then
+				nId = q:GetId()
+			end
+		end
+		if type(nId) ~= "number" or nId <= 0 then return end
+
+		local nCompletedState = (Quest and Quest.QuestState_Completed) or 3
+		local qState = q ~= nil and q.GetState and q:GetState() or nil
+		local bCompleted = (eState == 3)
+			or (eState == nCompletedState)
+			or (qState == 3)
+			or (qState == nCompletedState)
+		if not bCompleted then return end
+
+		if q ~= nil and q.ShouldHideFromQuestLog and q:ShouldHideFromQuestLog() then
+			return
+		end
+
+		local strTitle = TrimText(q ~= nil and q.GetTitle and q:GetTitle() or "")
+		if strTitle == "" then strTitle = "Quest #" .. tostring(nId) end
+
+		self.tRecentCompleted = self.tRecentCompleted or {}
+		for i = #self.tRecentCompleted, 1, -1 do
+			if self.tRecentCompleted[i] and self.tRecentCompleted[i].id == nId then
+				table.remove(self.tRecentCompleted, i)
+			end
+		end
+		table.insert(self.tRecentCompleted, 1, { id = nId, title = strTitle })
+		while #self.tRecentCompleted > kMaxRecentCompleted do
+			table.remove(self.tRecentCompleted)
+		end
+	end)
+end
+
+function NexusBugReport:GatherRecentCompletedQuests(tActiveIds)
+	local tOut = {}
+	local tSkip = tActiveIds or {}
+	local tSeen = {}
+
+	for _, q in ipairs(self.tRecentCompleted or {}) do
+		if #tOut >= kMaxRecentCompleted then break end
+		if type(q) == "table" and type(q.id) == "number" and q.id > 0 and not tSkip[q.id] and not tSeen[q.id] then
+			tSeen[q.id] = true
+			local strTitle = TrimText(q.title or "")
+			if strTitle == "" then strTitle = "Quest #" .. tostring(q.id) end
+			tOut[#tOut + 1] = { id = q.id, title = strTitle, completed = true }
+		end
+	end
+
+	if #tOut < kMaxRecentCompleted then
+		pcall(function()
+			if not QuestLib or not QuestLib.GetAllEpisodes then return end
+			local okEp, tEpisodes = pcall(QuestLib.GetAllEpisodes, true, true)
+			if not okEp or type(tEpisodes) ~= "table" then return end
+
+			local nZoneId = nil
+			if GameLib then
+				if GameLib.GetCurrentZoneId then
+					local okZ, vZ = pcall(GameLib.GetCurrentZoneId)
+					if okZ and type(vZ) == "number" and vZ > 0 then nZoneId = vZ end
+				end
+				if not nZoneId and GameLib.GetCurrentZoneMap then
+					local okM, tMap = pcall(GameLib.GetCurrentZoneMap)
+					if okM and type(tMap) == "table" then
+						local vMapId = tMap.id or tMap.nParentZoneId
+						if type(vMapId) == "number" and vMapId > 0 then nZoneId = vMapId end
+					end
+				end
+			end
+
+			local tZoneEpisodes = {}
+			local tOtherEpisodes = {}
+			for _, ep in ipairs(tEpisodes) do
+				if ep ~= nil then
+					local bZoneMatch = false
+					if nZoneId and ep.GetZoneId then
+						local okEz, nEpZone = pcall(ep.GetZoneId, ep)
+						if okEz and nEpZone == nZoneId then bZoneMatch = true end
+					end
+					if bZoneMatch then
+						tZoneEpisodes[#tZoneEpisodes + 1] = ep
+					else
+						tOtherEpisodes[#tOtherEpisodes + 1] = ep
+					end
+				end
+			end
+
+			local nCompletedState = (Quest and Quest.QuestState_Completed) or 3
+			local function collectFromEpisodes(tEpList)
+				for idx = #tEpList, 1, -1 do
+					if #tOut >= kMaxRecentCompleted then return end
+					local ep = tEpList[idx]
+					local tQuests = nil
+					if ep.GetAllQuests then
+						local okQ, vQ = pcall(ep.GetAllQuests, ep)
+						if okQ and type(vQ) == "table" then tQuests = vQ end
+					end
+					if type(tQuests) == "table" then
+						for qidx = #tQuests, 1, -1 do
+							if #tOut >= kMaxRecentCompleted then return end
+							local q = tQuests[qidx]
+							pcall(function()
+								if q == nil then return end
+								local nState = q.GetState and q:GetState() or nil
+								if nState ~= 3 and nState ~= nCompletedState then return end
+								local bHide = q.ShouldHideFromQuestLog and q:ShouldHideFromQuestLog() or false
+								if bHide then return end
+								local nId = q.GetId and q:GetId() or nil
+								if type(nId) ~= "number" or nId <= 0 or tSkip[nId] or tSeen[nId] then return end
+								local strTitle = TrimText(q.GetTitle and q:GetTitle() or "")
+								if strTitle == "" then strTitle = "Quest #" .. tostring(nId) end
+								tSeen[nId] = true
+								tOut[#tOut + 1] = { id = nId, title = strTitle, completed = true }
+							end)
+						end
+					end
+				end
+			end
+
+			collectFromEpisodes(tZoneEpisodes)
+			if #tOut < kMaxRecentCompleted then
+				collectFromEpisodes(tOtherEpisodes)
+			end
+		end)
+	end
+
+	return tOut
+end
+
 -----------------------------------------------------------------------------------------------
 -- Window & Tabs
 -----------------------------------------------------------------------------------------------
@@ -835,6 +1083,7 @@ function NexusBugReport:OpenWindow(strTab)
 		self:SwitchTab("tickets")
 	else
 		self:SwitchTab("new")
+		self:UpdateCategoryLayout()
 		self.wndDescription:SetFocus()
 		self:UpdateCounter()
 		self:RefreshTarget()
@@ -863,6 +1112,10 @@ end
 function NexusBugReport:SwitchTab(strTab)
 	self.strActiveTab = strTab
 	local bTickets = (strTab == "tickets")
+	if self.wndCategoryList then self.wndCategoryList:Show(false) end
+	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
+	if self.wndQuestList then self.wndQuestList:Show(false) end
+	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
 	if self.wndTabNew then self.wndTabNew:SetCheck(not bTickets) end
 	if self.wndTabTickets then self.wndTabTickets:SetCheck(bTickets) end
 	if self.wndNewPanel then self.wndNewPanel:Show(not bTickets) end
@@ -887,6 +1140,8 @@ end
 function NexusBugReport:CloseWindow()
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
+	if self.wndQuestList then self.wndQuestList:Show(false) end
+	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
 	if self.wndMain then self.wndMain:Show(false) end
 end
 
@@ -930,12 +1185,46 @@ function NexusBugReport:OnReplyChanged()
 	self:UpdateReplyCounter()
 end
 
+function NexusBugReport:UpdateCategoryLayout()
+	local bQuest = (self.strCategory == "quest")
+	if self.wndQuestPickerRow then
+		self.wndQuestPickerRow:Show(bQuest)
+	end
+	if not bQuest then
+		self.tSelectedQuest = nil
+		if self.wndQuestList then self.wndQuestList:Show(false) end
+		if self.wndQuestBtn then
+			self.wndQuestBtn:SetCheck(false)
+			self.wndQuestBtn:SetText("(None / not listed)")
+		end
+	end
+	if self.wndDescriptionLabel and self.wndDescriptionLabel.SetAnchorOffsets then
+		if bQuest then
+			self.wndDescriptionLabel:SetAnchorOffsets(45, 108, -45, 130)
+		else
+			self.wndDescriptionLabel:SetAnchorOffsets(45, 74, -45, 96)
+		end
+	end
+	if self.wndDescription and self.wndDescription.SetAnchorOffsets then
+		if bQuest then
+			self.wndDescription:SetAnchorOffsets(45, 134, -45, -130)
+		else
+			self.wndDescription:SetAnchorOffsets(45, 100, -45, -130)
+		end
+	end
+end
+
 function NexusBugReport:OnCategoryOpen()
-	self.wndCategoryList:Show(true)
+	if self.wndQuestList then self.wndQuestList:Show(false) end
+	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
+	if self.wndCategoryList then
+		self.wndCategoryList:Show(true)
+		if self.wndCategoryList.ToFront then self.wndCategoryList:ToFront() end
+	end
 end
 
 function NexusBugReport:OnCategoryClose()
-	self.wndCategoryList:Show(false)
+	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 end
 
 function NexusBugReport:OnCategoryPick(wndHandler)
@@ -946,6 +1235,93 @@ function NexusBugReport:OnCategoryPick(wndHandler)
 	end
 	self.wndCategoryBtn:SetCheck(false)
 	self.wndCategoryList:Show(false)
+	self:UpdateCategoryLayout()
+end
+
+function NexusBugReport:OnQuestOpen()
+	if self.wndCategoryList then self.wndCategoryList:Show(false) end
+	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
+	if not self.wndQuestList or not self.xmlDoc then return end
+
+	for _, wndRow in ipairs(self.tQuestRowForms or {}) do
+		wndRow:Destroy()
+	end
+	self.tQuestRowForms = {}
+
+	local tItems = { { none = true, label = "(None / not listed)" } }
+	local tActiveIds = {}
+	for _, q in ipairs(self:GatherActiveQuests()) do
+		tActiveIds[q.id] = true
+		tItems[#tItems + 1] = {
+			id = q.id,
+			title = q.title,
+			completed = false,
+			label = string.format("%s (#%d)", q.title, q.id),
+		}
+	end
+	for _, q in ipairs(self:GatherRecentCompletedQuests(tActiveIds)) do
+		tItems[#tItems + 1] = {
+			id = q.id,
+			title = q.title,
+			completed = true,
+			label = string.format("[Completed] %s (#%d)", q.title, q.id),
+		}
+	end
+
+	for idx, item in ipairs(tItems) do
+		local wndRow = Apollo.LoadForm(self.xmlDoc, "QuestOptionForm", self.wndQuestList, self)
+		local nTop = (idx - 1) * 26
+		if wndRow.SetAnchorOffsets then
+			wndRow:SetAnchorOffsets(0, nTop, -18, nTop + 26)
+		end
+		local btn = wndRow:FindChild("QuestOptionBtn")
+		if btn then
+			btn:SetText(item.label)
+			if item.none then
+				btn:SetData({ none = true })
+			else
+				btn:SetData({ id = item.id, title = item.title, completed = (item.completed == true) })
+			end
+		end
+		self.tQuestRowForms[#self.tQuestRowForms + 1] = wndRow
+	end
+
+	if self.wndQuestList.ArrangeChildrenVert then
+		self.wndQuestList:ArrangeChildrenVert()
+	end
+	if self.wndQuestList.RecalculateContentExtents then
+		self.wndQuestList:RecalculateContentExtents()
+	end
+	self.wndQuestList:Show(true)
+	if self.wndQuestList.ToFront then
+		self.wndQuestList:ToFront()
+	end
+end
+
+function NexusBugReport:OnQuestClose()
+	if self.wndQuestList then self.wndQuestList:Show(false) end
+end
+
+function NexusBugReport:OnQuestPick(wndHandler)
+	local tData = wndHandler and wndHandler.GetData and wndHandler:GetData() or nil
+	if type(tData) == "table" and tData.id then
+		local bCompleted = (tData.completed == true)
+		self.tSelectedQuest = { id = tData.id, title = tData.title, completed = bCompleted }
+		if self.wndQuestBtn then
+			if bCompleted then
+				self.wndQuestBtn:SetText(string.format("[Completed] %s (#%d)", tData.title or "", tData.id))
+			else
+				self.wndQuestBtn:SetText(string.format("%s (#%d)", tData.title or "", tData.id))
+			end
+		end
+	else
+		self.tSelectedQuest = nil
+		if self.wndQuestBtn then
+			self.wndQuestBtn:SetText("(None / not listed)")
+		end
+	end
+	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
+	if self.wndQuestList then self.wndQuestList:Show(false) end
 end
 
 function NexusBugReport:OnCancel()
@@ -1173,19 +1549,30 @@ end
 -- Sending new bug reports (existing !bugp + !bug flow)
 -----------------------------------------------------------------------------------------------
 
-local function FormatDescription(strDescription, strCategory)
+local function FormatDescription(strDescription, strCategory, tQuest)
 	local strClean = tostring(strDescription or ""):gsub("[ \t]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	local strPrefix = ktCategoryPrefixes[strCategory]
+	if strCategory == "quest" and type(tQuest) == "table" and tQuest.id ~= nil then
+		local strTitle = TrimText(tQuest.title or ""):gsub("[ \t]+", " ")
+		local strSuffix = (tQuest.completed == true) and ", completed" or ""
+		if strTitle ~= "" then
+			strPrefix = "Quest [" .. strTitle .. " #" .. tostring(tQuest.id) .. strSuffix .. "]: "
+		else
+			strPrefix = "Quest [#" .. tostring(tQuest.id) .. strSuffix .. "]: "
+		end
+	end
 	if strPrefix and strClean:sub(1, #strPrefix):lower() ~= strPrefix:lower() then
 		strClean = strPrefix .. strClean
 	end
 	return Truncate(strClean, kMaxChars)
 end
 
+NexusBugReport.FormatDescription = FormatDescription
+
 -- The lines to send for one report: nil and a reason when it cannot be sent.
 -- Emits "!bugp <key> <i>/<n> <chunk>" followed by "!bug [-notarget] #<key>" with no trailing text so
 -- worldd extracts the full 2000-character description from the reassembled JSON document.
-function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bIncludeTarget)
+function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bIncludeTarget, tQuest)
 	local strKey = string.format("n%d%04d", math.floor(GameLib.GetGameTime() or 0) % 100000, math.random(0, 9999))
 	-- the line is "/s !bugp <key> <i>/<n> <chunk>": reserve the worst case for the fraction
 	local nOverhead = #("/s !bugp " .. strKey .. " 64/64 ")
@@ -1195,7 +1582,18 @@ function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bInclud
 	for k, v in pairs(tClient or {}) do tDoc[k] = v end
 	if not tDoc.addon then tDoc.addon = "NexusBugReport" end
 	if not tDoc.version then tDoc.version = kAddonVersion end
-	tDoc.description = FormatDescription(strDescription, strCategory)
+	local tActiveQuest = (strCategory == "quest" and type(tQuest) == "table" and tQuest.id ~= nil) and tQuest or nil
+	tDoc.description = FormatDescription(strDescription, strCategory, tActiveQuest)
+	if tActiveQuest then
+		tDoc.quest_id = tonumber(tActiveQuest.id) or tActiveQuest.id
+		local strTitle = TrimText(tActiveQuest.title or "")
+		if strTitle ~= "" then
+			tDoc.quest_title = strTitle
+		end
+		if tActiveQuest.completed == true then
+			tDoc.quest_completed = true
+		end
+	end
 
 	local tChunks = SplitChunks(JsonEncode(tDoc), nChunk)
 	if #tChunks > kMaxChunks and tDoc.lua_errors ~= nil then
@@ -1222,7 +1620,8 @@ function NexusBugReport:OnSend()
 		self:ShowStatus("Please describe the problem in at least " .. kMinChars .. " characters.", false)
 		return
 	end
-	local tLines, strProblem = self:BuildLines(strDescription, self.strCategory, self:GatherClient(), self:IncludeTarget())
+	local tQuest = (self.strCategory == "quest") and self.tSelectedQuest or nil
+	local tLines, strProblem = self:BuildLines(strDescription, self.strCategory, self:GatherClient(), self:IncludeTarget(), tQuest)
 	if not tLines then
 		self:ShowStatus(strProblem, false)
 		return
