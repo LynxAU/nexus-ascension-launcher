@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<Addon Author="Nexus Ascension" APIVersion="16" Name="NexusGamepad" Description="3x4 controller crossbar HUD, automatic mouselook, flyouts, and glyph badges (/gamepad)">
+    <Script Name="NexusGamepadSettings.lua"/>
+    <Script Name="NexusGamepad.lua"/>
+    <Form Name="NexusGamepad.xml"/>
+</Addon>

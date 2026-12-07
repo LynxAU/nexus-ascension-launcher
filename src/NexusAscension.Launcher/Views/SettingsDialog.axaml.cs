@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using NexusAscension.Launcher.Core;
 using NexusAscension.Launcher.ViewModels;
 
@@ -11,9 +12,28 @@ namespace NexusAscension.Launcher.Views;
 
 public partial class SettingsDialog : Window
 {
+    DispatcherTimer? _controllerTimer;
+
     public SettingsDialog()
     {
         InitializeComponent();
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        if (DataContext is SettingsViewModel vm)
+            vm.RefreshControllerStatus();
+        _controllerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _controllerTimer.Tick += (_, _) => (DataContext as SettingsViewModel)?.RefreshControllerStatus();
+        _controllerTimer.Start();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _controllerTimer?.Stop();
+        _controllerTimer = null;
+        base.OnClosed(e);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

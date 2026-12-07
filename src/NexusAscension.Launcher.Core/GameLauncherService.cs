@@ -15,14 +15,22 @@ public sealed record LaunchResult(bool Started, bool LoggedIn, string? Warning);
 /// </summary>
 public sealed class GameLauncherService(LauncherConfig config, Func<string, string, IGameProcess?>? starter = null)
 {
+    public const string GamepadAddonName = "NexusGamepad";
+
     /// <summary>How long a one-time login may stay in launch.ini if the shim never removes it.</summary>
     public static readonly TimeSpan IniScrubDelay = TimeSpan.FromSeconds(90);
 
     // The client (Windows) or umu-run (Linux) this launcher started, so the updater can wait for the game to close.
     IGameProcess? _game;
 
+    internal string? AddonSourceOverride { get; init; }
+    internal IEnumerable<string>? UserIniPathsOverride { get; init; }
+
     /// <summary>True while the game this launcher started is still running.</summary>
     public bool GameRunning => _game is { HasExited: false };
+
+    /// <summary>Native PID when the launcher started the Windows client directly; null for Wine/umu-run or tests.</summary>
+    public int? GameProcessId => GameRunning ? _game?.ProcessId : null;
 
     /// <summary>
     /// Reconnect's first half: asks the game this launcher started to close, then kills it after
@@ -49,14 +57,14 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
     /// <summary>Null when the game folder can be launched; otherwise why not, for the player.</summary>
     public string? InstallProblem => GameInstall.Problem(GameDir);
 
-    public async Task<LaunchResult> LaunchAsync(AccountService account, CancellationToken ct = default)
+    public async Task<LaunchResult> LaunchAsync(AccountService account, CancellationToken ct = default, string? detectedGlyphs = null)
     {
         if (InstallProblem is { } problem)
             return new(false, false, problem);
         // the client exits within seconds, without a window, when its language files are missing (rig38)
         if (InstalledLanguages.Count == 0)
             return new(false, false, "No game language files found: Patch\\ClientDataEN, ClientDataDE or ClientDataFR (.index and .archive) must be in the game folder. Check the install.");
-        string? warning = RepairClientTimestamps().Warning ?? DeployAddons().Warning;
+        string? warning = RepairClientTimestamps().Warning ?? DeployAddons(detectedGlyphs).Warning;
         string lang = ResolveLanguage(out string? langNote).Code;
         warning ??= langNote;
 
@@ -154,8 +162,11 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         }
     }
 
-    /// <summary>Idempotently copies launcher addons into the game's Addons dir (creating it: new installs have none).</summary>
-    public AddonDeploy DeployAddons()
+    /// <summary>
+    /// Idempotently copies launcher addons into the game's Addons dir (creating it: new installs have none),
+    /// and deploys or removes the opt-in NexusGamepad addon based on <see cref="GamepadConfig.Enabled"/>.
+    /// </summary>
+    public AddonDeploy DeployAddons(string? detectedGlyphs = null)
     {
         // no game folder yet: nothing to deploy into (Play explains what's missing)
         if (!GameInstall.IsInstall(GameDir))
@@ -163,10 +174,7 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
 
         try
         {
-            string? source = FindAddonSource();
-            if (source is null || !Directory.EnumerateDirectories(source).Any())
-                return new(0, [], "No addons found beside the launcher, so character select won't enter the world by itself.");
-
+            string? source = AddonSourceOverride ?? FindAddonSource();
             var destinations = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             {
                 Path.GetFullPath(GameAddonsDir),
@@ -174,11 +182,22 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
             foreach (string dir in GameSettings.WildStarAddonDirs(WinePrefix))
                 destinations.Add(Path.GetFullPath(dir));
 
+            bool gamepadEnabled = config.Gamepad?.Enabled == true;
+            if (!gamepadEnabled)
+                RemoveGamepadAddonAndRestoreMouseLook(destinations);
+
+            if (source is null || !Directory.EnumerateDirectories(source).Any())
+                return new(0, [], "No addons found beside the launcher, so character select won't enter the world by itself.");
+
             int copied = 0;
             var names = new List<string>();
             foreach (string addon in Directory.EnumerateDirectories(source))
             {
                 string name = Path.GetFileName(addon);
+                bool isGamepad = string.Equals(name, GamepadAddonName, StringComparison.OrdinalIgnoreCase);
+                if (isGamepad && !gamepadEnabled)
+                    continue;
+
                 names.Add(name);
                 foreach (string destRoot in destinations)
                 {
@@ -191,6 +210,13 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
                         File.Copy(file, target, overwrite: true);
                         copied++;
                     }
+
+                    if (isGamepad && config.Gamepad is { } gp)
+                    {
+                        string settingsPath = Path.Combine(dest, "NexusGamepadSettings.lua");
+                        File.WriteAllText(settingsPath, GamepadSettingsLua.Render(gp, detectedGlyphs));
+                        copied++;
+                    }
                 }
             }
             return copied > 0 ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
@@ -199,6 +225,21 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         {
             return new(0, [], $"Addon install failed: {ex.Message}");
         }
+    }
+
+    void RemoveGamepadAddonAndRestoreMouseLook(IEnumerable<string> destinations)
+    {
+        bool removed = false;
+        foreach (string destRoot in destinations)
+        {
+            string gamepadDest = Path.Combine(destRoot, GamepadAddonName);
+            if (!Directory.Exists(gamepadDest))
+                continue;
+            Directory.Delete(gamepadDest, recursive: true);
+            removed = true;
+        }
+        if (removed)
+            GameSettings.RestoreKeyboardMouseLook(WinePrefix, UserIniPathsOverride);
     }
 
     // Published builds keep addons/ beside the single-file exe; a repo run finds the checkout's copy through it too.

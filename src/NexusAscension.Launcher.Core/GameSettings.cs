@@ -13,6 +13,17 @@ public static class GameSettings
 {
     public static IEnumerable<string> UserIniPaths(string winePrefix)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!string.IsNullOrWhiteSpace(appData))
+            {
+                string winIni = Path.Combine(appData, "NCSOFT", "WildStar", "User.ini");
+                if (File.Exists(winIni))
+                    yield return winIni;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(winePrefix)) yield break;
         string users = Path.Combine(winePrefix, "drive_c", "users");
         if (!Directory.Exists(users)) yield break;
         foreach (string user in Directory.EnumerateDirectories(users))
@@ -74,6 +85,35 @@ public static class GameSettings
             catch
             {
                 // a read-only or locked User.ini must never block the launch
+            }
+        }
+        return touched;
+    }
+
+    /// <summary>
+    /// Restores WildStar's keyboard-and-mouse mouselook CVars to false when Controller Mode is disabled.
+    /// Only call this when removing a previously deployed NexusGamepad addon.
+    /// </summary>
+    public static List<string> RestoreKeyboardMouseLook(string winePrefix, IEnumerable<string>? overridePaths = null)
+    {
+        var touched = new List<string>();
+        foreach (string ini in overridePaths ?? UserIniPaths(winePrefix))
+        {
+            try
+            {
+                if (!File.Exists(ini))
+                    continue;
+                var lines = new List<string>(File.ReadAllLines(ini));
+                SetKey(lines, "player.mouseLookWhileIdle", "false");
+                SetKey(lines, "player.mouseLookWhileMoving", "false");
+                SetKey(lines, "player.mouseLookWhileCombat", "false");
+                SetKey(lines, "player.mouseLookWhilePositionalAOESpell", "false");
+                File.WriteAllLines(ini, lines);
+                touched.Add(ini);
+            }
+            catch
+            {
+                // a read-only or locked User.ini must never block launch or Settings save
             }
         }
         return touched;

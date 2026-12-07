@@ -2,10 +2,12 @@ using System.Diagnostics;
 
 namespace NexusAscension.Launcher.Core;
 
-/// <summary>The game process the launcher started, as far as Reconnect needs it (a fake in the tests).</summary>
+/// <summary>The game process the launcher started, as far as Reconnect and input bridging need it (a fake in the tests).</summary>
 public interface IGameProcess
 {
     bool HasExited { get; }
+
+    int? ProcessId => null;
 
     /// <summary>Asks the client to close the way its own window's X does (WM_CLOSE). Does not wait.</summary>
     void RequestClose();
@@ -69,6 +71,8 @@ public static class GameStopper
 /// <summary>A real process. The close and kill actions can be replaced (Linux: through the prefix, see GameLauncherService).</summary>
 public sealed class ProcessGame(Process process, Action? close = null, Action? kill = null) : IGameProcess
 {
+    public int? ProcessId => close is null ? TryGetId(process) : null;
+
     public bool HasExited
     {
         get
@@ -76,6 +80,12 @@ public sealed class ProcessGame(Process process, Action? close = null, Action? k
             try { return process.HasExited; }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return true; }
         }
+    }
+
+    static int? TryGetId(Process process)
+    {
+        try { return process.HasExited ? null : process.Id; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return null; }
     }
 
     public void RequestClose()

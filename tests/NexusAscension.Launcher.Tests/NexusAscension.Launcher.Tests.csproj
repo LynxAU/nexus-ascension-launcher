@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\NexusAscension.Launcher.Core\NexusAscension.Launcher.Core.csproj" />
     <ProjectReference Include="..\..\src\NexusAscension.Launcher.Api\NexusAscension.Launcher.Api.csproj" />
+    <ProjectReference Include="..\..\src\NexusAscension.Launcher.Gamepad\NexusAscension.Launcher.Gamepad.csproj" />
     <ProjectReference Include="..\..\src\NexusAscension.Launcher\NexusAscension.Launcher.csproj" />
   </ItemGroup>
 

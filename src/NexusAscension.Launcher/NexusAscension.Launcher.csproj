@@ -32,5 +32,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NexusAscension.Launcher.Core\NexusAscension.Launcher.Core.csproj" />
+    <ProjectReference Include="..\NexusAscension.Launcher.Gamepad\NexusAscension.Launcher.Gamepad.csproj" />
   </ItemGroup>
 </Project>

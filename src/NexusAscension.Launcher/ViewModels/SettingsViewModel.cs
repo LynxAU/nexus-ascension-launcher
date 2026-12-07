@@ -5,8 +5,14 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NexusAscension.Launcher.Core;
+using NexusAscension.Launcher.Gamepad;
 
 namespace NexusAscension.Launcher.ViewModels;
+
+public sealed record OptionItem(string Value, string Label)
+{
+    public override string ToString() => Label;
+}
 
 public partial class SettingsViewModel : ObservableObject
 {
@@ -14,6 +20,7 @@ public partial class SettingsViewModel : ObservableObject
     readonly ConfigStore? _store;
     readonly Func<bool, Task> _onSaved;
     readonly Func<Task>? _signOut;
+    readonly GamepadBridgeService? _gamepad;
     readonly string _activeId;
 
     [ObservableProperty]
@@ -72,19 +79,53 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     string? saveError;
 
+    [ObservableProperty]
+    bool gamepadEnabled;
+
+    public IReadOnlyList<OptionItem> GlyphStyles { get; } =
+        GamepadGlyphs.All.Select(id => new OptionItem(id, GamepadGlyphs.DisplayName(id))).ToList();
+
+    [ObservableProperty]
+    OptionItem selectedGlyphStyle;
+
+    public IReadOnlyList<OptionItem> Presets { get; } =
+        GamepadPresets.All.Select(id => new OptionItem(id, GamepadPresets.DisplayName(id))).ToList();
+
+    [ObservableProperty]
+    OptionItem selectedPreset;
+
+    [ObservableProperty]
+    double cameraSensitivity = 1.0;
+
+    public string CameraSensitivityText => $"{CameraSensitivity:0.0}x";
+
+    [ObservableProperty]
+    bool invertCameraY;
+
+    [ObservableProperty]
+    bool outerRingSprint = true;
+
+    [ObservableProperty]
+    string controllerStatus = "No controller detected — plug in Xbox, PlayStation, or Switch Pro.";
+
+    [ObservableProperty]
+    bool controllerConnected;
+
     /// <param name="store">Null in the design preview: Save then saves nothing.</param>
     /// <param name="activeProfile">The profile in use (it may come from --profile).</param>
     /// <param name="signedInAs">The account signed in to the active profile, or null.</param>
     /// <param name="secretStore">Where device secrets are kept.</param>
     /// <param name="onSaved">Called with "the profile changed".</param>
     /// <param name="signOut">Signs the active profile out; null when signed out.</param>
+    /// <param name="gamepad">Optional live controller bridge service for hardware status probing.</param>
     public SettingsViewModel(LauncherConfig config, ConfigStore? store, ServerProfile activeProfile, string? signedInAs,
-        string secretStore, Func<bool, Task> onSaved, Func<Task>? signOut)
+        string secretStore, Func<bool, Task> onSaved, Func<Task>? signOut, GamepadBridgeService? gamepad = null)
     {
         _config = config;
         _store = store;
         _onSaved = onSaved;
         _signOut = signOut;
+        _gamepad = gamepad;
         _activeId = activeProfile.Id;
         gamePath = config.GamePath;
         Profiles = config.AllProfiles;
@@ -93,9 +134,32 @@ public partial class SettingsViewModel : ObservableObject
         accountStatus = signedInAs is not null
             ? $"Signed in as {signedInAs} on {activeProfile.Name}. The device credential is kept in {secretStore}; no password is stored."
             : $"Not signed in on {activeProfile.Name}.";
+
+        GamepadConfig gp = config.Gamepad ?? new GamepadConfig();
+        gamepadEnabled = gp.Enabled;
+        selectedGlyphStyle = GlyphStyles.FirstOrDefault(g => g.Value == GamepadGlyphs.Normalize(gp.GlyphStyle)) ?? GlyphStyles[0];
+        selectedPreset = Presets.FirstOrDefault(p => p.Value == GamepadPresets.Normalize(gp.Preset)) ?? Presets[0];
+        cameraSensitivity = Math.Clamp(gp.CameraSensitivityX, 0.4, 2.5);
+        invertCameraY = gp.InvertCameraY;
+        outerRingSprint = gp.OuterRingSprint;
+
         CheckPath();
         CheckProfile();
         RefreshLanguages(config.GameLanguage);
+        RefreshControllerStatus();
+    }
+
+    partial void OnCameraSensitivityChanged(double value) => OnPropertyChanged(nameof(CameraSensitivityText));
+
+    public void RefreshControllerStatus()
+    {
+        if (_gamepad is null)
+            return;
+        ControllerInfo? info = _gamepad.ProbeController();
+        ControllerConnected = info is not null;
+        ControllerStatus = info is { } c
+            ? $"Connected: {c.Name} ({c.Backend} · {GamepadGlyphs.DisplayName(c.DetectedGlyphs).Split(' ')[0]})"
+            : "No controller detected — plug in Xbox, PlayStation, or Switch Pro.";
     }
 
     public static string VersionLine => $"Nexus Ascension Launcher {MainViewModel.Version}";
@@ -257,10 +321,22 @@ public partial class SettingsViewModel : ObservableObject
         string path = GameInstall.Normalize(GamePath);
         bool profileChanged = !string.Equals(_activeId, SelectedProfile.Id, StringComparison.OrdinalIgnoreCase);
         string oldPath = _config.GamePath, oldProfile = _config.Profile, oldLanguage = _config.GameLanguage;
+        GamepadConfig oldGamepad = (_config.Gamepad ?? new GamepadConfig()).Clone();
         _config.GamePath = path;
         _config.Profile = SelectedProfile.Id;
         if (SelectedLanguage is not null)
             _config.GameLanguage = SelectedLanguage.Code;
+
+        _config.Gamepad ??= new GamepadConfig();
+        _config.Gamepad.Enabled = GamepadEnabled;
+        _config.Gamepad.GlyphStyle = SelectedGlyphStyle.Value;
+        _config.Gamepad.Preset = SelectedPreset.Value;
+        _config.Gamepad.CameraSensitivityX = CameraSensitivity;
+        _config.Gamepad.CameraSensitivityY = CameraSensitivity;
+        _config.Gamepad.InvertCameraY = InvertCameraY;
+        _config.Gamepad.OuterRingSprint = OuterRingSprint;
+        _config.Gamepad.Normalize();
+
         try
         {
             _store?.Save(_config);
@@ -270,6 +346,7 @@ public partial class SettingsViewModel : ObservableObject
             _config.GamePath = oldPath;
             _config.Profile = oldProfile;
             _config.GameLanguage = oldLanguage;
+            _config.Gamepad = oldGamepad;
             SaveError = $"Couldn't save settings: {ex.Message}";
             return;
         }

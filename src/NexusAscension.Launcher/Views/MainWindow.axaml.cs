@@ -122,7 +122,8 @@ public partial class MainWindow : Window
                 dialog?.Close();
                 return System.Threading.Tasks.Task.CompletedTask;
             },
-            vm.IsLoggedIn ? vm.SignOutAsync : null);
+            vm.IsLoggedIn ? vm.SignOutAsync : null,
+            vm.Gamepad);
         dialog = new SettingsDialog { DataContext = settingsVm };
         await dialog.ShowDialog(this);
     }
@@ -177,7 +178,11 @@ public partial class MainWindow : Window
         _feedTimer.Stop();
         _artTimer.Stop();
         _gameTimer.Stop();
-        (DataContext as MainViewModel)?.StopUpdates();
+        if (DataContext is MainViewModel vm)
+        {
+            vm.StopUpdates();
+            vm.Gamepad?.Dispose();
+        }
         base.OnClosed(e);
     }
 }

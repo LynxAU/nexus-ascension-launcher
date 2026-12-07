@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NexusAscension.Launcher.Core;
+using NexusAscension.Launcher.Gamepad;
 
 namespace NexusAscension.Launcher.ViewModels;
 
@@ -22,6 +23,7 @@ public partial class MainViewModel : ObservableObject
     AccountService _account;
     ServerStatusService _status;
     readonly GameLauncherService _launcher;
+    readonly GamepadBridgeService? _gamepad;
     readonly CancellationTokenSource _updateCts = new();
 
     public ObservableCollection<ServiceStatusRow> Services { get; } = [];
@@ -64,6 +66,7 @@ public partial class MainViewModel : ObservableObject
         GameRunning = running;
         PlayLabel = running ? "RECONNECT" : "PLAY";
         PlayLabelSize = running ? 21 : 26;
+        SyncGamepadBridge();
         if (closed && !Busy)
             PlayStatus = "The game closed. Play starts it again.";
     }
@@ -75,6 +78,7 @@ public partial class MainViewModel : ObservableObject
     public ConfigStore ConfigStore => _configStore;
     public AccountService Account => _account;
     public ServerProfile Profile => _profile;
+    public GamepadBridgeService? Gamepad => _gamepad;
 
     public string GameTitle => _config.GameTitle;
     public string GameBuild => $"Build {_config.GameBuild}";
@@ -101,6 +105,7 @@ public partial class MainViewModel : ObservableObject
         _account = new AccountService(_profile, _signIns);
         _status = new ServerStatusService(_profile);
         _launcher = launcher ?? new GameLauncherService(_config);
+        _gamepad = startServices ? GamepadBridgeService.CreateForPlatform(_config, () => _launcher.GameProcessId) : null;
         InitPresentation();
         if (!startServices)
             return;
@@ -113,10 +118,22 @@ public partial class MainViewModel : ObservableObject
 
         // New machines (or fresh game installs) get repaired timestamps + addons without waiting for Play.
         var repair = _launcher.RepairClientTimestamps();
-        var addons = _launcher.DeployAddons();
+        var addons = _launcher.DeployAddons(DetectGlyphs());
         PlayStatus = notice ?? _launcher.InstallProblem ?? repair.Warning ?? addons.Warning
             ?? (repair.Repaired > 0 ? $"Repaired {repair.Repaired} client file timestamps. Ready." : "Ready.");
         RestoreSignIn();
+    }
+
+    string? DetectGlyphs() => _gamepad?.ProbeController()?.DetectedGlyphs;
+
+    void SyncGamepadBridge()
+    {
+        if (_gamepad is null)
+            return;
+        if (_config.Gamepad.Enabled && _launcher.GameRunning)
+            _gamepad.Start();
+        else
+            _gamepad.Stop();
     }
 
     void RestoreSignIn()
@@ -180,7 +197,8 @@ public partial class MainViewModel : ObservableObject
             }
         }
         var repair = _launcher.RepairClientTimestamps();
-        var addons = _launcher.DeployAddons();
+        var addons = _launcher.DeployAddons(DetectGlyphs());
+        SyncGamepadBridge();
         PlayStatus = _profile.Problem() ?? _launcher.InstallProblem ?? repair.Warning ?? addons.Warning
             ?? (repair.Repaired > 0 ? $"Settings saved — repaired {repair.Repaired} client timestamps." : "Settings saved. Ready to play.");
     }
@@ -208,6 +226,7 @@ public partial class MainViewModel : ObservableObject
                 // Reconnect: the one-time game login of the running game was spent at its login screen
                 if (Confirm is not null && !await Confirm("Close the game and reconnect?"))
                     return;
+                _gamepad?.Stop();
                 PlayStatus = "Closing the game…";
                 StopOutcome stopped = await _launcher.StopGameAsync();
                 if (stopped == StopOutcome.Stuck)
@@ -218,7 +237,7 @@ public partial class MainViewModel : ObservableObject
             }
             PlayStatus = IsLoggedIn ? "Getting a game login…" : "Launching…";
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            LaunchResult r = await _launcher.LaunchAsync(_account, cts.Token);
+            LaunchResult r = await _launcher.LaunchAsync(_account, cts.Token, DetectGlyphs());
             if (!_account.IsSignedIn && IsLoggedIn)
             {
                 AccountName = null;
@@ -241,12 +260,14 @@ public partial class MainViewModel : ObservableObject
         {
             Busy = false;
             RefreshGameState();
+            SyncGamepadBridge();
         }
     }
 
-    /// <summary>At window close: a sign-in that wasn't remembered is revoked on the server.</summary>
+    /// <summary>At window close: stops the gamepad bridge and revokes an unremembered sign-in on the server.</summary>
     public async Task ShutdownAsync()
     {
+        _gamepad?.Dispose();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await _account.EndSessionAsync(cts.Token);
     }

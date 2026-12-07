@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/NexusAscension.Launcher.Core/NexusAscension.Launcher.Core.csproj" />
     <Project Path="src/NexusAscension.Launcher.Api/NexusAscension.Launcher.Api.csproj" />
+    <Project Path="src/NexusAscension.Launcher.Gamepad/NexusAscension.Launcher.Gamepad.csproj" />
     <Project Path="src/NexusAscension.Launcher/NexusAscension.Launcher.csproj" />
     <Project Path="src/NexusAscension.Shim/NexusAscension.Shim.csproj" />
   </Folder>

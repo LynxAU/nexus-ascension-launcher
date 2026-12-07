@@ -31,6 +31,9 @@ public class LauncherConfig
     /// <summary>Extra environment for this machine's Proton launch, e.g. PROTON_DXVK_SAREK=1.</summary>
     public Dictionary<string, string> ProtonEnvironment { get; set; } = new();
 
+    /// <summary>Opt-in controller / gamepad mode configuration.</summary>
+    public GamepadConfig Gamepad { get; set; } = new();
+
     [JsonIgnore]
     public IReadOnlyList<ServerProfile> AllProfiles => ServerProfiles.All(Profiles);
 
