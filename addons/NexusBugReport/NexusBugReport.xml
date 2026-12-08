@@ -265,11 +265,17 @@
 
         <!-- Submit Bar -->
         <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="68" BAnchorPoint="0" BAnchorOffset="380" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Action:" TextColor="UI_TextHoloTitle" Name="PlaceActionLabel" IgnoreMouse="1" DT_VCENTER="1"/>
-        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceAction" LAnchorPoint="0" LAnchorOffset="72" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="246" BAnchorPoint="0" BAnchorOffset="380" DT_VCENTER="1" DT_CENTER="1" Name="ActionMoveRotateBtn" Text="Move / Rotate" Checked="1" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceAction" LAnchorPoint="0" LAnchorOffset="72" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="173" BAnchorPoint="0" BAnchorOffset="380" DT_VCENTER="1" DT_CENTER="1" Name="ActionMoveRotateBtn" Text="Move / Rotate" Checked="1" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
             <Event Name="ButtonCheck" Function="OnPlaceAction"/>
         </Control>
-        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceAction" LAnchorPoint="0" LAnchorOffset="252" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="428" BAnchorPoint="0" BAnchorOffset="380" DT_VCENTER="1" DT_CENTER="1" Name="ActionRemoveDupBtn" Text="Flag Duplicate" Checked="0" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceAction" LAnchorPoint="0" LAnchorOffset="177" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="285" BAnchorPoint="0" BAnchorOffset="380" DT_VCENTER="1" DT_CENTER="1" Name="ActionRemoveDupBtn" Text="Flag Duplicate" Checked="0" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
             <Event Name="ButtonCheck" Function="OnPlaceAction"/>
+        </Control>
+        <Control Class="Button" Name="PlaceOriginalBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="72" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="173" BAnchorPoint="0" BAnchorOffset="380" Text="Original" DT_CENTER="1" DT_VCENTER="1" Visible="0">
+            <Event Name="ButtonSignal" Function="OnPlaceOriginal"/>
+        </Control>
+        <Control Class="Button" Name="PlaceSimilarBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="289" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="380" Text="Similar Props" DT_CENTER="1" DT_VCENTER="1" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceSimilar"/>
         </Control>
 
         <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="386" RAnchorPoint="0" RAnchorOffset="68" BAnchorPoint="0" BAnchorOffset="414" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Note:" TextColor="UI_TextHoloTitle" Name="PlaceNoteLabel" IgnoreMouse="1" DT_VCENTER="1"/>
@@ -310,6 +316,17 @@
             <Control Class="Window" Name="PlaceNearbyStatus" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="72" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="100" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBodyHighlight" IgnoreMouse="1" DT_VCENTER="1" DT_WORDBREAK="1"/>
             <Control Class="Window" Name="PlaceNearbyList" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="104" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" Template="Holo_ScrollListSmall" VScroll="1" Border="1" UseTemplateBG="1"/>
         </Control>
+        <Control Class="Window" Name="PlaceSimilar" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="46" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" RelativeToClient="1" Sprite="BlackFill" Picture="1" BGColor="ff0d151e" BGOpacity="1" Border="1" Visible="0" Overlapped="1" NewWindowDepth="4" NewControlDepth="10">
+            <Control Class="Window" Name="PlaceSimilarTitle" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="0" RAnchorOffset="168" BAnchorPoint="0" BAnchorOffset="34" Font="CRB_InterfaceSmall_B" Text="Similar Props" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
+            <Control Class="Button" Name="PlaceSimilarOriginalBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="1" LAnchorOffset="-192" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="1" RAnchorOffset="-96" BAnchorPoint="0" BAnchorOffset="34" Text="Original" DT_CENTER="1" DT_VCENTER="1" DisabledTextColor="UI_BtnTextHoloDisabled">
+                <Event Name="ButtonSignal" Function="OnPlaceOriginal"/>
+            </Control>
+            <Control Class="Button" Name="PlaceSimilarBackBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="1" LAnchorOffset="-90" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="34" Text="Back" DT_CENTER="1" DT_VCENTER="1">
+                <Event Name="ButtonSignal" Function="ClosePlaceSimilar"/>
+            </Control>
+            <Control Class="Window" Name="PlaceSimilarStatus" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="38" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="74" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBodyHighlight" IgnoreMouse="1" DT_VCENTER="1" DT_WORDBREAK="1"/>
+            <Control Class="Window" Name="PlaceSimilarList" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="78" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" Template="Holo_ScrollListSmall" VScroll="1" Border="1" UseTemplateBG="1"/>
+        </Control>
     </Form>
 
     <Form Name="PlaceNearbyRow" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="1" RAnchorOffset="-18" BAnchorPoint="0" BAnchorOffset="42">
@@ -317,5 +334,11 @@
         <Control Class="Window" Name="NearbyName" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-70" BAnchorPoint="0" BAnchorOffset="23" Font="CRB_InterfaceSmall_B" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
         <Control Class="Window" Name="NearbyBadges" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="23" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="40" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBody" IgnoreMouse="1" DT_VCENTER="1"/>
         <Control Class="Window" Name="NearbyDistance" LAnchorPoint="1" LAnchorOffset="-64" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="23" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBodyHighlight" IgnoreMouse="1" DT_RIGHT="1" DT_VCENTER="1"/>
+    </Form>
+    <Form Name="PlaceSimilarRow" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="1" RAnchorOffset="-18" BAnchorPoint="0" BAnchorOffset="42">
+        <Event Name="ButtonSignal" Function="OnPlaceSimilarRow"/>
+        <Control Class="Window" Name="SimilarName" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-70" BAnchorPoint="0" BAnchorOffset="23" Font="CRB_InterfaceSmall_B" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" Name="SimilarModel" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="23" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="40" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBody" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" Name="SimilarPreview" LAnchorPoint="1" LAnchorOffset="-64" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="23" Font="CRB_InterfaceSmall" Text="Preview" TextColor="ff2fe0d4" IgnoreMouse="1" DT_RIGHT="1" DT_VCENTER="1" Visible="0"/>
     </Form>
 </Forms>

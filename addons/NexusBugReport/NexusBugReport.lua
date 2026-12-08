@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.8","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.9","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -24,7 +24,7 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.8"
+local kAddonVersion  = "0.8.9"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -442,6 +442,7 @@ local function FormatPlaceNudgeCommand(fFwd, fRight, fUp)
 end
 
 local function ResolvePlaceSubmitAction(bFlagDup, tTarget)
+	if type(tTarget) == "table" and tTarget.swap then return "swap" end
 	if bFlagDup then return "remove_dup" end
 	if type(tTarget) == "table" then
 		local fDist = math.abs(tonumber(tTarget.dist) or 0)
@@ -2249,7 +2250,6 @@ local ktPlaceEditBtnNames = {
 	"AlignToMeBtn", "AlignToMeFaceBtn", "AlignMatchYawBtn", "AlignFaceMeBtn", "AlignGroundBtn",
 	"NudgeFwdBtn", "NudgeBackBtn", "NudgeLeftBtn", "NudgeRightBtn", "NudgeUpBtn", "NudgeDownBtn",
 	"TurnM45Btn", "TurnM15Btn", "TurnM5Btn", "TurnP5Btn", "TurnP15Btn", "TurnP45Btn", "Turn180Btn",
-	"PlaceResetBtn",
 }
 
 local ktPlaceStatusColors = {
@@ -2302,6 +2302,12 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlaceNearby = self.wndPlacement:FindChild("PlaceNearby")
 	self.wndPlaceNearbyList = self.wndPlaceNearby:FindChild("PlaceNearbyList")
 	self.wndPlaceNearbyStatus = self.wndPlaceNearby:FindChild("PlaceNearbyStatus")
+	self.wndPlaceSimilarBtn = self.wndPlacement:FindChild("PlaceSimilarBtn")
+	self.wndPlaceOriginalBtn = self.wndPlacement:FindChild("PlaceOriginalBtn")
+	self.wndPlaceSimilar = self.wndPlacement:FindChild("PlaceSimilar")
+	self.wndPlaceSimilarList = self.wndPlaceSimilar:FindChild("PlaceSimilarList")
+	self.wndPlaceSimilarStatus = self.wndPlaceSimilar:FindChild("PlaceSimilarStatus")
+	self.wndPlaceSimilarOriginal = self.wndPlaceSimilar:FindChild("PlaceSimilarOriginalBtn")
 	self.wndPlaceNote = self.wndPlacement:FindChild("PlaceNoteInput")
 	self.wndPlaceActionHint = self.wndPlacement:FindChild("PlaceActionHint")
 	self.wndPlaceResetBtn = self.wndPlacement:FindChild("PlaceResetBtn")
@@ -2358,6 +2364,7 @@ function NexusBugReport:UpdatePlacementGateUI()
 	end
 	if not bAllowed and self.wndPlacement then
 		self:ClosePlaceNearby()
+		self:ClosePlaceSimilar()
 		self.wndPlacement:Show(false)
 	end
 end
@@ -2366,6 +2373,10 @@ function NexusBugReport:CanEditPlacementTarget()
 	return self.bPlacementAllowed == true
 		and type(self.tPlaceTarget) == "table"
 		and self.tPlaceTarget.editable == true
+end
+
+function NexusBugReport:CanMovePlacementTarget()
+	return self:CanEditPlacementTarget() and not self.tPlaceTarget.swap
 end
 
 function NexusBugReport:CheckPlaceDebounce()
@@ -2449,8 +2460,9 @@ function NexusBugReport:RefreshPlacementReadout()
 		self.wndPlaceWorldText:SetText(FormatPlaceWorldZone(t.world, t.zone))
 	end
 	if self.wndPlaceCreatureText then
-		local strCid = (t.creature ~= nil) and tostring(t.creature) or "?"
-		self.wndPlaceCreatureText:SetText(string.format("%s (#%s)", tostring(t.name or "Unknown"), strCid))
+		local tVisible = t.swap or t
+		local strPrefix = t.swap and "Preview: " or ""
+		self.wndPlaceCreatureText:SetText(string.format("%s%s (#%s)", strPrefix, tVisible.name or "Unknown", tostring(tVisible.creature or "?")))
 	end
 	if self.wndPlaceCoordsText then
 		self.wndPlaceCoordsText:SetText(string.format("X: %.3f   Y: %.3f   Z: %.3f", tonumber(t.x) or 0, tonumber(t.y) or 0, tonumber(t.z) or 0))
@@ -2492,24 +2504,37 @@ end
 function NexusBugReport:RefreshPlacementControls()
 	if not self.wndPlacement then return end
 	local bCanEdit = self:CanEditPlacementTarget()
+	local bSwap = bCanEdit and self.tPlaceTarget.swap ~= nil
+	local bCanMove = bCanEdit and not bSwap
 	for _, wndBtn in ipairs(self.tPlaceEditBtns or {}) do
-		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanEdit) end
+		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanMove) end
 	end
+	self.wndPlaceResetBtn:Enable(bCanEdit)
+	self.wndPlaceSimilarBtn:Enable(self.bPlacementAllowed and self.tPlaceTarget ~= nil)
+	self.wndPlaceOriginalBtn:Show(bSwap)
+	self.wndPlaceOriginalBtn:Enable(bSwap)
+	self.wndPlaceSimilarOriginal:Enable(bSwap)
 	if self.wndPlaceSubmitBtn and self.wndPlaceSubmitBtn.Enable then
 		self.wndPlaceSubmitBtn:Enable(bCanEdit and not self.bPlaceSubmitPending)
+		self.wndPlaceSubmitBtn:SetText(bSwap and "Submit Swap" or "Submit Fix")
 	end
 	if self.wndPlaceNote and self.wndPlaceNote.Enable then
 		self.wndPlaceNote:Enable(bCanEdit)
 	end
 	if self.wndActionMoveRotate and self.wndActionMoveRotate.SetCheck then
-		self.wndActionMoveRotate:SetCheck(bCanEdit and not self.bPlaceFlagDup)
+		self.wndActionMoveRotate:Show(not bSwap)
+		self.wndActionMoveRotate:Enable(bCanMove)
+		self.wndActionMoveRotate:SetCheck(bCanMove and not self.bPlaceFlagDup)
 	end
 	if self.wndActionRemoveDup and self.wndActionRemoveDup.SetCheck then
-		self.wndActionRemoveDup:SetCheck(bCanEdit and self.bPlaceFlagDup == true)
+		self.wndActionRemoveDup:Show(not bSwap)
+		self.wndActionRemoveDup:Enable(bCanMove)
+		self.wndActionRemoveDup:SetCheck(bCanMove and self.bPlaceFlagDup == true)
 	end
 	for strName, fVal in pairs(ktPlaceSteps) do
 		local wndStep = self.tPlaceStepBtns and self.tPlaceStepBtns[strName] or nil
 		if wndStep and wndStep.SetCheck then
+			wndStep:Enable(bCanMove)
 			wndStep:SetCheck(math.abs((self.nPlaceStep or 0.5) - fVal) < 1e-6)
 		end
 	end
@@ -2562,6 +2587,7 @@ end
 
 function NexusBugReport:OnPlacementClosed()
 	self:ClosePlaceNearby()
+	self:ClosePlaceSimilar()
 	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
 		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
 	end
@@ -2606,6 +2632,7 @@ function NexusBugReport:OnPlaceSelect()
 		if not self.bPlacementAllowed then return end
 		if self:SendPlaceCommand("/s !place select") then
 			self:ClosePlaceNearby()
+			self:ClosePlaceSimilar()
 			self:ShowPlacementStatus("Selecting current target...", "info")
 		end
 	end)
@@ -2623,6 +2650,7 @@ function NexusBugReport:ScanPlaceNearby(nRadius)
 		self.wndPlaceNearby:FindChild(strName):SetCheck(nPreset == (self.nPlaceNearbyRadius or 25))
 	end
 	if not bSent then return end
+	self:ClosePlaceSimilar()
 	self.tPlaceNearbyItems = nil
 	self.wndPlaceNearby:Show(true)
 	self:RenderPlaceNearby()
@@ -2689,9 +2717,71 @@ function NexusBugReport:OnPlaceNearbyRow(wndHandler)
 	end
 end
 
+function NexusBugReport:OnPlaceSimilar()
+	if not self.tPlaceTarget or not self:SendPlaceCommand("/s !place similar") then return end
+	self:ClosePlaceNearby()
+	self.tPlaceSimilar = nil
+	self.wndPlaceSimilar:Show(true)
+	self:RenderPlaceSimilar()
+end
+
+function NexusBugReport:ClosePlaceSimilar()
+	if self.wndPlaceSimilar then self.wndPlaceSimilar:Show(false) end
+	self.tPlaceSimilar = nil
+end
+
+function NexusBugReport:RenderPlaceSimilar()
+	for _, wnd in ipairs(self.tPlaceSimilarRows or {}) do wnd:Destroy() end
+	self.tPlaceSimilarRows = {}
+	local tResults = self.tPlaceSimilar
+	local tTarget = self.tPlaceTarget
+	local bReadOnly = (tResults and tResults.read_only) or tTarget.script_spawn
+	local tSwap = tTarget.swap
+	for _, tItem in ipairs(tResults and tResults.items or {}) do
+		local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceSimilarRow", self.wndPlaceSimilarList, self)
+		local nTop = #self.tPlaceSimilarRows * 42
+		wnd:SetAnchorOffsets(0, nTop, -18, nTop + 42)
+		wnd:SetData(tItem.creature)
+		wnd:Enable(not bReadOnly)
+		local strName = tItem.name ~= "" and tItem.name or ("Creature #" .. tostring(tItem.creature))
+		wnd:FindChild("SimilarName"):SetText(strName)
+		wnd:FindChild("SimilarModel"):SetText(tItem.model or "")
+		wnd:FindChild("SimilarPreview"):Show(tSwap ~= nil and tSwap.creature == tItem.creature)
+		self.tPlaceSimilarRows[#self.tPlaceSimilarRows + 1] = wnd
+	end
+	self.wndPlaceSimilarList:ArrangeChildrenVert()
+	local strStatus = "Choose a model to preview. Use Back to submit a swap."
+	if not tResults then
+		strStatus = "Looking for similar props..."
+	elseif bReadOnly then
+		strStatus = "Script spawn is read-only. Report suggested changes in the Bug tab."
+	elseif #tResults.items == 0 then
+		strStatus = "No similar props found."
+	elseif tSwap then
+		strStatus = "Previewing " .. tSwap.name .. ". Use Original to compare."
+	end
+	self.wndPlaceSimilarStatus:SetText(strStatus)
+end
+
+function NexusBugReport:OnPlaceSimilarRow(wndHandler)
+	if not self.wndPlaceSimilar:IsShown() or not self:CanEditPlacementTarget() or not self.tPlaceSimilar
+		or self.tPlaceSimilar.read_only then return end
+	local nCreature = wndHandler:GetData()
+	if type(nCreature) ~= "number" or nCreature < 1 or nCreature > 2147483647 or nCreature ~= math.floor(nCreature) then return end
+	if self:SendPlaceCommand(string.format("/s !place swap %.0f", nCreature)) then
+		self.wndPlaceSimilarStatus:SetText("Loading preview...")
+	end
+end
+
+function NexusBugReport:OnPlaceOriginal()
+	if self:CanEditPlacementTarget() and self.tPlaceTarget.swap then
+		self:SendPlaceCommand("/s !place original")
+	end
+end
+
 function NexusBugReport:OnPlaceAlign(wndHandler)
 	pcall(function()
-		if not self:CanEditPlacementTarget() then return end
+		if not self:CanMovePlacementTarget() then return end
 		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
 		local strSub = ktPlaceAlignCmds[strName]
 		if strSub then
@@ -2713,7 +2803,7 @@ end
 
 function NexusBugReport:OnPlaceNudge(wndHandler)
 	pcall(function()
-		if not self:CanEditPlacementTarget() then return end
+		if not self:CanMovePlacementTarget() then return end
 		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
 		local tDir = ktPlaceNudges[strName]
 		if not tDir then return end
@@ -2725,7 +2815,7 @@ end
 
 function NexusBugReport:OnPlaceTurn(wndHandler)
 	pcall(function()
-		if not self:CanEditPlacementTarget() then return end
+		if not self:CanMovePlacementTarget() then return end
 		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
 		local nDeg = ktPlaceTurns[strName]
 		if not nDeg then return end
@@ -2798,6 +2888,7 @@ function NexusBugReport:FinishPlacementSubmission(strMessage, strTone)
 	self.tPlaceTarget = nil
 	self.bPlaceFlagDup = false
 	self:ClosePlaceNearby()
+	self:ClosePlaceSimilar()
 	if self.wndPlaceNote then self.wndPlaceNote:SetText("") end
 	self:RefreshPlacementReadout()
 	self:RefreshPlacementControls()
@@ -2842,8 +2933,35 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		return
 	end
 
+	if strKind == "similar" then
+		if self.bPlacementAllowed and self.wndPlaceSimilar and self.wndPlaceSimilar:IsShown()
+			and vData.ok == true and self.tPlaceTarget and vData.of == self.tPlaceTarget.creature
+			and type(vData.items) == "table"
+		then
+			self.tPlaceSimilar = vData
+			self:RenderPlaceSimilar()
+		end
+		return
+	end
+
+	if strKind == "swap" or strKind == "original" then
+		local t = self.tPlaceTarget
+		if not self:CanEditPlacementTarget() or vData.ok ~= true or vData.row ~= t.row or vData.creature ~= t.creature then return end
+		if strKind == "swap" then
+			t.swap = { creature = vData.swap, name = vData.name ~= "" and vData.name or ("Creature #" .. tostring(vData.swap)) }
+		else
+			t.swap = nil
+		end
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		if self.wndPlaceSimilar:IsShown() then self:RenderPlaceSimilar() end
+		self:ShowPlacementStatus(t.swap and ("Previewing " .. t.swap.name .. ".") or "Original model restored.", "info")
+		return
+	end
+
 	if strKind == "select" then
 		self:ClearPlaceSubmitPending()
+		self:ClosePlaceSimilar()
 		if vData.ok == true then
 			local strRow = vData.row or (vData.row_id and string.format("s%07d", tonumber(vData.row_id) or 0)) or "?"
 			local fX = tonumber(vData.x) or 0
@@ -2950,6 +3068,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		end
 		local t = self.tPlaceTarget
 		if type(t) == "table" then
+			t.swap = nil
 			if t.ox ~= nil then t.x = t.ox end
 			if t.oy ~= nil then t.y = t.oy end
 			if t.oz ~= nil then t.z = t.oz end
@@ -2995,12 +3114,16 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			return
 		elseif strCode == "no_target" then
 			self.tPlaceTarget = nil
+			self:ClosePlaceSimilar()
 			self:RefreshPlacementReadout()
 		end
 		self:RefreshPlacementControls()
 		self:ShowPlacementStatus(strMsg, "err")
 		if self.wndPlaceNearby and self.wndPlaceNearby:IsShown() then
 			self.wndPlaceNearbyStatus:SetText(strMsg)
+		end
+		if self.wndPlaceSimilar and self.wndPlaceSimilar:IsShown() then
+			self.wndPlaceSimilarStatus:SetText(strMsg)
 		end
 	end
 end

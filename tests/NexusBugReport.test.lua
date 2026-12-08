@@ -1153,6 +1153,91 @@ do
 	assert_eq(A.wndPlaceNearbyStatus:GetText(), "No nearby objects found.")
 end
 
+-- Similar Props compares models without losing the current pose, and submits a distinct swap.
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+	sent_commands = {}
+	assert_true(A.wndPlaceNearby:IsShown())
+	placeChat([[select {"ok":true,"row":"s4701636","creature":72051,"name":"Single Arrow","x":10,"y":20,"z":30,"yaw":0.5}]])
+	placeChat([[state {"ok":true,"row":"s4701636","x":12,"y":20,"z":30,"yaw":1,"dx":2,"dist":2,"dyaw_deg":28.6}]])
+	click(A.OnPlaceSimilar)
+	assert_eq(sent_commands[1], "/s !place similar")
+	assert_true(A.wndPlaceSimilar:IsShown())
+	assert_true(not A.wndPlaceNearby:IsShown())
+	assert_true(not A.wndPlaceSimilarOriginal._enabled, "Original is available once a swap is showing")
+	placeChat([[similar {"ok":true,"of":1,"read_only":false,"n":0,"items":[]}]])
+	assert_eq(A.wndPlaceSimilarStatus:GetText(), "Looking for similar props...")
+
+	placeChat([[similar {"ok":true,"of":72051,"read_only":false,"n":2,"items":[{"creature":72052,"name":"Double Arrow","model":"directional_000_dbl","scale":2,"why":"family"},{"creature":72053,"name":"Triple Arrow","model":"directional_000_trip","scale":2,"why":"family"}]}]])
+	assert_eq(#A.tPlaceSimilarRows, 2)
+	assert_eq(A.tPlaceSimilarRows[1]:FindChild("SimilarModel"):GetText(), "directional_000_dbl")
+	click(A.OnPlaceSimilarRow, A.tPlaceSimilarRows[1])
+	assert_eq(sent_commands[2], "/s !place swap 72052")
+	placeChat([[swap {"ok":true,"row":"s4701636","unit":101,"creature":72051,"swap":72052,"name":"Double Arrow","x":12,"y":20,"z":30,"yaw":1}]])
+	assert_eq(A.wndPlaceCreatureText:GetText(), "Preview: Double Arrow (#72052)")
+	assert_true(A.wndPlaceSimilarOriginal._enabled)
+	assert_true(A.tPlaceSimilarRows[1]:FindChild("SimilarPreview"):IsShown())
+	assert_true(not A.tPlaceSimilarRows[2]:FindChild("SimilarPreview"):IsShown())
+	assert_true(not A.wndPlacement:FindChild("NudgeFwdBtn")._enabled)
+	assert_true(A.wndPlaceResetBtn._enabled)
+	click(A.OnPlaceNudge, make_widget("NudgeFwdBtn"))
+	assert_eq(#sent_commands, 2, "moves are blocked while the substitute is previewed")
+	click(A.OnPlaceOriginal)
+	assert_eq(sent_commands[3], "/s !place original")
+	placeChat([[original {"ok":true,"row":"s4701636","unit":100,"creature":72051,"moved":true}]])
+	assert_true(A.tPlaceTarget.swap == nil)
+	assert_eq(A.tPlaceTarget.x, 12, "Original restores the model and preserves the move")
+	assert_eq(A.tPlaceTarget.yaw, 1)
+	assert_true(A.wndPlaceSimilar:IsShown())
+	assert_true(not A.tPlaceSimilarRows[1]:FindChild("SimilarPreview"):IsShown())
+	assert_true(A.wndPlacement:FindChild("NudgeFwdBtn")._enabled)
+
+	click(A.OnPlaceSimilarRow, A.tPlaceSimilarRows[2])
+	assert_eq(sent_commands[4], "/s !place swap 72053")
+	placeChat([[swap {"ok":true,"row":"s4701636","unit":102,"creature":72051,"swap":72053,"name":"Triple Arrow","x":12,"y":20,"z":30,"yaw":1}]])
+	A:ClosePlaceSimilar()
+	assert_true(A.wndPlaceOriginalBtn:IsShown())
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Swap")
+	A.wndPlaceNote:SetText("Compare the longer marker")
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[5], "/s !place submit swap Compare the longer marker")
+	placeChat([[submitted {"ok":true,"id":55,"row":"s4701636","action":"swap"}]])
+	assert_eq(A.wndPlaceStatusText:GetText(), "Submitted proposal #55.")
+	assert_eq(A.wndPlaceNote:GetText(), "")
+	assert_true(A.tPlaceTarget == nil)
+	assert_true(not A.wndPlaceOriginalBtn:IsShown())
+	assert_true(not A.wndPlaceSubmitBtn._enabled)
+	click(A.OnPlaceReset)
+	assert_eq(#sent_commands, 5, "receipted swap clears its reset control")
+
+	placeChat([[select {"ok":true,"row":"s4701636","creature":72051,"name":"Single Arrow","x":10,"y":20,"z":30,"yaw":0.5}]])
+	placeChat([[swap {"ok":true,"row":"s4701636","unit":103,"creature":72051,"swap":72053,"name":"Triple Arrow","x":10,"y":20,"z":30,"yaw":0.5}]])
+	click(A.OnPlaceReset)
+	assert_eq(sent_commands[6], "/s !place reset")
+	placeChat([[reset {"ok":true,"row":"s4701636"}]])
+	assert_true(A.tPlaceTarget.swap == nil)
+	assert_eq(A.tPlaceTarget.x, 10)
+	assert_true(not A.wndPlaceOriginalBtn:IsShown())
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Fix")
+
+	placeChat([[select {"ok":false,"reason":"script_spawn","creature":72051,"name":"Script Arrow","x":12,"y":20,"z":30,"yaw":1}]])
+	assert_true(A.wndPlaceSimilarBtn._enabled, "script spawns can still list similar models")
+	click(A.OnPlaceSimilar)
+	assert_eq(sent_commands[7], "/s !place similar")
+	placeChat([[similar {"ok":true,"of":72051,"read_only":true,"n":1,"items":[{"creature":72053,"name":"Triple Arrow","model":"directional_000_trip","why":"family"}]}]])
+	assert_true(not A.tPlaceSimilarRows[1]._enabled)
+	assert_true(not A.wndPlaceSimilarOriginal._enabled)
+	click(A.OnPlaceSimilarRow, A.tPlaceSimilarRows[1])
+	assert_eq(#sent_commands, 7, "read-only results cannot start a swap")
+	assert_true(A.wndPlaceSimilarStatus:GetText():find("read-only", 1, true) ~= nil)
+end
+
 -- Denied err + OnWorldEntered both re-lock Placement Mode
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"denied","msg":"Placement access is not enabled for this account."}' } },
@@ -1161,6 +1246,7 @@ assert_eq(A.bPlacementAllowed, false)
 assert_true(not A.wndPlacementBtn:IsShown())
 assert_true(not A.wndPlacement:IsShown())
 assert_true(not A.wndPlaceNearby:IsShown())
+assert_true(not A.wndPlaceSimilar:IsShown())
 
 -- World transition resets allowed gate until fresh hello
 A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })
