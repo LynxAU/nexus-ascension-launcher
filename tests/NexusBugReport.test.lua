@@ -43,7 +43,8 @@ local function make_widget(name)
 	function w:Enable(b) self._enabled = (b ~= false) end
 	function w:SetFocus() end
 	function w:SetMaxTextLength() end
-	function w:SetTextColor() end
+	function w:SetTextColor(c) self._color = c end
+	function w:SetTooltip(t) self._tooltip = t end
 	function w:SetData(d) self._data = d end
 	function w:GetData() return self._data end
 	function w:SetAnchorOffsets(l, t, r, b) self._offsets = { l, t, r, b } end
@@ -867,7 +868,10 @@ assert_true(not A.wndPlacementBtn:IsShown())
 assert_true(not A.wndPlacement:IsShown())
 A:OpenPlacementWindow()
 A:OnPlacementModeBtn()
+A:OnPlaceNearby()
 assert_true(not A.wndPlacement:IsShown(), "PlacementForm must never open when denied")
+assert_true(not A.wndPlaceNearby:IsShown())
+assert_eq(#sent_commands, 1, "denied Nearby Objects click sends no command")
 
 -- /place when denied prints notice and re-queries !place hello
 sent_commands = {}
@@ -926,16 +930,20 @@ assert_true(not A.wndPlaceResetBtn._enabled, "Reset disabled for script_spawn")
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = {
 		{
-			strText = '[NA-PLACE] select {"ok":true,"row":"s0001427","row_id":1427,"creature":11063,"name":"Deadeye Brightland","world":426,"zone":595,"x":4341.270,"y":-751.900,"z":-5682.930,"yaw":2.0809,"ox":4341.270,"oy":-751.900,"oz":-5682.930,"oyaw":2.0809}',
+			strText = '[NA-PLACE] select {"ok":true,"row":"s0001427","row_id":1427,"creature":11063,"name":"Deadeye Brightland","world":426,"zone":595,"x":4341.270,"y":-751.900,"z":-5682.930,"yaw":2.0809,"ox":4341.270,"oy":-751.900,"oz":-5682.930,"oyaw":2.0809,"src":{"evidence":"jabbithole","source":"jabbithole:npcs/deadeye-brightland-1","conf":2,"note":"Facing the pad"}}',
 		},
 	},
 })
 assert_eq(A.wndPlaceRowText:GetText(), "Row: s0001427")
 assert_eq(A.wndPlaceWorldText:GetText(), "World 426 / Zone 595")
-assert_eq(A.wndPlaceCreatureText:GetText(), "NPC: Deadeye Brightland (#11063)")
+assert_eq(A.wndPlaceCreatureText:GetText(), "Deadeye Brightland (#11063)")
 assert_true(A.wndPlaceYawText:GetText():find("2.0809 rad") ~= nil)
 assert_true(A.wndPlaceSubmitBtn._enabled, "Submit enabled for static spawn")
 assert_true(A.wndPlaceResetBtn._enabled, "Reset enabled for static spawn")
+
+assert_true(A.wndPlaceSourceText:IsShown())
+assert_eq(A.wndPlaceSourceText:GetText(), "Placement source  •  Jabbithole sighting  •  Confidence 2/3")
+assert_eq(A.wndPlaceSourceText._tooltip, "jabbithole:npcs/deadeye-brightland-1\nFacing the pad")
 
 -- Quick Align, Step Toggle, Nudge Pad, Rotate Row
 sent_commands = {}
@@ -998,17 +1006,33 @@ fake_time = fake_time + 0.2
 A:OnPlaceSubmit()
 assert_eq(#sent_commands, 1, "in-flight submit blocks duplicate submit")
 
+A:HandlePlacePayload("err", { code = "svc_unavailable", msg = "Try again later." })
+assert_eq(A.tPlaceTarget.row, "s0001427", "a failed submit keeps the selected edit")
+assert_eq(A.wndPlaceNote:GetText(), "  Facing away from camp\n")
+assert_true(A.wndPlaceSubmitBtn._enabled)
+fake_time = fake_time + 0.2
+A:OnPlaceSubmit()
+assert_eq(sent_commands[2], "/s !place submit rotate Facing away from camp")
+
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = {
 		{ strText = '[NA-PLACE] submitted {"ok":true,"id":42,"row":"s0001427","action":"rotate"}' },
 	},
 })
 assert_eq(A.bPlaceSubmitPending, false)
-assert_true(A.wndPlaceSubmitBtn._enabled)
+assert_true(not A.wndPlaceSubmitBtn._enabled, "confirmed submit requires a new selection")
 assert_eq(A.wndPlaceNote:GetText(), "")
-assert_true(A.wndPlaceStatusText:GetText():find("Submitted proposal #42 for s0001427") ~= nil)
+assert_eq(A.wndPlaceStatusText:GetText(), "Submitted proposal #42.")
+assert_true(A.tPlaceTarget == nil)
+assert_eq(A.wndPlaceRowText:GetText(), "Row: No target selected")
+assert_true(not A.wndActionMoveRotate:IsChecked() and not A.wndActionRemoveDup:IsChecked())
+fake_time = fake_time + 0.2
+A:OnPlaceSubmit()
+assert_eq(#sent_commands, 2, "clicking after confirmation does not submit again")
 
 -- Flag Duplicate overrides move/rotate
+local tReceiptTarget = { ok = true, row = "s0001427", creature = 11063, src = { evidence = "jabbithole", conf = 2 } }
+A:HandlePlacePayload("select", tReceiptTarget)
 A:OnPlaceAction(make_widget("ActionRemoveDupBtn"))
 assert_eq(A.wndPlaceActionHint:GetText(), "Mode: remove_dup")
 sent_commands = {}
@@ -1017,11 +1041,29 @@ A:OnPlaceSubmit()
 assert_eq(sent_commands[1], "/s !place submit remove_dup")
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = {
-		{ strText = '[NA-PLACE] submitted {"ok":true,"id":43,"row":"s0001427","action":"remove_dup"}' },
+		{ strText = '[NA-PLACE] err {"code":"duplicate","id":43,"msg":"Already submitted as proposal #43."}' },
 	},
 })
+assert_true(A.tPlaceTarget == nil and not A.bPlaceFlagDup)
+assert_eq(A.wndPlaceStatusText:GetText(), "Already submitted as proposal #43.")
+assert_eq(A.wndPlaceStatusText._color, "UI_TextHoloBodyHighlight")
+assert_true(not A.wndPlaceSubmitBtn._enabled)
+
+A:HandlePlacePayload("select", tReceiptTarget)
+A.wndPlaceNote:SetText("Trial batch note")
+fake_time = fake_time + 0.2
+A:OnPlaceNearby()
+assert_true(A.wndPlaceNearby:IsShown())
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = { { strText = '[NA-PLACE] batch_submitted {"ok":true,"batch":9,"ids":[44,45]}' } },
+})
+assert_eq(A.wndPlaceStatusText:GetText(), "Submitted batch #9.")
+assert_true(A.tPlaceTarget == nil and not A.wndPlaceNearby:IsShown())
+assert_eq(A.wndPlaceNote:GetText(), "")
+assert_true(not A.wndPlaceSubmitBtn._enabled)
 
 -- Reset & no_target error
+A:HandlePlacePayload("select", tReceiptTarget)
 sent_commands = {}
 fake_time = fake_time + 0.2
 A:OnPlaceReset()
@@ -1030,12 +1072,86 @@ A:OnChatMessage(sys_chan, {
 	arMessageSegments = { { strText = '[NA-PLACE] reset {"ok":true,"row":"s0001427"}' } },
 })
 assert_true(A.wndPlaceStatusText:GetText():find("Reset preview for s0001427") ~= nil)
+assert_true(A.wndPlaceSourceText:GetText():find("Jabbithole sighting", 1, true))
 
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"no_target","msg":"Target an NPC or static object first."}' } },
 })
 assert_eq(A.wndPlaceRowText:GetText(), "Row: No target selected")
 assert_true(not A.wndPlaceSubmitBtn._enabled)
+assert_true(not A.wndPlaceSourceText:IsShown())
+
+-- Missing, estimated, and low-confidence evidence remain distinct after switching targets.
+A:HandlePlacePayload("select", { ok = true, row = "s0001428", src = { evidence = "bestguess", conf = 2 } })
+assert_true(A.wndPlaceSourceText:GetText():find("Estimate", 1, true))
+assert_eq(A.wndPlaceSourceText._color, "ffffb347")
+A:HandlePlacePayload("select", { ok = true, row = "s0001428", src = { evidence = "log", conf = 1 } })
+assert_true(A.wndPlaceSourceText:GetText():find("Low confidence (1/3)", 1, true))
+assert_eq(A.wndPlaceSourceText._color, "ffffb347")
+A:HandlePlacePayload("select", { ok = true, row = "s0001429" })
+assert_true(not A.wndPlaceSourceText:IsShown(), "servers without source data leave the row hidden")
+assert_eq(A.wndPlaceSourceText._tooltip, "")
+
+-- Nearby looks up IDs over system chat and uses the existing selection replies.
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local picker = A.wndPlaceNearby
+	sent_commands = {}
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearby()
+	assert_eq(sent_commands[1], "/s !place nearby 25")
+	assert_true(picker:IsShown())
+	placeChat([[nearby {"ok":true,"r":25,"n":3,"items":[{"eid":4294967295,"cid":27028,"row":1429,"d":3.2,"t":false,"name":"Holo Arrow \u2014 Guidance"},{"eid":16778241,"cid":11063,"row":1427,"d":8,"t":true,"name":"Deadeye Brightland"},{"eid":16778242,"cid":27029,"row":0,"d":9,"t":false,"name":""}]}]])
+	assert_eq(#A.tPlaceNearbyRows, 3)
+	assert_eq(A.tPlaceNearbyRows[1]:FindChild("NearbyName"):GetText(), "Holo Arrow — Guidance")
+	assert_eq(A.tPlaceNearbyRows[1]:FindChild("NearbyBadges"):GetText(), "[Untargetable]  s0001429")
+	assert_eq(A.tPlaceNearbyRows[1]:FindChild("NearbyDistance"):GetText(), "3.2m")
+	assert_eq(A.tPlaceNearbyRows[3]:FindChild("NearbyName"):GetText(), "Creature #27029")
+	assert_eq(A.tPlaceNearbyRows[3]:FindChild("NearbyBadges"):GetText(), "[Untargetable]  [Script]")
+
+	A:OnPlaceNearbyFilter(picker:FindChild("PlaceNearbyProps"))
+	assert_eq(#A.tPlaceNearbyRows, 2)
+	assert_eq(A.tPlaceNearbyRows[2]:GetData(), 16778242)
+	A:OnPlaceNearbyFilter(picker:FindChild("PlaceNearbyEditable"))
+	assert_eq(#A.tPlaceNearbyRows, 2)
+	assert_eq(A.tPlaceNearbyRows[2]:GetData(), 16778241)
+	assert_eq(#sent_commands, 1, "filtering uses the received list")
+
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearbyRow(A.tPlaceNearbyRows[1])
+	assert_eq(sent_commands[2], "/s !place select 4294967295")
+	assert_true(not picker:IsShown())
+	placeChat([[select {"ok":true,"row":"s0001429","row_id":1429,"creature":27028,"name":"Holo Arrow","x":1,"y":2,"z":3}]])
+	assert_true(A:CanEditPlacementTarget())
+	assert_eq(A.tPlaceTarget.row, "s0001429")
+
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearby()
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearbyRadius(picker:FindChild("PlaceNearby50"))
+	assert_eq(sent_commands[4], "/s !place nearby 50")
+	placeChat([[nearby {"ok":true,"r":25,"n":0,"items":[]}]])
+	assert_eq(A.wndPlaceNearbyStatus:GetText(), "Looking for nearby objects...")
+	placeChat([[nearby {"ok":true,"r":50,"n":1,"items":[{"eid":16778242,"cid":27029,"row":0,"d":29,"t":false,"name":""}]}]])
+	assert_eq(A.wndPlaceNearbyStatus:GetText(), "No objects match this filter.")
+	A:OnPlaceNearbyFilter(picker:FindChild("PlaceNearbyAll"))
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearbyRow(A.tPlaceNearbyRows[1])
+	assert_eq(sent_commands[5], "/s !place select 16778242")
+	placeChat([[select {"ok":false,"reason":"script_spawn","creature":27029,"name":"Script VFX Marker","x":1,"y":2,"z":3}]])
+	assert_true(A.tPlaceTarget.script_spawn)
+	assert_true(not A:CanEditPlacementTarget())
+
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearby()
+	fake_time = fake_time + 0.2
+	A:OnPlaceNearbyRadius(picker:FindChild("PlaceNearby10"))
+	assert_eq(sent_commands[7], "/s !place nearby 10")
+	placeChat([[nearby {"ok":true,"r":10,"n":0,"items":[]}]])
+	assert_eq(A.wndPlaceNearbyStatus:GetText(), "No nearby objects found.")
+end
 
 -- Denied err + OnWorldEntered both re-lock Placement Mode
 A:OnChatMessage(sys_chan, {
@@ -1044,6 +1160,7 @@ A:OnChatMessage(sys_chan, {
 assert_eq(A.bPlacementAllowed, false)
 assert_true(not A.wndPlacementBtn:IsShown())
 assert_true(not A.wndPlacement:IsShown())
+assert_true(not A.wndPlaceNearby:IsShown())
 
 -- World transition resets allowed gate until fresh hello
 A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })
@@ -1053,6 +1170,88 @@ A:OnWorldEntered()
 assert_eq(A.bPlacementAllowed, false)
 assert_true(not A.wndPlacementBtn:IsShown())
 assert_true(not A.wndPlacement:IsShown())
+
+-- Report tools, picked NPC evidence, and privacy of the screenshot opt-in.
+A.wndMain:Show(true)
+A:SwitchTab("new")
+A:HandleBugiPayload("hello", {ok = true, tester_feedback = true})
+assert_true(A.wndReportToolsBtn:IsShown())
+sent_commands = {}
+A:OnReportTools()
+assert_eq(sent_commands[1], "/s !bugi tools")
+A:HandleBugiPayload("tools", {
+	ok = true, has_disconnect = true, disconnect_zone = "Lightreach",
+	items = {{unit = 47, name = "Congregant", creature = 35574, metres = 9, spawn = 22601}},
+})
+local rowButton = A.tReportToolRows[1]:FindChild("ToolRowBtn")
+assert_true(rowButton:GetText():find("s0022601", 1, true) ~= nil)
+A:OnReportToolsPick(rowButton)
+assert_eq(A.tNearbyChoice.unit, 47)
+A:OnUseDisconnect()
+assert_true(A.bUseDisconnect)
+A:OnPinSpot()
+assert_eq(sent_commands[#sent_commands], "/s !bugi pin")
+A:HandleBugiPayload("pin", {ok = true})
+assert_true(A.bReportPinned)
+assert_eq(A.tNearbyChoice, nil)
+A:OnCloseReportTools()
+A.tQueue = {"draft note"}
+A.strQueueMode = "details"
+A.bSimilarPosting = true
+A:OnCancel()
+assert_true(not A.bSimilarPosting, "canceling a queued follow-up must allow the next report")
+A.wndMain:Show(true)
+A.wndDescription:SetText("Something is missing from this spot.")
+
+local captures = 0
+GameLib.TakeScreenshot = function()
+	assert_true(not A.wndMain:IsShown(), "only the game should be visible during capture")
+	captures = captures + 1
+end
+A.wndAttachScreenshot:SetCheck(true)
+A:OnSend()
+assert_eq(A.tQueue, nil, "submit waits until the screenshot is taken")
+A:OnCaptureReportScreenshot()
+A:OnSendCapturedReport()
+assert_eq(captures, 1)
+assert_true(table.concat(A.tQueue, " "):find("[attach-screenshot]", 1, true) ~= nil)
+assert_true(table.concat(A.tQueue, " "):find('"pinned_spot":true', 1, true) ~= nil)
+assert_true(table.concat(A.tQueue, " "):find('"last_disconnect":true', 1, true) ~= nil)
+A:StopSending()
+
+GameLib.TakeScreenshot = function() return false end
+A:OnSend()
+A:OnCaptureReportScreenshot()
+A:OnSendCapturedReport()
+assert_true(table.concat(A.tQueue, " "):find("[attach-screenshot]", 1, true) == nil, "no upload opt-in on capture failure")
+A:StopSending()
+A.wndAttachScreenshot:SetCheck(false)
+A:OnSend()
+assert_true(table.concat(A.tQueue, " "):find("[attach-screenshot]", 1, true) == nil, "unchecked reports never request a screenshot")
+A:StopSending()
+GameLib.TakeScreenshot = nil
+A.wndAttachScreenshot:SetCheck(true)
+A:OnSend()
+assert_eq(A.tShotReport, nil, "stock clients without the capture API can still opt in to attaching a recent screenshot")
+assert_true(table.concat(A.tQueue, " "):find("[attach-screenshot]", 1, true) ~= nil)
+assert_true(A.bShotRequested)
+A:StopSending()
+A.wndAttachScreenshot:SetCheck(false)
+
+-- Retest commands carry only the local ticket number and selected verdict.
+A.tCurrentDetail = {id = 47, retest = {quest_id = 700}}
+sent_commands = {}
+A:OnStillBroken()
+assert_eq(sent_commands[1], "/s !bugi retest 47 broken")
+A:HandleBugiPayload("retest", {ok = true, id = 47, fixed = false})
+assert_eq(A.tCurrentDetail.retest.last_fixed, false)
+A.nSelectedTicketId = 47
+A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "NAQA ACCESS 0"}}})
+A:OnRetestGoto()
+assert_eq(#sent_commands, 1)
+A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "NAQA ACCESS 1"}}})
+A:OnRetestGoto()
+assert_eq(sent_commands[2], "/s !qa goto ticket 47")
 
 Apollo.RegisterSlashCommand = orig_reg_slash
 GameLib.GetGameTime = orig_get_game_time

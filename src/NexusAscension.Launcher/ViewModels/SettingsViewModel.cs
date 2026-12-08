@@ -82,6 +82,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     bool gamepadEnabled;
 
+    [ObservableProperty]
+    bool autoAttachBugScreenshots = true;
+
     public IReadOnlyList<OptionItem> GlyphStyles { get; } =
         GamepadGlyphs.All.Select(id => new OptionItem(id, GamepadGlyphs.DisplayName(id))).ToList();
 
@@ -137,6 +140,7 @@ public partial class SettingsViewModel : ObservableObject
 
         GamepadConfig gp = config.Gamepad ?? new GamepadConfig();
         gamepadEnabled = gp.Enabled;
+        autoAttachBugScreenshots = config.AutoAttachBugScreenshots;
         selectedGlyphStyle = GlyphStyles.FirstOrDefault(g => g.Value == GamepadGlyphs.Normalize(gp.GlyphStyle)) ?? GlyphStyles[0];
         selectedPreset = Presets.FirstOrDefault(p => p.Value == GamepadPresets.Normalize(gp.Preset)) ?? Presets[0];
         cameraSensitivity = Math.Clamp(gp.CameraSensitivityX, 0.4, 2.5);
@@ -321,9 +325,11 @@ public partial class SettingsViewModel : ObservableObject
         string path = GameInstall.Normalize(GamePath);
         bool profileChanged = !string.Equals(_activeId, SelectedProfile.Id, StringComparison.OrdinalIgnoreCase);
         string oldPath = _config.GamePath, oldProfile = _config.Profile, oldLanguage = _config.GameLanguage;
+        bool oldAutoAttach = _config.AutoAttachBugScreenshots;
         GamepadConfig oldGamepad = (_config.Gamepad ?? new GamepadConfig()).Clone();
         _config.GamePath = path;
         _config.Profile = SelectedProfile.Id;
+        _config.AutoAttachBugScreenshots = AutoAttachBugScreenshots;
         if (SelectedLanguage is not null)
             _config.GameLanguage = SelectedLanguage.Code;
 
@@ -346,6 +352,7 @@ public partial class SettingsViewModel : ObservableObject
             _config.GamePath = oldPath;
             _config.Profile = oldProfile;
             _config.GameLanguage = oldLanguage;
+            _config.AutoAttachBugScreenshots = oldAutoAttach;
             _config.Gamepad = oldGamepad;
             SaveError = $"Couldn't save settings: {ex.Message}";
             return;

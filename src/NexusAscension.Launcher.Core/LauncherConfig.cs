@@ -34,6 +34,12 @@ public class LauncherConfig
     /// <summary>Opt-in controller / gamepad mode configuration.</summary>
     public GamepadConfig Gamepad { get; set; } = new();
 
+    /// <summary>Automatically attach newly captured WildStar screenshots to recent in-game /bugreport tickets while playing.</summary>
+    public bool AutoAttachBugScreenshots { get; set; } = true;
+
+    /// <summary>Optional override folder for WildStar screenshots. Empty uses the standard Documents/AppData/Wine paths.</summary>
+    public string ScreenshotsPath { get; set; } = "";
+
     [JsonIgnore]
     public IReadOnlyList<ServerProfile> AllProfiles => ServerProfiles.All(Profiles);
 

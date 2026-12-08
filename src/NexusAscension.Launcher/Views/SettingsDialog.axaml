@@ -198,6 +198,15 @@
                             </StackPanel>
                         </StackPanel>
 
+                        <!-- Bug reports: automatic screenshot upload while playing. -->
+                        <TextBlock Classes="caption" Text="BUG REPORTS" Margin="2,24,0,4"/>
+                        <CheckBox Content="Auto-attach screenshots to recent /bugreport tickets while playing"
+                                  IsChecked="{Binding AutoAttachBugScreenshots}"
+                                  Foreground="{StaticResource NxTextBrush}" FontSize="13" Margin="0,2,0,0"/>
+                        <TextBlock Text="Watches WildStar's Screenshots folder during play, converts BMP screenshots to PNG, and attaches screenshots captured around /bugreport automatically. You can also use Attach Screenshot on the main bar any time."
+                                   FontSize="12" Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"
+                                   Margin="2,4,0,0"/>
+
                         <!-- Account: who is signed in here, and sign-out. -->
                         <TextBlock Classes="caption" Text="ACCOUNT" Margin="2,24,0,6"/>
                         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">

@@ -181,7 +181,7 @@ public partial class MainWindow : Window
         if (DataContext is MainViewModel vm)
         {
             vm.StopUpdates();
-            vm.Gamepad?.Dispose();
+            vm.StopBackgroundServices();
         }
         base.OnClosed(e);
     }

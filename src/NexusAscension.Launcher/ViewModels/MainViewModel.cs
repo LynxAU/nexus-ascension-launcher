@@ -24,6 +24,7 @@ public partial class MainViewModel : ObservableObject
     ServerStatusService _status;
     readonly GameLauncherService _launcher;
     readonly GamepadBridgeService? _gamepad;
+    readonly BugScreenshotService? _bugScreenshots;
     readonly CancellationTokenSource _updateCts = new();
 
     public ObservableCollection<ServiceStatusRow> Services { get; } = [];
@@ -39,6 +40,13 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     bool busy;
+
+    [ObservableProperty]
+    bool attachingScreenshot;
+
+    public string AttachScreenshotLabel => AttachingScreenshot ? "ATTACHING…" : "ATTACH SCREENSHOT";
+
+    partial void OnAttachingScreenshotChanged(bool value) => OnPropertyChanged(nameof(AttachScreenshotLabel));
 
     /// <summary>True while the game this launcher started is running: Play then reads Reconnect.</summary>
     [ObservableProperty]
@@ -67,6 +75,7 @@ public partial class MainViewModel : ObservableObject
         PlayLabel = running ? "RECONNECT" : "PLAY";
         PlayLabelSize = running ? 21 : 26;
         SyncGamepadBridge();
+        SyncBugScreenshotWatcher();
         if (closed && !Busy)
             PlayStatus = "The game closed. Play starts it again.";
     }
@@ -106,6 +115,11 @@ public partial class MainViewModel : ObservableObject
         _status = new ServerStatusService(_profile);
         _launcher = launcher ?? new GameLauncherService(_config);
         _gamepad = startServices ? GamepadBridgeService.CreateForPlatform(_config, () => _launcher.GameProcessId) : null;
+        if (startServices)
+        {
+            _bugScreenshots = new BugScreenshotService(_config, new AccountBugScreenshotApi(() => _account));
+            _bugScreenshots.StatusChanged += OnBugScreenshotStatus;
+        }
         InitPresentation();
         if (!startServices)
             return;
@@ -136,6 +150,24 @@ public partial class MainViewModel : ObservableObject
             _gamepad.Stop();
     }
 
+    void SyncBugScreenshotWatcher()
+    {
+        if (_bugScreenshots is null)
+            return;
+        if (_config.AutoAttachBugScreenshots && IsLoggedIn && _launcher.GameRunning)
+            _bugScreenshots.StartWatching();
+        else
+            _bugScreenshots.StopWatching();
+    }
+
+    void OnBugScreenshotStatus(string message)
+    {
+        if (Avalonia.Application.Current is not null && !Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => PlayStatus = message);
+        else
+            PlayStatus = message;
+    }
+
     void RestoreSignIn()
     {
         if (_account.Restore() is { } name)
@@ -152,6 +184,7 @@ public partial class MainViewModel : ObservableObject
     {
         AccountName = name;
         IsLoggedIn = true;
+        SyncBugScreenshotWatcher();
         if (notice is not null)
             PlayStatus = notice;
         else if (_launcher.InstallProblem is null)
@@ -174,6 +207,7 @@ public partial class MainViewModel : ObservableObject
         await _account.SignOutAsync();
         AccountName = null;
         IsLoggedIn = false;
+        SyncBugScreenshotWatcher();
         PlayStatus = "Signed out.";
     }
 
@@ -199,6 +233,7 @@ public partial class MainViewModel : ObservableObject
         var repair = _launcher.RepairClientTimestamps();
         var addons = _launcher.DeployAddons(DetectGlyphs());
         SyncGamepadBridge();
+        SyncBugScreenshotWatcher();
         PlayStatus = _profile.Problem() ?? _launcher.InstallProblem ?? repair.Warning ?? addons.Warning
             ?? (repair.Repaired > 0 ? $"Settings saved — repaired {repair.Repaired} client timestamps." : "Settings saved. Ready to play.");
     }
@@ -261,13 +296,56 @@ public partial class MainViewModel : ObservableObject
             Busy = false;
             RefreshGameState();
             SyncGamepadBridge();
+            SyncBugScreenshotWatcher();
         }
     }
 
-    /// <summary>At window close: stops the gamepad bridge and revokes an unremembered sign-in on the server.</summary>
+    [RelayCommand]
+    public async Task AttachLatestScreenshot()
+    {
+        if (AttachingScreenshot)
+            return;
+        if (!IsLoggedIn)
+        {
+            PlayStatus = "Sign in to attach screenshots to your bug reports.";
+            return;
+        }
+        AttachingScreenshot = true;
+        PlayStatus = "Attaching latest screenshot…";
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            BugScreenshotService svc = _bugScreenshots ?? new BugScreenshotService(_config, new AccountBugScreenshotApi(() => _account));
+            BugScreenshotAttachResult result = await svc.AttachLatestScreenshotAsync(cts.Token);
+            if (!_account.IsSignedIn && IsLoggedIn)
+            {
+                AccountName = null;
+                IsLoggedIn = false;
+                SyncBugScreenshotWatcher();
+            }
+            PlayStatus = result.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            PlayStatus = "Screenshot upload timed out. Try again shortly.";
+        }
+        finally
+        {
+            AttachingScreenshot = false;
+        }
+    }
+
+    /// <summary>Stops background helper services on window close.</summary>
+    public void StopBackgroundServices()
+    {
+        _bugScreenshots?.Dispose();
+        _gamepad?.Dispose();
+    }
+
+    /// <summary>At window close: stops the gamepad bridge, screenshot watcher, and revokes an unremembered sign-in on the server.</summary>
     public async Task ShutdownAsync()
     {
-        _gamepad?.Dispose();
+        StopBackgroundServices();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await _account.EndSessionAsync(cts.Token);
     }

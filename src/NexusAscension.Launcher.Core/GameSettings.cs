@@ -67,6 +67,97 @@ public static class GameSettings
         return dirs;
     }
 
+    /// <summary>
+    /// Returns candidate directories where the WildStar client writes screenshots on Windows or inside a Linux Wine/Proton prefix.
+    /// </summary>
+    public static IReadOnlyList<string> WildStarScreenshotDirs(string winePrefix, string? gamePath = null, string? customDir = null) =>
+        WildStarScreenshotDirs(
+            winePrefix,
+            gamePath,
+            OperatingSystem.IsWindows(),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            customDir);
+
+    public static IReadOnlyList<string> WildStarScreenshotDirs(
+        string winePrefix,
+        string? gamePath,
+        bool isWindows,
+        string? myDocumentsDir,
+        string? appDataDir,
+        string? customDir = null)
+    {
+        var seen = new HashSet<string>(isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var dirs = new List<string>();
+
+        void Add(string? candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+                return;
+            string normalized;
+            try { normalized = Path.GetFullPath(candidate.Trim()); }
+            catch { return; }
+            if (seen.Add(normalized))
+                dirs.Add(normalized);
+        }
+
+        if (!string.IsNullOrWhiteSpace(customDir))
+            Add(customDir);
+
+        if (isWindows)
+        {
+            if (!string.IsNullOrWhiteSpace(myDocumentsDir))
+                Add(Path.Combine(myDocumentsDir, "NCSOFT", "WildStar", "Screenshots"));
+            if (!string.IsNullOrWhiteSpace(appDataDir))
+                Add(Path.Combine(appDataDir, "NCSOFT", "WildStar", "Screenshots"));
+        }
+        else
+        {
+            string effectivePrefix = ResolveWinePrefix(winePrefix, gamePath);
+            if (!string.IsNullOrWhiteSpace(effectivePrefix))
+            {
+                string users = Path.Combine(effectivePrefix, "drive_c", "users");
+                if (Directory.Exists(users))
+                {
+                    foreach (string user in Directory.EnumerateDirectories(users))
+                    {
+                        if (string.Equals(Path.GetFileName(user), "Public", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string docs = Path.Combine(user, "Documents");
+                        string myDocs = Path.Combine(user, "My Documents");
+                        string roaming = Path.Combine(user, "AppData", "Roaming");
+                        if (Directory.Exists(docs))
+                            Add(Path.Combine(docs, "NCSOFT", "WildStar", "Screenshots"));
+                        if (Directory.Exists(myDocs))
+                            Add(Path.Combine(myDocs, "NCSOFT", "WildStar", "Screenshots"));
+                        if (Directory.Exists(roaming))
+                            Add(Path.Combine(roaming, "NCSOFT", "WildStar", "Screenshots"));
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(gamePath))
+        {
+            string gameShots = Path.Combine(gamePath, "Screenshots");
+            if (Directory.Exists(gameShots))
+                Add(gameShots);
+        }
+
+        return dirs;
+    }
+
+    internal static string ResolveWinePrefix(string winePrefix, string? gamePath)
+    {
+        if (!string.IsNullOrWhiteSpace(gamePath))
+        {
+            int driveC = gamePath.IndexOf("/drive_c/", StringComparison.Ordinal);
+            if (driveC > 0)
+                return gamePath[..driveC];
+        }
+        return winePrefix;
+    }
+
     /// <summary>Points the game's remembered-username at the launcher's account.
     /// Returns the paths that were touched.</summary>
     public static List<string> SeedRememberedAccount(string winePrefix, string accountName)

@@ -50,6 +50,27 @@ public sealed class FakeAuthd : IDisposable
     /// <summary>Extra GET routes (path → JSON body), for the news feed tests.</summary>
     public ConcurrentDictionary<string, string> Files { get; } = new();
 
+    /// <summary>Fake bug reports per account for <c>GET /v1/launcher/bugs/latest</c> and <c>POST /v1/launcher/bugs/&lt;ref&gt;/attachments</c>.</summary>
+    public sealed class BugReportRecord
+    {
+        public required string Account { get; init; }
+        public required string Ref { get; init; }
+        public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+        public string Category { get; set; } = "quest";
+        public string Description { get; set; } = "Something is broken";
+        public string Status { get; set; } = "received";
+        public bool CanAttach { get; set; } = true;
+        public List<(long Id, string ContentType, byte[] Bytes)> Attachments { get; } = [];
+    }
+
+    public List<BugReportRecord> BugReports { get; } = [];
+    public long BugAttachmentMaxBytes { get; set; } = 8 * 1024 * 1024;
+    public int BugAttachmentMaxPerReport { get; set; } = 5;
+    public bool BugAttachmentsEnabled { get; set; } = true;
+    public string? BugUploadErrorCode { get; set; }
+    public int BugUploadErrorStatus { get; set; } = 409;
+    long _nextAttachmentId = 1;
+
     public FakeAuthd()
     {
         Port = FreePort();
@@ -93,7 +114,16 @@ public sealed class FakeAuthd : IDisposable
         try
         {
             string path = ctx.Request.Url!.AbsolutePath;
-            string body = await new StreamReader(ctx.Request.InputStream, Encoding.UTF8).ReadToEndAsync();
+            byte[] rawBody;
+            using (var ms = new MemoryStream())
+            {
+                await ctx.Request.InputStream.CopyToAsync(ms);
+                rawBody = ms.ToArray();
+            }
+            bool binaryUpload = ctx.Request.HttpMethod == "POST"
+                && path.StartsWith("/v1/launcher/bugs/", StringComparison.Ordinal)
+                && path.EndsWith("/attachments", StringComparison.Ordinal);
+            string body = binaryUpload ? $"<binary:{rawBody.Length}>" : Encoding.UTF8.GetString(rawBody);
             Requests.Enqueue((path, body));
             if (Delay > TimeSpan.Zero)
                 await Task.Delay(Delay, _stop.Token);
@@ -112,6 +142,16 @@ public sealed class FakeAuthd : IDisposable
             if (RateLimitSeconds is { } wait)
             {
                 Reply(ctx, 429, $"{{\"error\":\"rate_limited\",\"retry_seconds\":{wait}}}");
+                return;
+            }
+            if (ctx.Request.HttpMethod == "GET" && path == "/v1/launcher/bugs/latest")
+            {
+                LatestBugs(ctx);
+                return;
+            }
+            if (binaryUpload)
+            {
+                UploadBugAttachment(ctx, path, rawBody);
                 return;
             }
             JsonObject? req = body.Length > 0 ? JsonNode.Parse(body) as JsonObject : null;
@@ -249,6 +289,149 @@ public sealed class FakeAuthd : IDisposable
         {
             ["login"] = $"{d.Account}#l{Base32(16)}", ["password"] = Base32(32), ["expires_in"] = 60,
         }));
+    }
+
+    Device? AuthenticateBearer(HttpListenerContext ctx)
+    {
+        string? auth = ctx.Request.Headers["Authorization"];
+        if (string.IsNullOrWhiteSpace(auth) || !auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            Reply(ctx, 401, "{\"error\":\"unauthorized\"}");
+            return null;
+        }
+        string token = auth[7..].Trim();
+        int dot = token.IndexOf('.');
+        if (dot <= 0 || dot != token.LastIndexOf('.') || dot == token.Length - 1)
+        {
+            Reply(ctx, 401, "{\"error\":\"unauthorized\"}");
+            return null;
+        }
+        string id = token[..dot], secret = token[(dot + 1)..];
+        if (!_devices.TryGetValue(id, out Device? d) || d.Secret != secret)
+        {
+            Reply(ctx, 401, "{\"error\":\"device_revoked\"}");
+            return null;
+        }
+        if (d.Revoked || d.Expired)
+        {
+            Reply(ctx, 401, d.Revoked ? "{\"error\":\"device_revoked\"}" : "{\"error\":\"device_expired\"}");
+            return null;
+        }
+        if (string.Equals(d.Account, LockedAccount, StringComparison.OrdinalIgnoreCase))
+        {
+            Reply(ctx, 423, "{\"error\":\"locked\"}");
+            return null;
+        }
+        return d;
+    }
+
+    void LatestBugs(HttpListenerContext ctx)
+    {
+        if (AuthenticateBearer(ctx) is not { } dev)
+            return;
+
+        List<Dictionary<string, object?>> reports;
+        lock (BugReports)
+        {
+            reports = BugReports
+                .Where(r => string.Equals(r.Account, dev.Account, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new Dictionary<string, object?>
+                {
+                    ["ref"] = r.Ref,
+                    ["created_at"] = r.CreatedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    ["age_seconds"] = Math.Max(0, (DateTimeOffset.UtcNow - r.CreatedAt).TotalSeconds),
+                    ["category"] = r.Category,
+                    ["summary"] = r.Description.Length > 140 ? r.Description[..139] + "…" : r.Description,
+                    ["description"] = r.Description,
+                    ["status"] = r.Status,
+                    ["can_attach"] = BugAttachmentsEnabled && r.CanAttach && r.Attachments.Count < BugAttachmentMaxPerReport,
+                    ["attachments"] = r.Attachments.Count,
+                    ["attachment_items"] = r.Attachments.Select(a => new Dictionary<string, object>
+                    {
+                        ["id"] = a.Id,
+                        ["created_at"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                        ["content_type"] = a.ContentType,
+                        ["size"] = a.Bytes.Length,
+                        ["width"] = 4,
+                        ["height"] = 4,
+                    }).ToList(),
+                })
+                .ToList();
+        }
+
+        var payload = new Dictionary<string, object?> { ["reports"] = reports };
+        if (BugAttachmentsEnabled)
+        {
+            payload["attachment_max_bytes"] = BugAttachmentMaxBytes;
+            payload["attachment_max_per_report"] = BugAttachmentMaxPerReport;
+        }
+        Reply(ctx, 200, JsonSerializer.Serialize(payload));
+    }
+
+    void UploadBugAttachment(HttpListenerContext ctx, string path, byte[] rawBody)
+    {
+        if (!BugAttachmentsEnabled)
+        {
+            Reply(ctx, 404, "{\"error\":\"not_found\"}");
+            return;
+        }
+        if (AuthenticateBearer(ctx) is not { } dev)
+            return;
+        if (BugUploadErrorCode is { } err)
+        {
+            Reply(ctx, BugUploadErrorStatus, $"{{\"error\":\"{err}\"}}");
+            return;
+        }
+
+        string bugRef = path["/v1/launcher/bugs/".Length..^"/attachments".Length];
+        string ctype = (ctx.Request.ContentType ?? "").Split(';')[0].Trim().ToLowerInvariant();
+        if (ctype is not ("image/png" or "image/jpeg"))
+        {
+            Reply(ctx, 415, "{\"error\":\"unsupported_media_type\"}");
+            return;
+        }
+        if (rawBody.Length == 0)
+        {
+            Reply(ctx, 400, "{\"error\":\"bad_image\"}");
+            return;
+        }
+        if (rawBody.Length > BugAttachmentMaxBytes)
+        {
+            Reply(ctx, 413, "{\"error\":\"too_large\"}");
+            return;
+        }
+
+        BugReportRecord? report;
+        lock (BugReports)
+        {
+            report = BugReports.FirstOrDefault(r => r.Ref == bugRef && string.Equals(r.Account, dev.Account, StringComparison.OrdinalIgnoreCase));
+            if (report is null)
+            {
+                Reply(ctx, 404, "{\"error\":\"not_found\"}");
+                return;
+            }
+            if (!report.CanAttach)
+            {
+                Reply(ctx, 409, "{\"error\":\"report_closed\"}");
+                return;
+            }
+            if (report.Attachments.Count >= BugAttachmentMaxPerReport)
+            {
+                Reply(ctx, 409, "{\"error\":\"too_many\"}");
+                return;
+            }
+            long id = Interlocked.Increment(ref _nextAttachmentId);
+            report.Attachments.Add((id, ctype, rawBody));
+            Reply(ctx, 201, JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["id"] = id,
+                ["content_type"] = ctype,
+                ["size"] = rawBody.Length,
+                ["width"] = 4,
+                ["height"] = 4,
+            }));
+        }
     }
 
     static void Reply(HttpListenerContext ctx, int status, string json)

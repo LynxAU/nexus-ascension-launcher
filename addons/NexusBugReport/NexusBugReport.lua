@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.7","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.8","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -24,7 +24,7 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.7"
+local kAddonVersion  = "0.8.8"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -36,6 +36,7 @@ local kMaxRecentCompleted = 5
 local kReplyWindow   = 20     -- seconds the window listens for the server's answer after the last line
 local kBugiPrefix    = "[NA-BUGI] "
 local kPlacePrefix   = "[NA-PLACE] "
+local kScreenshotMarker = " [attach-screenshot]"
 local kPlaceNoteMaxChars = 300
 local kPlaceDebounceSec  = 0.08
 local kPlaceSubmitTimeoutSec = 8.0
@@ -390,7 +391,7 @@ local function ShouldSuppressChatMessage(channel, tMessage)
 		return false
 	end
 	local strText = ExtractChatText(tMessage)
-	return IsBugiChatLine(strText) or IsPlaceChatLine(strText)
+	return IsBugiChatLine(strText) or IsPlaceChatLine(strText) or strText:match("^NAQA ACCESS [01]$") ~= nil
 end
 
 local function FormatStatusLabel(strCode)
@@ -632,6 +633,17 @@ function NexusBugReport:OnDocumentReady()
 	self.wndReplyClosedNotice = self.wndMain:FindChild("ReplyClosedNotice")
 	if self.wndReplyBox then self.wndReplyBox:SetMaxTextLength(kReplyMaxChars) end
 
+	self.wndReportTools = self.wndMain:FindChild("ReportToolsPanel")
+	self.wndReportToolsBtn = self.wndMain:FindChild("ReportToolsBtn")
+	self.wndAttachScreenshot = self.wndMain:FindChild("AttachScreenshotBtn")
+	if self.wndAttachScreenshot then
+		self.wndAttachScreenshot:SetCheck(false)
+		self.wndAttachScreenshot:Show(false)
+	end
+	self.wndRetestSection = self.wndMain:FindChild("RetestSection")
+	self.wndRetestCard = self.wndMain:FindChild("RetestCard")
+	self.wndRetestGoto = self.wndMain:FindChild("RetestGotoBtn")
+
 	-- Floating HUD notification toast
 	self.wndToast = Apollo.LoadForm(self.xmlDoc, "NexusBugNotifyToast", nil, self)
 	if self.wndToast then
@@ -696,6 +708,26 @@ function NexusBugReport:OnWorldEntered()
 	self:EnsureChatLogHook()
 	self.bHelloAcked = false
 	self.nHelloAttempts = 0
+	self.bTesterFeedback = false
+	self.bQaAccess = false
+	if self.timerSimilar then self.timerSimilar:Stop() self.timerSimilar = nil end
+	self.bWaitingForSimilar = false
+	self.bSendAfterSimilar = false
+	if self.timerSimilarPost then self.timerSimilarPost:Stop() self.timerSimilarPost = nil end
+	self.bSimilarPosting = false
+	if self.tQueue then self:StopSending() end
+	if self.timerCapture then self.timerCapture:Stop() self.timerCapture = nil end
+	self.tShotReport = nil
+	self.bShotCaptured = false
+	self.bShotRequested = false
+	if self.wndAttachScreenshot then
+		self.wndAttachScreenshot:SetCheck(false)
+		self.wndAttachScreenshot:Show(false)
+	end
+	if self.wndReportToolsBtn then self.wndReportToolsBtn:Show(false) end
+	if self.wndRetestGoto then self.wndRetestGoto:Show(false) end
+	self:ClearReportEvidence()
+	self:OnCloseReportTools()
 	self:ResetPlacementSessionState()
 	self:ScheduleHello()
 	self:SchedulePlaceHello()
@@ -746,6 +778,12 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 		if channel:GetType() ~= ChatSystemLib.ChatChannel_System then return end
 		local strLine = ExtractChatText(tMessage)
 
+		local strQa = strLine:match("^NAQA ACCESS ([01])$")
+		if strQa then
+			self.bQaAccess = strQa == "1"
+			if self.wndRetestGoto then self.wndRetestGoto:Show(self.bQaAccess) end
+			return
+		end
 		if IsBugiChatLine(strLine) then
 			self:EnsureChatLogHook()
 			local strKey, vData = ReassembleBugiLine(self.tBugiState, strLine)
@@ -776,9 +814,22 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 		if self.fReplyUntil <= 0 then return end
 		if strLine:find("ug report") or strLine:find("Bug report") then
 			local bReceived = strLine:find("received") ~= nil
-			local strShown = bReceived and (strLine .. " Add screenshots at nexusascension.com/account") or strLine
+			local strShown = strLine
+			if bReceived then
+				local strShotHint = self.bShotCaptured and " Screenshot saved. The launcher can attach it if signed in."
+					or self.bShotRequested and " The launcher can attach a recent in-game screenshot if signed in."
+					or " Add screenshots at nexusascension.com/account"
+				strShown = strLine .. strShotHint
+			end
 			self:ShowStatus(strShown, bReceived)
-			if bReceived then self.wndDescription:SetText("") self:UpdateCounter() end
+			if bReceived then
+				self.wndDescription:SetText("")
+				self:UpdateCounter()
+				self:ClearReportEvidence()
+				if self.wndAttachScreenshot then self.wndAttachScreenshot:SetCheck(false) end
+			end
+			self.bShotCaptured = false
+			self.bShotRequested = false
 			self.fReplyUntil = 0
 		end
 	end)
@@ -790,7 +841,38 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 		self.bHelloAcked = true
 		if self.timerHello then self.timerHello:Stop() self.timerHello = nil end
 	end
-	if strKey == "list" then
+	if strKey == "hello" then
+		self.bTesterFeedback = vData.tester_feedback == true
+		if self.wndReportToolsBtn then self.wndReportToolsBtn:Show(self.bTesterFeedback) end
+		if self.wndAttachScreenshot then
+			self.wndAttachScreenshot:Show(self.bTesterFeedback)
+			self.wndAttachScreenshot:SetText(type(GameLib.TakeScreenshot) == "function" and "Attach screenshot" or "Attach recent screenshot")
+		end
+	elseif strKey == "tools" then
+		self.tReportTools = vData
+		self:RenderNearbyNpcs()
+	elseif strKey == "pin" then
+		if vData.ok and self.bWaitingForPin then
+			self.bWaitingForPin = false
+			self.bReportPinned = true
+			self.tNearbyChoice = nil
+			self:RefreshTarget()
+			self:ReportToolStatus("Spot and facing pinned. You can move before sending.")
+		end
+	elseif strKey == "similar" then
+		self:OnSimilarResults(vData)
+	elseif strKey == "details" then
+		self:OnSimilarPosted(vData)
+	elseif strKey == "retest" then
+		self.nPendingRetest = nil
+		if self.timerRetest then self.timerRetest:Stop() self.timerRetest = nil end
+		local strResult = vData.fixed == true and "Retest recorded: confirmed fixed." or "Retest recorded: still broken."
+		self:ShowTicketsStatus(vData.ok and strResult or "Could not record your retest. Refresh the ticket and try again.", vData.ok)
+		if vData.ok and self.tCurrentDetail and self.tCurrentDetail.id == vData.id and type(self.tCurrentDetail.retest) == "table" then
+			self.tCurrentDetail.retest.last_fixed = vData.fixed
+			self:RenderRetestCard(self.tCurrentDetail.retest)
+		end
+	elseif strKey == "list" then
 		if vData.ok then
 			self.tTickets = vData.tickets or {}
 			self:UpdateUnreadFromTickets()
@@ -977,11 +1059,209 @@ function NexusBugReport:IncludeTarget()
 end
 
 function NexusBugReport:RefreshTarget()
-	if self.wndTargetInfo then self.wndTargetInfo:SetText(self:TargetText()) end
+	if not self.wndTargetInfo then return end
+	local strTarget = self:TargetText()
+	if self.bReportPinned then strTarget = "Pinned spot and facing" end
+	if self.tNearbyChoice then strTarget = "Nearby NPC: " .. self:NearbyLabel(self.tNearbyChoice) end
+	if self.bUseDisconnect then strTarget = strTarget .. " + last disconnect" end
+	self.wndTargetInfo:SetText(strTarget)
 end
 
 function NexusBugReport:OnTargetChanged()
 	if self.wndMain and self.wndMain:IsShown() then self:RefreshTarget() end
+end
+
+local function MatchToolLabel(tItem)
+	local strType = ktCategories[tItem.cat] or "Bug"
+	local strState = tItem.status == "fixed" and "recently fixed" or "open"
+	local strSummary = type(tItem.summary) == "string" and tItem.summary or ""
+	local strAction = tItem.status == "fixed" and "" or "  •  Add my details"
+	return string.format("Issue #%d  •  %s  •  %s%s%s", tonumber(tItem.issue) or 0, strType, strState,
+		strSummary ~= "" and ("  •  " .. strSummary) or "", strAction)
+end
+
+function NexusBugReport:ClearReportEvidence()
+	self.bReportPinned = false
+	self.bWaitingForPin = false
+	self.bUseDisconnect = false
+	self.tNearbyChoice = nil
+	self:RefreshTarget()
+end
+
+function NexusBugReport:OnClearReportEvidence()
+	self:ClearReportEvidence()
+	self:ReportToolStatus("Selected evidence cleared.")
+end
+
+function NexusBugReport:ReportToolStatus(strText)
+	if not self.wndReportTools then return end
+	local wnd = self.wndReportTools:FindChild("ReportToolsStatus")
+	if wnd then wnd:SetText(strText) end
+end
+
+function NexusBugReport:OnReportTools()
+	if not self.bTesterFeedback or not self.wndReportTools then return end
+	self.wndReportTools:Show(true)
+	self.wndReportTools:ToFront()
+	self:OnRefreshNearby()
+end
+
+function NexusBugReport:OnCloseReportTools()
+	if self.wndReportTools then self.wndReportTools:Show(false) end
+	self.bSendAfterSimilar = false
+end
+
+function NexusBugReport:OnRefreshNearby()
+	self:ReportToolStatus("Looking for nearby NPCs…")
+	pcall(ChatSystemLib.Command, "/s !bugi tools")
+end
+
+function NexusBugReport:NearbyLabel(tItem)
+	local strName = type(tItem.name) == "string" and tItem.name or "NPC"
+	local strSpawn = tonumber(tItem.spawn) and string.format(" · s%07d", tItem.spawn) or ""
+	return string.format("%s (#%d, %dm%s)", strName, tonumber(tItem.creature) or 0, tonumber(tItem.metres) or 0, strSpawn)
+end
+
+function NexusBugReport:RenderReportToolRows(tItems, strMode)
+	if not self.wndReportTools then return end
+	local wndList = self.wndReportTools:FindChild("ReportToolsList")
+	if not wndList then return end
+	for _, wnd in ipairs(self.tReportToolRows or {}) do wnd:Destroy() end
+	self.tReportToolRows = {}
+	local wndSendNew = self.wndReportTools:FindChild("SendNewInsteadBtn")
+	if wndSendNew then wndSendNew:Show(strMode == "similar") end
+	for _, tItem in ipairs(tItems) do
+		local wnd = Apollo.LoadForm(self.xmlDoc, "ReportToolsRow", wndList, self)
+		if wnd then
+			local nTop = #self.tReportToolRows * 28
+			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 28)
+			local btn = wnd:FindChild("ToolRowBtn")
+			if btn then
+				btn:SetText(strMode == "npc" and self:NearbyLabel(tItem) or MatchToolLabel(tItem))
+				btn:SetData({ mode = strMode, item = tItem })
+				btn:Enable(strMode == "npc" or tItem.status ~= "fixed")
+			end
+			self.tReportToolRows[#self.tReportToolRows + 1] = wnd
+		end
+	end
+	wndList:ArrangeChildrenVert()
+end
+
+function NexusBugReport:RenderNearbyNpcs()
+	if not self.wndReportTools or not self.wndReportTools:IsShown() then return end
+	local t = self.tReportTools or {}
+	local tItems = t.items or {}
+	local wndDisconnect = self.wndReportTools:FindChild("DisconnectBtn")
+	if wndDisconnect then wndDisconnect:Enable(t.has_disconnect == true) end
+	self:RenderReportToolRows(tItems, "npc")
+	self:ReportToolStatus(#tItems == 0 and "No nearby NPCs found." or "Choose an NPC to include it in your report.")
+end
+
+function NexusBugReport:OnPinSpot()
+	self.bWaitingForPin = true
+	self:ReportToolStatus("Pinning your current position and facing…")
+	pcall(ChatSystemLib.Command, "/s !bugi pin")
+end
+
+function NexusBugReport:OnUseDisconnect()
+	if not self.tReportTools or not self.tReportTools.has_disconnect then return end
+	self.bUseDisconnect = not self.bUseDisconnect
+	self:RefreshTarget()
+	local strReason = self.tReportTools.disconnect_reason or "Connection ended"
+	local strZone = self.tReportTools.disconnect_zone
+	if type(strZone) == "string" then strReason = strReason .. " in " .. strZone end
+	self:ReportToolStatus(self.bUseDisconnect and ("Last disconnect attached. " .. strReason .. ".") or "Last disconnect removed.")
+end
+
+function NexusBugReport:FindSimilar(bThenSend)
+	if self.bWaitingForSimilar or self.bSimilarPosting or self.tQueue then return end
+	if self.bReportPinned or (not self.tNearbyChoice and not self:IncludeTarget()) then
+		if bThenSend then self:SendReport() end
+		return
+	end
+	self.bSendAfterSimilar = bThenSend
+	self.bWaitingForSimilar = true
+	self:ReportToolStatus("Checking for similar tickets…")
+	if bThenSend then self:ShowStatus("Checking for similar tickets…", true) end
+	local nUnit = self.tNearbyChoice and tonumber(self.tNearbyChoice.unit)
+	pcall(ChatSystemLib.Command, nUnit and string.format("/s !bugi similar %d", nUnit) or "/s !bugi similar")
+	self.timerSimilar = ApolloTimer.Create(3, false, "OnSimilarTimeout", self)
+end
+
+function NexusBugReport:OnFindSimilar()
+	self:FindSimilar(false)
+end
+
+function NexusBugReport:OnSimilarTimeout()
+	self:OnSimilarResults({ok = false})
+end
+
+function NexusBugReport:OnSimilarResults(t)
+	if not self.bWaitingForSimilar then return end
+	if self.timerSimilar then self.timerSimilar:Stop() self.timerSimilar = nil end
+	local bThenSend = self.bSendAfterSimilar
+	self.bWaitingForSimilar = false
+	self.bSendAfterSimilar = false
+	local tItems = t.ok and t.items or {}
+	if bThenSend and #tItems == 0 and self.wndMain and self.wndMain:IsShown() and self.strActiveTab == "new" then
+		self:SendReport()
+		return
+	end
+	if not self.wndReportTools or not self.wndMain or not self.wndMain:IsShown() or self.strActiveTab ~= "new" then return end
+	if bThenSend then self.wndReportTools:Show(true) self.wndReportTools:ToFront() end
+	if not self.wndReportTools:IsShown() then return end
+	self:RenderReportToolRows(tItems, "similar")
+	self:ReportToolStatus(not t.ok and "Similar tickets are unavailable right now."
+		or #tItems == 0 and "No matching tickets for this NPC."
+		or "Choose an open ticket to share your notes, or send a new report.")
+end
+
+function NexusBugReport:OnReportToolsPick(wndHandler)
+	local t = wndHandler and wndHandler:GetData()
+	if not t or self.tQueue or self.bSimilarPosting then return end
+	if t.mode == "npc" then
+		self.tNearbyChoice = t.item
+		self.bReportPinned = false
+		self.bWaitingForPin = false
+		self:RefreshTarget()
+		self:ReportToolStatus("Selected " .. self:NearbyLabel(t.item))
+		return
+	end
+	if t.item.status == "fixed" then return end
+	local strNotes = TrimText(self.wndDescription:GetText())
+	local tLines, strProblem = self:BuildReplyLines(t.item.id, strNotes ~= "" and strNotes or "I encountered this too.", "details")
+	if not tLines then self:ReportToolStatus(strProblem) return end
+	self.tQueue = tLines
+	self.nTotal = #tLines
+	self.strQueueMode = "details"
+	self.bSimilarPosting = true
+	self:ReportToolStatus("Adding your written notes to this ticket…")
+	self.timerSend = ApolloTimer.Create(kSendInterval, true, "OnSendTick", self)
+end
+
+function NexusBugReport:OnSimilarPosted(t)
+	if not self.bSimilarPosting then return end
+	self.bSimilarPosting = false
+	if self.timerSimilarPost then self.timerSimilarPost:Stop() self.timerSimilarPost = nil end
+	if t.ok then
+		self.wndDescription:SetText("")
+		self:UpdateCounter()
+		self:ClearReportEvidence()
+		self:OnCloseReportTools()
+		self:ShowStatus("Your notes were added to the existing ticket.", true)
+	else
+		self:ReportToolStatus("Could not add your notes. Check that the ticket is open and the NPC is still selected.")
+	end
+end
+
+function NexusBugReport:OnSimilarPostTimeout()
+	self:OnSimilarPosted({ok = false})
+end
+
+function NexusBugReport:OnSendNewInstead()
+	if self.bSimilarPosting then return end
+	self:OnCloseReportTools()
+	self:SendReport()
 end
 
 function NexusBugReport:GatherActiveQuests()
@@ -1224,6 +1504,7 @@ end
 
 function NexusBugReport:SwitchTab(strTab)
 	self.strActiveTab = strTab
+	self:OnCloseReportTools()
 	local bTickets = (strTab == "tickets")
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
@@ -1251,6 +1532,7 @@ function NexusBugReport:OnTabMyTickets()
 end
 
 function NexusBugReport:CloseWindow()
+	self:OnCloseReportTools()
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
 	if self.wndQuestList then self.wndQuestList:Show(false) end
@@ -1438,7 +1720,10 @@ function NexusBugReport:OnQuestPick(wndHandler)
 end
 
 function NexusBugReport:OnCancel()
+	if self.strQueueMode == "details" then self.bSimilarPosting = false end
 	if self.tQueue then self:StopSending() end
+	if self.timerCapture then self.timerCapture:Stop() self.timerCapture = nil end
+	self.tShotReport = nil
 	self:CloseWindow()
 end
 
@@ -1581,7 +1866,7 @@ function NexusBugReport:RenderTicketDetail(d)
 		local wndTime = wndC:FindChild("CommentTime")
 		local wndBody = wndC:FindChild("CommentBody")
 		if wndAuth then
-			wndAuth:SetText(bTeam and "Nexus Ascension Team" or "You")
+			wndAuth:SetText(bTeam and "Nexus Ascension Team" or (c.author == "other_player" and "Player" or "You"))
 			wndAuth:SetTextColor(ApolloColor.new(bTeam and "ffffd166" or "UI_TextHoloTitle"))
 		end
 		if wndTime then
@@ -1606,12 +1891,73 @@ function NexusBugReport:RenderTicketDetail(d)
 
 	local bCanReply = d.can_reply == true
 	if self.wndReplySection then self.wndReplySection:Show(bCanReply) end
-	if self.wndReplyClosedNotice then self.wndReplyClosedNotice:Show(not bCanReply) end
+	local bRetest = type(d.retest) == "table"
+	if self.wndReplyClosedNotice then self.wndReplyClosedNotice:Show(not bCanReply and not bRetest) end
+	if self.wndRetestSection then self.wndRetestSection:Show(bRetest) end
+	if bRetest then
+		self:RenderRetestCard(d.retest)
+		pcall(ChatSystemLib.Command, "/s !qa-access")
+	end
 	self:UpdateReplyCounter()
 	self:ShowReplyStatus("", true)
 end
 
-function NexusBugReport:BuildReplyLines(nReportId, strBody)
+function NexusBugReport:RenderRetestCard(t)
+	if not self.wndRetestCard then return end
+	local function name(v)
+		return type(v) == "table" and type(v.name) == "string" and v.name or nil
+	end
+	local tParts = {}
+	for _, value in ipairs({ t.zone or {}, t.faction or {}, t.path or {} }) do
+		local strValue = name(value)
+		if strValue and strValue ~= "" then tParts[#tParts + 1] = strValue end
+	end
+	local strInfo = table.concat(tParts, "  •  ")
+	local nQuest = tonumber(t.quest_id)
+	if nQuest then
+		local strQuest = type(t.quest_title) == "string" and t.quest_title or ("Quest #" .. nQuest)
+		if tonumber(t.step) then strQuest = strQuest .. "  •  Step " .. t.step end
+		local nHave, nNeed = tonumber(t.progress), tonumber(t.needed)
+		if nHave and nNeed then strQuest = strQuest .. string.format(" (%d/%d)", nHave, nNeed) end
+		strInfo = strInfo .. "\n" .. strQuest
+	end
+	if type(t.last_fixed) == "boolean" then
+		strInfo = strInfo .. "\nLast retest: " .. (t.last_fixed and "confirmed fixed" or "still broken")
+	end
+	self.wndRetestCard:SetText(strInfo)
+end
+
+function NexusBugReport:Retest(bFixed)
+	local t = self.tCurrentDetail
+	if not t or type(t.retest) ~= "table" or not tonumber(t.id) or self.nPendingRetest then return end
+	self.nPendingRetest = t.id
+	self:ShowTicketsStatus("Sending your retest and a fresh snapshot…", true)
+	pcall(ChatSystemLib.Command, string.format("/s !bugi retest %d %s", t.id, bFixed and "fixed" or "broken"))
+	self.timerRetest = ApolloTimer.Create(kReplyWindow, false, "OnRetestTimeout", self)
+end
+
+function NexusBugReport:OnRetestTimeout()
+	self.timerRetest = nil
+	if not self.nPendingRetest then return end
+	self.nPendingRetest = nil
+	self:ShowTicketsStatus("No retest confirmation yet. Refresh the ticket to check.", false)
+end
+
+function NexusBugReport:OnConfirmFixed()
+	self:Retest(true)
+end
+
+function NexusBugReport:OnStillBroken()
+	self:Retest(false)
+end
+
+function NexusBugReport:OnRetestGoto()
+	if self.bQaAccess and self.nSelectedTicketId then
+		pcall(ChatSystemLib.Command, string.format("/s !qa goto ticket %d", self.nSelectedTicketId))
+	end
+end
+
+function NexusBugReport:BuildReplyLines(nReportId, strBody, strKind)
 	local strClean = TrimText(strBody)
 	if strClean == "" then return nil, "Please write a reply first." end
 	if Utf8Len(strClean) > kReplyMaxChars then
@@ -1629,7 +1975,8 @@ function NexusBugReport:BuildReplyLines(nReportId, strBody)
 	for i, strChunk in ipairs(tChunks) do
 		tLines[#tLines + 1] = string.format("/s !bugp %s %d/%d %s", strKey, i, #tChunks, strChunk)
 	end
-	tLines[#tLines + 1] = string.format("/s !bugi reply %d #%s", tonumber(nReportId) or 0, strKey)
+	local strCommand = strKind == "details" and "details" or "reply"
+	tLines[#tLines + 1] = string.format("/s !bugi %s %d #%s", strCommand, tonumber(nReportId) or 0, strKey)
 	return tLines
 end
 
@@ -1726,7 +2073,17 @@ function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bInclud
 end
 
 function NexusBugReport:OnSend()
-	if self.tQueue then return end
+	if self.tQueue or self.bSimilarPosting or self.bWaitingForSimilar or self.tShotReport then return end
+	local strDescription = TrimText(self.wndDescription:GetText() or "")
+	if self.bTesterFeedback and Apollo.StringLength(strDescription) >= kMinChars then
+		self:FindSimilar(true)
+	else
+		self:SendReport()
+	end
+end
+
+function NexusBugReport:SendReport()
+	if self.tQueue or self.bSimilarPosting or self.tShotReport then return end
 	local strDescription = TrimText(self.wndDescription:GetText() or "")
 	local nLen = Apollo.StringLength(strDescription)
 	if nLen < kMinChars then
@@ -1734,11 +2091,60 @@ function NexusBugReport:OnSend()
 		return
 	end
 	local tQuest = (self.strCategory == "quest") and self.tSelectedQuest or nil
-	local tLines, strProblem = self:BuildLines(strDescription, self.strCategory, self:GatherClient(), self:IncludeTarget(), tQuest)
+	local tClient = self:GatherClient()
+	if self.bReportPinned then tClient.pinned_spot = true end
+	if self.bUseDisconnect then tClient.last_disconnect = true end
+	if self.tNearbyChoice then tClient.nearby_unit = self.tNearbyChoice.unit end
+	local bWithTarget = self.tNearbyChoice ~= nil or (self:IncludeTarget() and not self.bReportPinned)
+	local tLines, strProblem = self:BuildLines(strDescription, self.strCategory, tClient, bWithTarget, tQuest)
 	if not tLines then
 		self:ShowStatus(strProblem, false)
 		return
 	end
+	self.bShotCaptured = false
+	self.bShotRequested = false
+	if self.bTesterFeedback and self.wndAttachScreenshot and self.wndAttachScreenshot:IsChecked() then
+		local strFormatted = FormatDescription(strDescription, self.strCategory, tQuest)
+		if not strFormatted:find(kScreenshotMarker:sub(2), 1, true) then
+			if Apollo.StringLength(strFormatted) + #kScreenshotMarker > kMaxChars then
+				self:ShowStatus("Shorten your report by a few characters to attach a screenshot.", false)
+				return
+			end
+			strDescription = strDescription .. kScreenshotMarker
+		end
+		local tWithScreenshot, strShotProblem = self:BuildLines(strDescription, self.strCategory, tClient, bWithTarget, tQuest)
+		if not tWithScreenshot then self:ShowStatus(strShotProblem, false) return end
+		if type(GameLib.TakeScreenshot) ~= "function" then
+			self.bShotRequested = true
+			self:QueueNewReport(tWithScreenshot)
+			return
+		end
+		self.tShotReport = { normal = tLines, withShot = tWithScreenshot }
+		self.wndMain:Show(false, true)
+		self.timerCapture = ApolloTimer.Create(0.05, false, "OnCaptureReportScreenshot", self)
+		return
+	end
+	self:QueueNewReport(tLines)
+end
+
+function NexusBugReport:OnCaptureReportScreenshot()
+	self.timerCapture = nil
+	if not self.tShotReport then return end
+	local ok, v = pcall(GameLib.TakeScreenshot)
+	self.bShotCaptured = ok and v ~= false
+	self.timerCapture = ApolloTimer.Create(0.10, false, "OnSendCapturedReport", self)
+end
+
+function NexusBugReport:OnSendCapturedReport()
+	self.timerCapture = nil
+	local t = self.tShotReport
+	self.tShotReport = nil
+	if not t then return end
+	self.wndMain:Show(true)
+	self:QueueNewReport(self.bShotCaptured and t.withShot or t.normal)
+end
+
+function NexusBugReport:QueueNewReport(tLines)
 	self.tQueue = tLines
 	self.strQueueMode = "report"
 	self.nTotal = #tLines
@@ -1756,7 +2162,7 @@ function NexusBugReport:OnSendTick()
 		ChatSystemLib.Command(strLine)
 		if strMode == "reply" then
 			self:ShowReplyStatus("Sending reply (" .. (self.nTotal - #tQueue) .. "/" .. self.nTotal .. ")...", true)
-		else
+		elseif strMode ~= "details" then
 			self:ShowStatus("Sending report (" .. (self.nTotal - #tQueue) .. "/" .. self.nTotal .. ")...", true)
 		end
 	end
@@ -1768,6 +2174,8 @@ function NexusBugReport:OnSendTick()
 			self:ShowReplyStatus("Reply sent. Waiting for confirmation...", true)
 			if self.timerReply then self.timerReply:Stop() end
 			self.timerReply = ApolloTimer.Create(kReplyWindow, false, "OnReplyTimeout", self)
+		elseif strMode == "details" then
+			self.timerSimilarPost = ApolloTimer.Create(kReplyWindow, false, "OnSimilarPostTimeout", self)
 		else
 			self.fReplyUntil = 1
 			self:ShowStatus("Report sent. Waiting for the server...", true)
@@ -1834,6 +2242,9 @@ local ktPlaceTurns = {
 	Turn180Btn = 180,
 }
 
+local ktPlaceNearbyRadii = { PlaceNearby10 = 10, PlaceNearby25 = 25, PlaceNearby50 = 50 }
+local ktPlaceNearbyFilters = { PlaceNearbyAll = "all", PlaceNearbyProps = "props", PlaceNearbyEditable = "editable" }
+
 local ktPlaceEditBtnNames = {
 	"AlignToMeBtn", "AlignToMeFaceBtn", "AlignMatchYawBtn", "AlignFaceMeBtn", "AlignGroundBtn",
 	"NudgeFwdBtn", "NudgeBackBtn", "NudgeLeftBtn", "NudgeRightBtn", "NudgeUpBtn", "NudgeDownBtn",
@@ -1846,6 +2257,19 @@ local ktPlaceStatusColors = {
 	warn = "ffffb347",
 	err  = "ffff6a6a",
 	info = "UI_TextHoloBodyHighlight",
+}
+
+local ktPlaceEvidenceLabels = {
+	pin = "Location pin",
+	prop = "Map prop",
+	jabbithole = "Jabbithole sighting",
+	datminer = "Datamined location",
+	video = "Video",
+	log = "Log",
+	addon = "Addon capture",
+	table = "Client table",
+	rig = "In-game check",
+	bestguess = "Estimate",
 }
 
 local function FormatPlaceYaw(fYaw)
@@ -1869,11 +2293,15 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlaceRowText = self.wndPlacement:FindChild("PlaceRowText")
 	self.wndPlaceWorldText = self.wndPlacement:FindChild("PlaceWorldText")
 	self.wndPlaceCreatureText = self.wndPlacement:FindChild("PlaceCreatureText")
+	self.wndPlaceSourceText = self.wndPlacement:FindChild("PlaceSourceText")
 	self.wndPlaceCoordsText = self.wndPlacement:FindChild("PlaceCoordsText")
 	self.wndPlaceYawText = self.wndPlacement:FindChild("PlaceYawText")
 	self.wndPlaceDeltaText = self.wndPlacement:FindChild("PlaceDeltaText")
 	self.wndPlaceStatusText = self.wndPlacement:FindChild("PlaceStatusText")
 	self.wndPlaceSelectBtn = self.wndPlacement:FindChild("PlaceSelectBtn")
+	self.wndPlaceNearby = self.wndPlacement:FindChild("PlaceNearby")
+	self.wndPlaceNearbyList = self.wndPlaceNearby:FindChild("PlaceNearbyList")
+	self.wndPlaceNearbyStatus = self.wndPlaceNearby:FindChild("PlaceNearbyStatus")
 	self.wndPlaceNote = self.wndPlacement:FindChild("PlaceNoteInput")
 	self.wndPlaceActionHint = self.wndPlacement:FindChild("PlaceActionHint")
 	self.wndPlaceResetBtn = self.wndPlacement:FindChild("PlaceResetBtn")
@@ -1912,6 +2340,9 @@ function NexusBugReport:ResetPlacementSessionState()
 	self.bPlaceSubmitPending = false
 	self.tPlaceTarget = nil
 	self.fPlaceLastCmdAt = nil
+	self.nPlaceNearbyRadius = nil
+	self.strPlaceNearbyFilter = nil
+	self.tPlaceNearbyItems = nil
 	if self.timerPlaceHello then self.timerPlaceHello:Stop() self.timerPlaceHello = nil end
 	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() self.timerPlaceSubmit = nil end
 	self:UpdatePlacementGateUI()
@@ -1926,6 +2357,7 @@ function NexusBugReport:UpdatePlacementGateUI()
 		self.wndPlacementBtn:Show(bAllowed)
 	end
 	if not bAllowed and self.wndPlacement then
+		self:ClosePlaceNearby()
 		self.wndPlacement:Show(false)
 	end
 end
@@ -1961,16 +2393,51 @@ function NexusBugReport:ShowPlacementStatus(strText, strTone)
 	self.wndPlaceStatusText:SetTextColor(ApolloColor.new(strColor))
 end
 
+function NexusBugReport:RefreshPlacementSource(tSource)
+	local wnd = self.wndPlaceSourceText
+	if not wnd then return end
+
+	if type(tSource) ~= "table" then
+		wnd:SetText("")
+		wnd:SetTooltip("")
+		wnd:Show(false)
+		return
+	end
+
+	local strEvidence = ktPlaceEvidenceLabels[tSource.evidence] or "Recorded source"
+	local nConfidence = tonumber(tSource.conf)
+	local strConfidence = "Confidence unavailable"
+	if nConfidence == 1 then
+		strConfidence = "Low confidence (1/3)"
+	elseif nConfidence == 2 or nConfidence == 3 then
+		strConfidence = string.format("Confidence %d/3", nConfidence)
+	end
+	local bNeedsCheck = tSource.evidence == "bestguess" or nConfidence == 1
+	wnd:SetText(string.format("Placement source  •  %s  •  %s", strEvidence, strConfidence))
+	wnd:SetTextColor(ApolloColor.new(bNeedsCheck and ktPlaceStatusColors.warn or "UI_TextHoloBody"))
+
+	local tDetails = {}
+	for _, key in ipairs({ "source", "note" }) do
+		local strValue = tSource[key]
+		if type(strValue) == "string" and strValue ~= "" then
+			tDetails[#tDetails + 1] = Truncate(strValue, 160)
+		end
+	end
+	wnd:SetTooltip(table.concat(tDetails, "\n"))
+	wnd:Show(true)
+end
+
 function NexusBugReport:RefreshPlacementReadout()
 	if not self.wndPlacement then return end
 	local t = self.tPlaceTarget
+	self:RefreshPlacementSource(type(t) == "table" and t.source or nil)
 	if type(t) ~= "table" then
 		if self.wndPlaceRowText then
 			self.wndPlaceRowText:SetText("Row: No target selected")
 			self.wndPlaceRowText:SetTextColor(ApolloColor.new("UI_TextHoloBody"))
 		end
 		if self.wndPlaceWorldText then self.wndPlaceWorldText:SetText("World - / Zone -") end
-		if self.wndPlaceCreatureText then self.wndPlaceCreatureText:SetText("NPC: Target an NPC and click Select Target") end
+		if self.wndPlaceCreatureText then self.wndPlaceCreatureText:SetText("Select a target or look for nearby objects.") end
 		if self.wndPlaceCoordsText then self.wndPlaceCoordsText:SetText("X: -   Y: -   Z: -") end
 		if self.wndPlaceYawText then self.wndPlaceYawText:SetText("Yaw: -") end
 		if self.wndPlaceDeltaText then self.wndPlaceDeltaText:SetText("Delta: dDist - | dY - | dYaw -") end
@@ -1983,7 +2450,7 @@ function NexusBugReport:RefreshPlacementReadout()
 	end
 	if self.wndPlaceCreatureText then
 		local strCid = (t.creature ~= nil) and tostring(t.creature) or "?"
-		self.wndPlaceCreatureText:SetText(string.format("NPC: %s (#%s)", tostring(t.name or "Unknown"), strCid))
+		self.wndPlaceCreatureText:SetText(string.format("%s (#%s)", tostring(t.name or "Unknown"), strCid))
 	end
 	if self.wndPlaceCoordsText then
 		self.wndPlaceCoordsText:SetText(string.format("X: %.3f   Y: %.3f   Z: %.3f", tonumber(t.x) or 0, tonumber(t.y) or 0, tonumber(t.z) or 0))
@@ -2035,10 +2502,10 @@ function NexusBugReport:RefreshPlacementControls()
 		self.wndPlaceNote:Enable(bCanEdit)
 	end
 	if self.wndActionMoveRotate and self.wndActionMoveRotate.SetCheck then
-		self.wndActionMoveRotate:SetCheck(not self.bPlaceFlagDup)
+		self.wndActionMoveRotate:SetCheck(bCanEdit and not self.bPlaceFlagDup)
 	end
 	if self.wndActionRemoveDup and self.wndActionRemoveDup.SetCheck then
-		self.wndActionRemoveDup:SetCheck(self.bPlaceFlagDup == true)
+		self.wndActionRemoveDup:SetCheck(bCanEdit and self.bPlaceFlagDup == true)
 	end
 	for strName, fVal in pairs(ktPlaceSteps) do
 		local wndStep = self.tPlaceStepBtns and self.tPlaceStepBtns[strName] or nil
@@ -2068,9 +2535,7 @@ function NexusBugReport:OpenPlacementWindow()
 end
 
 function NexusBugReport:ClosePlacementWindow()
-	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
-		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
-	end
+	self:OnPlacementClosed()
 	if self.wndPlacement then self.wndPlacement:Show(false) end
 end
 
@@ -2096,6 +2561,7 @@ function NexusBugReport:OnPlaceClose()
 end
 
 function NexusBugReport:OnPlacementClosed()
+	self:ClosePlaceNearby()
 	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
 		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
 	end
@@ -2139,9 +2605,88 @@ function NexusBugReport:OnPlaceSelect()
 	pcall(function()
 		if not self.bPlacementAllowed then return end
 		if self:SendPlaceCommand("/s !place select") then
+			self:ClosePlaceNearby()
 			self:ShowPlacementStatus("Selecting current target...", "info")
 		end
 	end)
+end
+
+function NexusBugReport:ClosePlaceNearby()
+	if self.wndPlaceNearby then self.wndPlaceNearby:Show(false) end
+end
+
+function NexusBugReport:ScanPlaceNearby(nRadius)
+	if not self.wndPlaceNearby or not self.wndPlacement:IsShown() then return end
+	local bSent = self:SendPlaceCommand(string.format("/s !place nearby %d", nRadius))
+	if bSent then self.nPlaceNearbyRadius = nRadius end
+	for strName, nPreset in pairs(ktPlaceNearbyRadii) do
+		self.wndPlaceNearby:FindChild(strName):SetCheck(nPreset == (self.nPlaceNearbyRadius or 25))
+	end
+	if not bSent then return end
+	self.tPlaceNearbyItems = nil
+	self.wndPlaceNearby:Show(true)
+	self:RenderPlaceNearby()
+end
+
+function NexusBugReport:OnPlaceNearby()
+	self:ScanPlaceNearby(self.nPlaceNearbyRadius or 25)
+end
+
+function NexusBugReport:OnPlaceNearbyRadius(wndHandler)
+	local nRadius = ktPlaceNearbyRadii[wndHandler:GetName()]
+	if nRadius then self:ScanPlaceNearby(nRadius) end
+end
+
+function NexusBugReport:OnPlaceNearbyFilter(wndHandler)
+	self.strPlaceNearbyFilter = ktPlaceNearbyFilters[wndHandler:GetName()]
+	self:RenderPlaceNearby()
+end
+
+function NexusBugReport:RenderPlaceNearby()
+	local wndList = self.wndPlaceNearbyList
+	for _, wnd in ipairs(self.tPlaceNearbyRows or {}) do wnd:Destroy() end
+	self.tPlaceNearbyRows = {}
+	local strFilter = self.strPlaceNearbyFilter or "all"
+	for strName, strPreset in pairs(ktPlaceNearbyFilters) do
+		self.wndPlaceNearby:FindChild(strName):SetCheck(strPreset == strFilter)
+	end
+	local tItems = self.tPlaceNearbyItems
+	for _, tItem in ipairs(tItems or {}) do
+		local nRow = tonumber(tItem.row) or 0
+		local bUntargetable = tItem.t == false
+		if strFilter == "all" or (strFilter == "props" and bUntargetable) or (strFilter == "editable" and nRow > 0) then
+			local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceNearbyRow", wndList, self)
+			local nTop = #self.tPlaceNearbyRows * 42
+			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 42)
+			wnd:SetData(tItem.eid)
+			local strName = tItem.name ~= "" and tItem.name or nil
+			wnd:FindChild("NearbyName"):SetText(strName or string.format("Creature #%.0f", tonumber(tItem.cid) or 0))
+			local wndBadges = wnd:FindChild("NearbyBadges")
+			local strSource = nRow > 0 and string.format("s%07.0f", nRow) or "[Script]"
+			wndBadges:SetText((bUntargetable and "[Untargetable]  " or "") .. strSource)
+			if nRow == 0 then wndBadges:SetTextColor(ApolloColor.new("ff93a5b3")) end
+			wnd:FindChild("NearbyDistance"):SetText(string.format("%.1fm", tonumber(tItem.d) or 0))
+			self.tPlaceNearbyRows[#self.tPlaceNearbyRows + 1] = wnd
+		end
+	end
+	wndList:ArrangeChildrenVert()
+	if not tItems then
+		self.wndPlaceNearbyStatus:SetText("Looking for nearby objects...")
+	elseif #self.tPlaceNearbyRows == 0 then
+		self.wndPlaceNearbyStatus:SetText(#tItems == 0 and "No nearby objects found." or "No objects match this filter.")
+	else
+		self.wndPlaceNearbyStatus:SetText(string.format("Showing %d of %d within %dm.", #self.tPlaceNearbyRows, #tItems, self.nPlaceNearbyRadius))
+	end
+end
+
+function NexusBugReport:OnPlaceNearbyRow(wndHandler)
+	if not self.wndPlaceNearby:IsShown() then return end
+	local nEntity = wndHandler:GetData()
+	if type(nEntity) ~= "number" or nEntity < 1 or nEntity > 4294967295 or nEntity ~= math.floor(nEntity) then return end
+	if self:SendPlaceCommand(string.format("/s !place select %.0f", nEntity)) then
+		self:ClosePlaceNearby()
+		self:ShowPlacementStatus("Selecting nearby object...", "info")
+	end
 end
 
 function NexusBugReport:OnPlaceAlign(wndHandler)
@@ -2249,6 +2794,16 @@ function NexusBugReport:ClearPlaceSubmitPending()
 	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() self.timerPlaceSubmit = nil end
 end
 
+function NexusBugReport:FinishPlacementSubmission(strMessage, strTone)
+	self.tPlaceTarget = nil
+	self.bPlaceFlagDup = false
+	self:ClosePlaceNearby()
+	if self.wndPlaceNote then self.wndPlaceNote:SetText("") end
+	self:RefreshPlacementReadout()
+	self:RefreshPlacementControls()
+	self:ShowPlacementStatus(strMessage, strTone)
+end
+
 function NexusBugReport:HandlePlacePayload(strKind, vData)
 	if type(vData) ~= "table" then return end
 
@@ -2277,6 +2832,16 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		return
 	end
 
+	if strKind == "nearby" then
+		if self.bPlacementAllowed and self.wndPlaceNearby and self.wndPlaceNearby:IsShown()
+			and vData.ok == true and vData.r == self.nPlaceNearbyRadius and type(vData.items) == "table"
+		then
+			self.tPlaceNearbyItems = vData.items
+			self:RenderPlaceNearby()
+		end
+		return
+	end
+
 	if strKind == "select" then
 		self:ClearPlaceSubmitPending()
 		if vData.ok == true then
@@ -2290,6 +2855,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 				script_spawn = false,
 				row = strRow,
 				row_id = tonumber(vData.row_id),
+				source = vData.src,
 				creature = tonumber(vData.creature),
 				name = tostring(vData.name or "Unknown"),
 				world = tonumber(vData.world),
@@ -2401,22 +2967,17 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		return
 	end
 
-	if strKind == "submitted" then
+	if strKind == "submitted" or strKind == "batch_submitted" then
 		self:ClearPlaceSubmitPending()
-		if vData.ok == false then
+		if vData.ok ~= true then
 			self:RefreshPlacementControls()
 			self:ShowPlacementStatus(tostring(vData.msg or "Submit failed."), "err")
 			return
 		end
-		if self.wndPlaceNote then self.wndPlaceNote:SetText("") end
-		self:RefreshPlacementControls()
-		local strId = tostring(vData.id or "?")
-		local strRow = tostring(vData.row or (self.tPlaceTarget and self.tPlaceTarget.row) or "?")
-		local strAction = tostring(vData.action or "")
-		local strMsg = strAction ~= ""
-			and string.format("Submitted proposal #%s for %s (%s)", strId, strRow, strAction)
-			or string.format("Submitted proposal #%s for %s", strId, strRow)
-		self:ShowPlacementStatus(strMsg, "ok")
+		local strMessage = strKind == "batch_submitted"
+			and string.format("Submitted batch #%s.", tostring(vData.batch or "?"))
+			or string.format("Submitted proposal #%s.", tostring(vData.id or "?"))
+		self:FinishPlacementSubmission(strMessage, "ok")
 		return
 	end
 
@@ -2429,12 +2990,18 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self.bPlacementHelloAcked = true
 			self:PrintPlaceNotice(strMsg)
 			return
+		elseif strCode == "duplicate" then
+			self:FinishPlacementSubmission(string.format("Already submitted as proposal #%s.", tostring(vData.id or "?")), "info")
+			return
 		elseif strCode == "no_target" then
 			self.tPlaceTarget = nil
 			self:RefreshPlacementReadout()
 		end
 		self:RefreshPlacementControls()
 		self:ShowPlacementStatus(strMsg, "err")
+		if self.wndPlaceNearby and self.wndPlaceNearby:IsShown() then
+			self.wndPlaceNearbyStatus:SetText(strMsg)
+		end
 	end
 end
 

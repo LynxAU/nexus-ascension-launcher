@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +18,42 @@ public sealed record AscensionDevice(string AccountName, string DeviceId, string
 /// through its normal STS sign-in. authd accepts the pair once, within <see cref="ExpiresIn"/> seconds.
 /// </summary>
 public sealed record AscensionLaunchLogin(string Login, string Password, int ExpiresIn);
+
+/// <summary>Metadata for one screenshot already attached to a bug report.</summary>
+public sealed record LauncherBugAttachmentItem(
+    long Id,
+    string CreatedAt,
+    string ContentType,
+    long Size,
+    int Width,
+    int Height);
+
+/// <summary>A recent bug report returned by <c>GET /v1/launcher/bugs/latest</c>.</summary>
+public sealed record LauncherBugReport(
+    string Ref,
+    DateTimeOffset? CreatedAt,
+    double AgeSeconds,
+    string Category,
+    string Summary,
+    string Description,
+    string Status,
+    bool CanAttach,
+    int Attachments,
+    IReadOnlyList<LauncherBugAttachmentItem> AttachmentItems);
+
+/// <summary>The account's recent bug reports and server-configured attachment limits.</summary>
+public sealed record LauncherBugList(
+    IReadOnlyList<LauncherBugReport> Reports,
+    long? AttachmentMaxBytes,
+    int? AttachmentMaxPerReport);
+
+/// <summary>The server's confirmation for an uploaded bug report screenshot.</summary>
+public sealed record BugAttachmentUploaded(
+    long Id,
+    string ContentType,
+    long Size,
+    int Width,
+    int Height);
 
 public sealed record AscensionResult<T>(T? Value, string? Error, bool Revoked = false)
 {
@@ -131,6 +168,136 @@ public sealed class AscensionAuthClient : IDisposable
         return error is null;
     }
 
+    /// <summary>Returns the signed-in account's most recent bug reports. GET v1/launcher/bugs/latest.</summary>
+    public async Task<AscensionResult<LauncherBugList>> GetLatestBugsAsync(string deviceId, string deviceSecret,
+        int limit = 5, CancellationToken ct = default)
+    {
+        int clamped = Math.Clamp(limit, 1, 20);
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"v1/launcher/bugs/latest?limit={clamped}");
+            req.Headers.Authorization = BearerDevice(deviceId, deviceSecret);
+            using HttpResponseMessage resp = await _http.SendAsync(req, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                LatestBugsReply? reply = await resp.Content.ReadFromJsonAsync<LatestBugsReply>(ct);
+                if (reply is null)
+                    return new(null, "The login server sent an empty reply.");
+                var reports = (reply.Reports ?? [])
+                    .Where(r => !string.IsNullOrWhiteSpace(r.Ref))
+                    .Select(r => new LauncherBugReport(
+                        r.Ref!,
+                        r.CreatedAt,
+                        r.AgeSeconds,
+                        r.Category ?? "",
+                        r.Summary ?? "",
+                        r.Description ?? "",
+                        r.Status ?? "",
+                        r.CanAttach,
+                        r.Attachments,
+                        (r.AttachmentItems ?? [])
+                            .Select(a => new LauncherBugAttachmentItem(a.Id, a.CreatedAt ?? "", a.ContentType ?? "", a.Size, a.Width, a.Height))
+                            .ToList()))
+                    .ToList();
+                return new(new LauncherBugList(reports, reply.AttachmentMaxBytes, reply.AttachmentMaxPerReport), null);
+            }
+
+            ErrorReply? err = await ReadErrorAsync(resp, ct);
+            return new(null, Describe((int)resp.StatusCode, err, bugAttachments: true), err?.Error is "device_revoked" or "device_expired");
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new(null, "The login server did not answer in time. Check your connection and try again.");
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is System.Security.Authentication.AuthenticationException)
+        {
+            return new(null, "The login server's certificate could not be verified, so the launcher did not send anything.");
+        }
+        catch (HttpRequestException)
+        {
+            return new(null, $"Couldn't reach the login server at {BaseUri.Host}. Check your connection and the server profile in Settings.");
+        }
+        catch (JsonException)
+        {
+            return new(null, "The login server sent a reply the launcher doesn't understand.");
+        }
+    }
+
+    /// <summary>Uploads a PNG or JPEG screenshot for one of the account's bug reports. POST v1/launcher/bugs/&lt;ref&gt;/attachments.</summary>
+    public async Task<AscensionResult<BugAttachmentUploaded>> UploadBugAttachmentAsync(string deviceId, string deviceSecret,
+        string bugRef, byte[] imageBytes, string contentType, CancellationToken ct = default)
+    {
+        if (!IsValidBugRef(bugRef))
+            return new(null, "Invalid bug report reference.");
+        if (imageBytes.Length == 0)
+            return new(null, "The screenshot file is empty.");
+        string normalizedType = contentType.Trim().ToLowerInvariant();
+        if (normalizedType is not ("image/png" or "image/jpeg"))
+            return new(null, "Only PNG and JPEG screenshots can be uploaded.");
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"v1/launcher/bugs/{bugRef}/attachments");
+            req.Headers.Authorization = BearerDevice(deviceId, deviceSecret);
+            // ByteArrayContent always sends an exact Content-Length (never chunked), matching authd's contract.
+            var content = new ByteArrayContent(imageBytes);
+            content.Headers.ContentType = new MediaTypeHeaderValue(normalizedType);
+            req.Content = content;
+
+            using HttpResponseMessage resp = await _http.SendAsync(req, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                AttachmentUploadedReply? reply = await resp.Content.ReadFromJsonAsync<AttachmentUploadedReply>(ct);
+                if (reply is null)
+                    return new(null, "The login server sent an empty reply.");
+                return new(new BugAttachmentUploaded(reply.Id, reply.ContentType ?? normalizedType, reply.Size, reply.Width, reply.Height), null);
+            }
+
+            ErrorReply? err = await ReadErrorAsync(resp, ct);
+            return new(null, Describe((int)resp.StatusCode, err, bugAttachments: true), err?.Error is "device_revoked" or "device_expired");
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new(null, "The screenshot upload timed out. Check your connection and try again.");
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is System.Security.Authentication.AuthenticationException)
+        {
+            return new(null, "The login server's certificate could not be verified, so the launcher did not send anything.");
+        }
+        catch (HttpRequestException)
+        {
+            return new(null, $"Couldn't reach the login server at {BaseUri.Host}. Check your connection and the server profile in Settings.");
+        }
+        catch (JsonException)
+        {
+            return new(null, "The login server sent a reply the launcher doesn't understand.");
+        }
+    }
+
+    public static bool IsValidBugRef(string? bugRef)
+    {
+        if (string.IsNullOrWhiteSpace(bugRef))
+            return false;
+        int dash = bugRef.IndexOf('-');
+        if (dash <= 0 || dash != bugRef.LastIndexOf('-') || dash == bugRef.Length - 1)
+            return false;
+        ReadOnlySpan<char> realmSpan = bugRef.AsSpan(0, dash);
+        ReadOnlySpan<char> numSpan = bugRef.AsSpan(dash + 1);
+        return int.TryParse(realmSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int realm)
+            && realm is >= 1 and <= 32767
+            && long.TryParse(numSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long num)
+            && num > 0 && num < (1L << 48);
+    }
+
+    static AuthenticationHeaderValue BearerDevice(string deviceId, string deviceSecret) =>
+        new("Bearer", $"{deviceId}.{deviceSecret}");
+
+    static async Task<ErrorReply?> ReadErrorAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        try { return await resp.Content.ReadFromJsonAsync<ErrorReply>(ct); }
+        catch { return null; }
+    }
+
     async Task<(T? Reply, string? Error, bool Revoked)> PostAsync<T>(string path, object body, CancellationToken ct, bool signUp = false)
         where T : class
     {
@@ -172,9 +339,10 @@ public sealed class AscensionAuthClient : IDisposable
 
     // One message for an unknown account and a wrong password: authd answers both with bad_credentials, and the
     // launcher must not tell them apart either.
-    static string Describe(int status, ErrorReply? err, bool signUp = false) => err?.Error switch
+    static string Describe(int status, ErrorReply? err, bool signUp = false, bool bugAttachments = false) => err?.Error switch
     {
         "bad_credentials" => BadCredentials,
+        "unauthorized" => "Sign in to attach screenshots to your bug reports.",
         "locked" => "This account is locked or not confirmed yet.",
         "closed" => "This account is closed.",
         "closed_testing" => "Your account is ready, but the game is in closed testing and isn't open to play yet. Follow our Discord for news.",
@@ -183,6 +351,7 @@ public sealed class AscensionAuthClient : IDisposable
             : "Too many attempts; try again later.",
         "device_revoked" or "device_expired" => "This computer was signed out; sign in again.",
         "unavailable" => "The login server is busy or down; try again shortly.",
+        "busy" => "The server is busy processing uploads; try again shortly.",
         "upstream_unavailable" => "The login server couldn't reach Google just now; try again shortly.",
         "email_in_use" => signUp
             ? "That email address is already registered. Sign in instead, or use a different email."
@@ -192,6 +361,13 @@ public sealed class AscensionAuthClient : IDisposable
         "email_invalid" => "That doesn't look like a valid email address.",
         "password_weak" => "That password is too easy to guess. Use at least 10 characters that aren't a common password.",
         "signup_closed" => "New accounts aren't being created on this server right now.",
+        "report_closed" => "That bug report is already closed and can't take new screenshots.",
+        "report_too_old" => "That bug report is too old to attach new screenshots.",
+        "too_many" => "That bug report already has the maximum number of screenshots.",
+        "daily_limit" => "You've reached the daily screenshot upload limit. Try again later.",
+        "too_large" => "That screenshot is too large for the server's size limit.",
+        "bad_image" or "bad_dimensions" or "unsupported_image" or "unsupported_media_type" => "The server couldn't accept that screenshot format.",
+        "not_found" when bugAttachments && status == 404 => "Bug report not found or screenshot uploads aren't enabled on this server.",
         "not_found" when signUp && status == 404 => "This server doesn't offer account sign-up yet.",
         "not_found" when status == 404 => "This server doesn't offer Google sign-in.",
         _ when status is >= 300 and < 400 => $"The login server answered with a redirect ({status}), which the launcher doesn't follow.",
@@ -237,6 +413,38 @@ public sealed class AscensionAuthClient : IDisposable
     sealed record ErrorReply(
         [property: JsonPropertyName("error")] string? Error,
         [property: JsonPropertyName("retry_seconds")] int? RetrySeconds);
+
+    sealed record LatestBugsReply(
+        [property: JsonPropertyName("reports")] List<LatestBugReportReply>? Reports,
+        [property: JsonPropertyName("attachment_max_bytes")] long? AttachmentMaxBytes,
+        [property: JsonPropertyName("attachment_max_per_report")] int? AttachmentMaxPerReport);
+
+    sealed record LatestBugReportReply(
+        [property: JsonPropertyName("ref")] string? Ref,
+        [property: JsonPropertyName("created_at")] DateTimeOffset? CreatedAt,
+        [property: JsonPropertyName("age_seconds")] double AgeSeconds,
+        [property: JsonPropertyName("category")] string? Category,
+        [property: JsonPropertyName("summary")] string? Summary,
+        [property: JsonPropertyName("description")] string? Description,
+        [property: JsonPropertyName("status")] string? Status,
+        [property: JsonPropertyName("can_attach")] bool CanAttach,
+        [property: JsonPropertyName("attachments")] int Attachments,
+        [property: JsonPropertyName("attachment_items")] List<AttachmentItemReply>? AttachmentItems);
+
+    sealed record AttachmentItemReply(
+        [property: JsonPropertyName("id")] long Id,
+        [property: JsonPropertyName("created_at")] string? CreatedAt,
+        [property: JsonPropertyName("content_type")] string? ContentType,
+        [property: JsonPropertyName("size")] long Size,
+        [property: JsonPropertyName("width")] int Width,
+        [property: JsonPropertyName("height")] int Height);
+
+    sealed record AttachmentUploadedReply(
+        [property: JsonPropertyName("id")] long Id,
+        [property: JsonPropertyName("content_type")] string? ContentType,
+        [property: JsonPropertyName("size")] long Size,
+        [property: JsonPropertyName("width")] int Width,
+        [property: JsonPropertyName("height")] int Height);
 
     sealed class Empty
     {

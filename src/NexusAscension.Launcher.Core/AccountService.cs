@@ -195,6 +195,54 @@ public sealed class AccountService(ServerProfile profile, SignInStore store, Tim
         return new GameLogin(launch.Login, launch.Password, null);
     }
 
+    /// <summary>Fetches the signed-in account's most recent bug reports (GET v1/launcher/bugs/latest).</summary>
+    public async Task<AscensionResult<LauncherBugList>> GetLatestBugsAsync(int limit = 5, CancellationToken ct = default)
+    {
+        if (_current is not { } s)
+            return new(null, "Sign in to attach screenshots to your bug reports.");
+        AscensionResult<LauncherBugList> result;
+        try
+        {
+            using AscensionAuthClient client = NewClient();
+            result = await client.GetLatestBugsAsync(s.SignIn.DeviceId, s.Secret, limit, ct);
+        }
+        catch (Exception ex) when (ex is ArgumentException or UriFormatException)
+        {
+            return new(null, ex.Message);
+        }
+        if (result.Revoked)
+        {
+            store.Forget(profile.AuthApiUrl);
+            _current = null;
+        }
+        return result;
+    }
+
+    /// <summary>Uploads a PNG or JPEG screenshot to one of the signed-in account's bug reports.</summary>
+    public async Task<AscensionResult<BugAttachmentUploaded>> UploadBugAttachmentAsync(string bugRef, byte[] imageBytes,
+        string contentType, CancellationToken ct = default)
+    {
+        if (_current is not { } s)
+            return new(null, "Sign in to attach screenshots to your bug reports.");
+        AscensionResult<BugAttachmentUploaded> result;
+        try
+        {
+            TimeSpan uploadTimeout = timeout is { } t ? t : TimeSpan.FromSeconds(30);
+            using var client = new AscensionAuthClient(new Uri(profile.AuthApiUrl), uploadTimeout);
+            result = await client.UploadBugAttachmentAsync(s.SignIn.DeviceId, s.Secret, bugRef, imageBytes, contentType, ct);
+        }
+        catch (Exception ex) when (ex is ArgumentException or UriFormatException)
+        {
+            return new(null, ex.Message);
+        }
+        if (result.Revoked)
+        {
+            store.Forget(profile.AuthApiUrl);
+            _current = null;
+        }
+        return result;
+    }
+
     /// <summary>Signs this computer out: on the server (best effort) and here.</summary>
     public async Task SignOutAsync(CancellationToken ct = default)
     {
