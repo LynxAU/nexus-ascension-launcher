@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.10","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.11","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -24,7 +24,7 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.10"
+local kAddonVersion  = "0.8.11"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -448,7 +448,7 @@ end
 local function ResolvePlaceSubmitAction(bFlagDup, tTarget)
 	if type(tTarget) == "table" and tTarget.add then return "add" end
 	if type(tTarget) == "table" and tTarget.swap then return "swap" end
-	if bFlagDup then return "remove_dup" end
+	if bFlagDup and not (type(tTarget) == "table" and tTarget.script_spawn) then return "remove_dup" end
 	if type(tTarget) == "table" then
 		local fDist = math.abs(tonumber(tTarget.dist) or 0)
 		local fDyaw = math.abs(tonumber(tTarget.dyaw_deg) or 0)
@@ -2327,6 +2327,7 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlaceSimilarOriginal = self.wndPlaceSimilar:FindChild("PlaceSimilarOriginalBtn")
 	self.wndPlaceSuggestionsBtn = self.wndPlacement:FindChild("PlaceSuggestionsBtn")
 	self.wndPlaceViewingBtn = self.wndPlacement:FindChild("PlaceViewingBtn")
+	self.wndPlaceQueueBtn = self.wndPlacement:FindChild("PlaceQueueBtn")
 	self.wndPlaceSuggestions = self.wndPlacement:FindChild("PlaceSuggestions")
 	self.wndPlaceSuggestionsList = self.wndPlaceSuggestions:FindChild("SuggestionsList")
 	self.wndPlaceSuggestionsStatus = self.wndPlaceSuggestions:FindChild("SuggestionsStatus")
@@ -2376,7 +2377,9 @@ function NexusBugReport:ResetPlacementSessionState()
 	self.tPlaceNearbyItems = nil
 	self.bPlaceViews = false
 	self.bPlacePostures = false
+	self.bPlaceScriptSpawns = false
 	self.tPlaceViews = nil
+	self.tPlaceQueue = nil
 	if self.timerPlaceHello then self.timerPlaceHello:Stop() self.timerPlaceHello = nil end
 	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() self.timerPlaceSubmit = nil end
 	self:UpdatePlacementGateUI()
@@ -2403,6 +2406,11 @@ function NexusBugReport:CanEditPlacementTarget()
 	return self.bPlacementAllowed == true
 		and type(self.tPlaceTarget) == "table"
 		and self.tPlaceTarget.editable == true
+		and (not self.tPlaceTarget.script_spawn or self.bPlaceScriptSpawns == true)
+end
+
+function NexusBugReport:CanComparePlacementTarget()
+	return self:CanEditPlacementTarget() and not self.tPlaceTarget.add
 end
 
 function NexusBugReport:CanMovePlacementTarget()
@@ -2440,10 +2448,24 @@ function NexusBugReport:ShowPlacementStatus(strText, strTone)
 	self.wndPlaceStatusText:SetTextColor(ApolloColor.new(strColor))
 end
 
-function NexusBugReport:RefreshPlacementSource(tSource)
+local function PlaceScriptSource(tItem)
+	local s = tItem and tItem.script_source
+	if type(s) == "string" and s ~= "" then return Truncate(s:gsub("%c", " "), 160) end
+end
+
+function NexusBugReport:RefreshPlacementSource(tTarget)
 	local wnd = self.wndPlaceSourceText
 	if not wnd then return end
 
+	if tTarget and tTarget.script_spawn and tTarget.editable then
+		local strSource = PlaceScriptSource(tTarget)
+		wnd:SetText(strSource and ("Script source  •  " .. strSource) or "Script source unavailable")
+		wnd:SetTextColor(ApolloColor.new("UI_TextHoloBody"))
+		wnd:SetTooltip(strSource or "")
+		wnd:Show(true)
+		return
+	end
+	local tSource = tTarget and tTarget.source
 	if type(tSource) ~= "table" then
 		wnd:SetText("")
 		wnd:SetTooltip("")
@@ -2477,7 +2499,7 @@ end
 function NexusBugReport:RefreshPlacementReadout()
 	if not self.wndPlacement then return end
 	local t = self.tPlaceTarget
-	self:RefreshPlacementSource(type(t) == "table" and t.source or nil)
+	self:RefreshPlacementSource(t)
 	if type(t) ~= "table" then
 		if self.wndPlaceRowText then
 			self.wndPlaceRowText:SetText("Row: No target selected")
@@ -2508,7 +2530,7 @@ function NexusBugReport:RefreshPlacementReadout()
 		self.wndPlaceYawText:SetText(FormatPlaceYaw(t.yaw))
 	end
 
-	if t.script_spawn then
+	if not self:CanEditPlacementTarget() then
 		if self.wndPlaceRowText then
 			self.wndPlaceRowText:SetText("Row: Script spawn (read-only)")
 			self.wndPlaceRowText:SetTextColor(ApolloColor.new("ffffb347"))
@@ -2524,7 +2546,8 @@ function NexusBugReport:RefreshPlacementReadout()
 		if self.wndPlaceRowText then
 			local bPatrol = t.moving == "patrol"
 			local strBadge = bPatrol and "  [Patrol]" or t.moving == "wander" and "  [Wandering]" or ""
-			self.wndPlaceRowText:SetText(t.add and "New spawn" or ("Row: " .. tostring(t.row or "?") .. strBadge))
+			local strLabel = t.add and "New spawn" or t.script_spawn and "Script spawn" or ("Row: " .. tostring(t.row or "?"))
+			self.wndPlaceRowText:SetText(strLabel .. strBadge)
 			self.wndPlaceRowText:SetTextColor(ApolloColor.new(bPatrol and ktPlaceStatusColors.warn or "ff2fe0d4"))
 			self.wndPlaceRowText:SetTooltip(bPatrol and "Report problems with this patrol route in the Bug tab." or "")
 		end
@@ -2550,13 +2573,13 @@ function NexusBugReport:RefreshPlacementControls()
 	local bAdd = bCanEdit and t.add == true
 	local bCanMove = self:CanMovePlacementTarget()
 	local bPostureChanged = HasPlacePostureChange(t)
-	local bCanFlag = bCanEdit and not bSwap and not bAdd and not bPostureChanged
+	local bCanFlag = bCanEdit and not t.script_spawn and not bSwap and not bAdd and not bPostureChanged
 	local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, t)
 	for _, wndBtn in ipairs(self.tPlaceEditBtns or {}) do
 		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanMove) end
 	end
 	self.wndPlaceResetBtn:Enable(bCanEdit)
-	self.wndPlaceSimilarBtn:Enable(self.bPlacementAllowed and t ~= nil and not bAdd)
+	self.wndPlaceSimilarBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceOriginalBtn:Show(bSwap)
 	self.wndPlaceOriginalBtn:Enable(bSwap)
 	self.wndPlaceSimilarOriginal:Enable(bSwap)
@@ -2742,7 +2765,8 @@ function NexusBugReport:RenderPlaceNearby()
 	for _, tItem in ipairs(tItems or {}) do
 		local nRow = tonumber(tItem.row) or 0
 		local bUntargetable = tItem.t == false
-		if strFilter == "all" or (strFilter == "props" and bUntargetable) or (strFilter == "editable" and nRow > 0) then
+		local bScript = self.bPlaceScriptSpawns and tItem.script_spawn == true and nRow == 0
+		if strFilter == "all" or (strFilter == "props" and bUntargetable) or (strFilter == "editable" and (nRow > 0 or bScript)) then
 			local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceNearbyRow", wndList, self)
 			local nTop = #self.tPlaceNearbyRows * 42
 			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 42)
@@ -2750,9 +2774,11 @@ function NexusBugReport:RenderPlaceNearby()
 			local strName = tItem.name ~= "" and tItem.name or nil
 			wnd:FindChild("NearbyName"):SetText(strName or string.format("Creature #%.0f", tonumber(tItem.cid) or 0))
 			local wndBadges = wnd:FindChild("NearbyBadges")
-			local strSource = nRow > 0 and string.format("s%07.0f", nRow) or "[Script]"
+			local strSource = nRow > 0 and string.format("s%07.0f", nRow)
+				or bScript and "[Script spawn]" or self.bPlaceScriptSpawns and "[Read-only]" or "[Script]"
 			wndBadges:SetText((bUntargetable and "[Untargetable]  " or "") .. strSource)
-			if nRow == 0 then wndBadges:SetTextColor(ApolloColor.new("ff93a5b3")) end
+			if bScript then wnd:SetTooltip(PlaceScriptSource(tItem) or "Script spawn. Suggestions are applied manually.")
+			elseif nRow == 0 then wndBadges:SetTextColor(ApolloColor.new("ff93a5b3")) end
 			wnd:FindChild("NearbyDistance"):SetText(string.format("%.1fm", tonumber(tItem.d) or 0))
 			self.tPlaceNearbyRows[#self.tPlaceNearbyRows + 1] = wnd
 		end
@@ -2778,7 +2804,7 @@ function NexusBugReport:OnPlaceNearbyRow(wndHandler)
 end
 
 function NexusBugReport:OnPlaceSimilar()
-	if not self.tPlaceTarget or self.tPlaceTarget.add or not self:SendPlaceCommand("/s !place similar") then return end
+	if not self:CanComparePlacementTarget() or not self:SendPlaceCommand("/s !place similar") then return end
 	self:ClosePlaceNearby()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
@@ -2797,7 +2823,7 @@ function NexusBugReport:RenderPlaceSimilar()
 	self.tPlaceSimilarRows = {}
 	local tResults = self.tPlaceSimilar
 	local tTarget = self.tPlaceTarget
-	local bReadOnly = (tResults and tResults.read_only) or tTarget.script_spawn
+	local bReadOnly = not self:CanComparePlacementTarget() or (tResults and tResults.read_only == true)
 	local tSwap = tTarget.swap
 	for _, tItem in ipairs(tResults and tResults.items or {}) do
 		local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceSimilarRow", self.wndPlaceSimilarList, self)
@@ -2816,7 +2842,7 @@ function NexusBugReport:RenderPlaceSimilar()
 	if not tResults then
 		strStatus = "Looking for similar props..."
 	elseif bReadOnly then
-		strStatus = "Script spawn is read-only. Report suggested changes in the Bug tab."
+		strStatus = "This object is read-only. Report suggested changes in the Bug tab."
 	elseif #tResults.items == 0 then
 		strStatus = "No similar props found."
 	elseif tSwap then
@@ -2826,7 +2852,7 @@ function NexusBugReport:RenderPlaceSimilar()
 end
 
 function NexusBugReport:OnPlaceSimilarRow(wndHandler)
-	if not self.wndPlaceSimilar:IsShown() or not self:CanEditPlacementTarget() or not self.tPlaceSimilar
+	if not self.wndPlaceSimilar:IsShown() or not self:CanComparePlacementTarget() or not self.tPlaceSimilar
 		or self.tPlaceSimilar.read_only then return end
 	local nCreature = wndHandler:GetData()
 	if type(nCreature) ~= "number" or nCreature < 1 or nCreature > 2147483647 or nCreature ~= math.floor(nCreature) then return end
@@ -2845,31 +2871,44 @@ function NexusBugReport:RefreshPlaceSuggestionButtons()
 	local bShow = self.bPlacementAllowed and self.bPlaceViews
 	local tPending = self.tPlaceTarget and self.tPlaceTarget.pending
 	self.wndPlaceSuggestionsBtn:Show(bShow == true)
+	self.wndPlaceSuggestionsBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceViewingBtn:Show(bShow == true)
+	self.wndPlaceQueueBtn:Show(self.bPlaceScriptSpawns == true)
 	self.wndPlaceSuggestionsBtn:SetText(tPending and ("Suggestions (" .. #tPending .. ")") or "Suggestions")
 	self.wndPlaceViewingBtn:SetText("Viewing (" .. #(self.tPlaceViews or {}) .. ")")
 end
 
-function NexusBugReport:OpenPlaceSuggestions(bViewing)
-	if not self.bPlacementAllowed or not self.bPlaceViews then return end
+function NexusBugReport:OpenPlaceSuggestions(bViewing, bQueue)
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlacePostures()
 	self.bPlaceShowingViews = bViewing
+	self.bPlaceShowingQueue = bQueue
 	self.wndPlaceSuggestions:Show(true)
 	self:RenderPlaceSuggestions()
 end
 
 function NexusBugReport:OnPlaceSuggestions()
-	self:OpenPlaceSuggestions(false)
+	if self.bPlaceViews and self:CanComparePlacementTarget() then
+		self:OpenPlaceSuggestions(false)
+	end
 end
 
 function NexusBugReport:OnPlaceShowViews()
+	if not self.bPlaceViews or not self.bPlacementAllowed then return end
 	self:OpenPlaceSuggestions(true)
+	if self.bPlaceScriptSpawns then self:SendPlaceCommand("/s !place views") end
+end
+
+function NexusBugReport:OnPlaceQueue()
+	if not self.bPlaceScriptSpawns or not self:SendPlaceCommand("/s !place batch") then return end
+	self.tPlaceQueue = nil
+	self:OpenPlaceSuggestions(false, true)
 end
 
 function NexusBugReport:ClosePlaceSuggestions()
 	if self.wndPlaceSuggestions then self.wndPlaceSuggestions:Show(false) end
+	self.bPlaceShowingQueue = false
 end
 
 local function IsPositivePlaceId(id)
@@ -2885,25 +2924,34 @@ function NexusBugReport:RenderPlaceSuggestions()
 	local tTarget = self.tPlaceTarget
 	local tPending = tTarget and tTarget.pending
 	local bViewing = self.bPlaceShowingViews
-	local tItems = bViewing and tActive or tPending
+	local bQueue = self.bPlaceShowingQueue
+	local tItems = tPending
+	if bViewing then tItems = tActive end
+	if bQueue then tItems = self.tPlaceQueue end
 	local tViewed = {}
 	for _, tView in ipairs(tActive) do
 		if type(tView) == "table" and IsPositivePlaceId(tView.id) then tViewed[tView.id] = true end
 	end
 	for _, tItem in ipairs(tItems or {}) do
-		if type(tItem) == "table" and IsPositivePlaceId(tItem.id) then
+		if type(tItem) == "table" and (bQueue or IsPositivePlaceId(tItem.id)) then
 			local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceSuggestionRow", self.wndPlaceSuggestionsList, self)
 			local nTop = #self.tPlaceSuggestionRows * 50
 			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 50)
 			local bViewed = tViewed[tItem.id] == true
 			wnd:SetData(tItem.id)
-			wnd:Enable(not bViewed and not bViewing)
+			wnd:Enable(not bQueue and not bViewed and not bViewing)
 			local strAction = ktPlaceSuggestionActions[tItem.action] or "Suggestion"
-			wnd:FindChild("SuggestionTitle"):SetText(string.format("#%.0f  %s", tItem.id, strAction))
-			wnd:FindChild("SuggestionState"):SetText(bViewed and "Viewing" or "View")
+			wnd:FindChild("SuggestionTitle"):SetText(bQueue and strAction or string.format("#%.0f  %s", tItem.id, strAction))
+			wnd:FindChild("SuggestionState"):SetText(bQueue and "Queued" or bViewed and "Viewing" or "View")
+			local bSelectedSuggestion = not bViewing and not bQueue
+			local bScript = self.bPlaceScriptSpawns and (tItem.script_spawn == true
+				or (bSelectedSuggestion and tTarget and tTarget.script_spawn))
 			local strDetail
-			if bViewing then
-				strDetail = IsPositivePlaceId(tItem.row) and string.format("s%07d", tItem.row) or "New spawn"
+			if bViewing or bQueue then
+				if bScript then strDetail = "Script spawn"
+				elseif IsPositivePlaceId(tItem.row) then strDetail = string.format("s%07d", tItem.row)
+				elseif bQueue and type(tItem.row) == "string" and tItem.row ~= "" then strDetail = tItem.row
+				else strDetail = "New spawn" end
 				if tItem.action == "remove_dup" and tItem.hidden then
 					strDetail = strDetail .. "  •  Original hidden"
 				elseif tItem.action ~= "remove_dup" and tItem.creature then
@@ -2911,6 +2959,7 @@ function NexusBugReport:RenderPlaceSuggestions()
 				end
 			else
 				strDetail = tItem.status == "approved" and "Approved" or "Pending"
+				if bScript then strDetail = "Script spawn  •  " .. strDetail end
 				if tItem.mine == true then strDetail = strDetail .. "  •  Mine" end
 				if tItem.action == "swap" and tItem.creature then
 					strDetail = strDetail .. "  •  Creature #" .. tostring(tItem.creature)
@@ -2918,6 +2967,10 @@ function NexusBugReport:RenderPlaceSuggestions()
 			end
 			local strPosture = ktPlacePostureLabels[tItem.posture]
 			local tTooltip = {}
+			if bScript then
+				local strSource = PlaceScriptSource(tItem) or (bSelectedSuggestion and PlaceScriptSource(tTarget))
+				tTooltip[#tTooltip + 1] = strSource or "Script spawn. Suggestions are applied manually."
+			end
 			if tItem.action ~= "remove_dup" and strPosture then
 				tTooltip[#tTooltip + 1] = "Posture: " .. strPosture
 				if tItem.action == "posture" then strDetail = strDetail .. "  •  " .. strPosture end
@@ -2932,13 +2985,19 @@ function NexusBugReport:RenderPlaceSuggestions()
 		end
 	end
 	self.wndPlaceSuggestionsList:ArrangeChildrenVert()
-	self.wndPlaceSuggestions:FindChild("SuggestionsTitle"):SetText(bViewing and "Active Previews" or "Suggestions for Selected Object")
+	self.wndPlaceSuggestions:FindChild("SuggestionsTitle"):SetText(bQueue and "Queued Edits" or bViewing and "Active Previews" or "Suggestions for Selected Object")
+	self.wndPlaceSuggestions:FindChild("SuggestionsNearby"):Show(not bQueue)
+	self.wndPlaceSuggestions:FindChild("SuggestionsClear"):Show(not bQueue)
 	self.wndPlaceSuggestions:FindChild("SuggestionsClear"):Enable(#tActive > 0)
 
 	local strStatus
-	if bViewing then
+	if bQueue then
+		if not self.tPlaceQueue then strStatus = "Loading queued edits..."
+		elseif #self.tPlaceQueue == 0 then strStatus = "No queued edits."
+		else strStatus = string.format("%d queued. Use !place batch submit to send.", #self.tPlaceQueue) end
+	elseif bViewing then
 		strStatus = #tActive == 0 and "No active previews." or string.format("%d active. Only you can see these previews.", #tActive)
-	elseif not tTarget or tTarget.script_spawn or tTarget.add then
+	elseif not self:CanComparePlacementTarget() then
 		strStatus = "Select a placed NPC or object to see its suggestions."
 	elseif not tPending then
 		strStatus = "Suggestions are unavailable right now. Select the object again to retry."
@@ -2951,7 +3010,8 @@ function NexusBugReport:RenderPlaceSuggestions()
 end
 
 function NexusBugReport:OnPlaceViewSuggestion(wndHandler)
-	if not self.bPlaceViews or not self.wndPlaceSuggestions:IsShown() or self.bPlaceShowingViews then return end
+	if not self.bPlaceViews or not self:CanComparePlacementTarget() or not self.wndPlaceSuggestions:IsShown()
+		or self.bPlaceShowingViews or self.bPlaceShowingQueue then return end
 	local nId = wndHandler:GetData()
 	if IsPositivePlaceId(nId) and self:SendPlaceCommand(string.format("/s !place view %.0f", nId)) then
 		self.wndPlaceSuggestionsStatus:SetText("Loading preview...")
@@ -2959,7 +3019,8 @@ function NexusBugReport:OnPlaceViewSuggestion(wndHandler)
 end
 
 function NexusBugReport:OnPlaceViewNearby()
-	if self.bPlaceViews and self.wndPlaceSuggestions:IsShown() and self:SendPlaceCommand("/s !place view nearby 40") then
+	if self.bPlaceViews and not self.bPlaceShowingQueue and self.wndPlaceSuggestions:IsShown()
+		and self:SendPlaceCommand("/s !place view nearby 40") then
 		self.bPlaceShowingViews = true
 		self:RenderPlaceSuggestions()
 		self.wndPlaceSuggestionsStatus:SetText("Loading nearby suggestions...")
@@ -2967,7 +3028,8 @@ function NexusBugReport:OnPlaceViewNearby()
 end
 
 function NexusBugReport:OnPlaceClearViews()
-	if self.bPlaceViews and self.wndPlaceSuggestions:IsShown() and self:SendPlaceCommand("/s !place view clear") then
+	if self.bPlaceViews and not self.bPlaceShowingQueue and self.wndPlaceSuggestions:IsShown()
+		and self:SendPlaceCommand("/s !place view clear") then
 		self.wndPlaceSuggestionsStatus:SetText("Clearing previews...")
 	end
 end
@@ -3063,7 +3125,8 @@ function NexusBugReport:OnPlaceAction(wndHandler)
 	pcall(function()
 		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
 		if not self:CanEditPlacementTarget() or self.tPlaceTarget.swap then return end
-		if self.tPlaceTarget.add or (strName == "ActionRemoveDupBtn" and HasPlacePostureChange(self.tPlaceTarget)) then return end
+		if self.tPlaceTarget.add then return end
+		if strName == "ActionRemoveDupBtn" and (self.tPlaceTarget.script_spawn or HasPlacePostureChange(self.tPlaceTarget)) then return end
 		if strName == "ActionMoveRotateBtn" and not self:CanMovePlacementTarget() then return end
 		self.bPlaceFlagDup = (strName == "ActionRemoveDupBtn")
 		self:RefreshPlacementControls()
@@ -3151,11 +3214,19 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		self.bPlacementAllowed = bAllowed
 		self.bPlaceViews = bAllowed and vData.views == true
 		self.bPlacePostures = bAllowed and vData.postures == true
+		self.bPlaceScriptSpawns = bAllowed and vData.script_spawns == true
 		if not self.bPlaceViews then self.tPlaceViews = nil end
 		if not self.bPlacePostures then self:ClosePlacePostures() end
-		if not bAllowed then
+		if not self.bPlaceScriptSpawns then
+			self.tPlaceQueue = nil
+			if self.bPlaceShowingQueue then self:ClosePlaceSuggestions() end
+		end
+		if not bAllowed or (not self.bPlaceScriptSpawns and self.tPlaceTarget and self.tPlaceTarget.script_spawn) then
 			self.tPlaceTarget = nil
 			self:ClearPlaceSubmitPending()
+			self:ClosePlaceSimilar()
+			self:ClosePlaceSuggestions()
+			self:ClosePlacePostures()
 		end
 		self:UpdatePlacementGateUI()
 		self:RefreshPlacementReadout()
@@ -3183,9 +3254,17 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self.tPlaceViews = vData.items
 		elseif strKind == "view" and IsPositivePlaceId(vData.id) then
 			local tActive = {}
+			local tSameScript = {}
+			local tTarget = self.tPlaceTarget
+			if self.bPlaceScriptSpawns and vData.script_spawn == true and tTarget and tTarget.script_spawn then
+				for _, tProposal in ipairs(tTarget.pending or {}) do
+					if IsPositivePlaceId(tProposal.id) then tSameScript[tProposal.id] = true end
+				end
+			end
 			for _, tView in ipairs(self.tPlaceViews or {}) do
 				local bSameRow = IsPositivePlaceId(vData.row) and vData.row == tView.row
-				if not bSameRow and vData.id ~= tView.id then tActive[#tActive + 1] = tView end
+				local bSameScript = tSameScript[vData.id] and tSameScript[tView.id]
+				if not bSameRow and not bSameScript and vData.id ~= tView.id then tActive[#tActive + 1] = tView end
 			end
 			tActive[#tActive + 1] = vData
 			self.tPlaceViews = tActive
@@ -3194,6 +3273,19 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		end
 		self:RefreshPlaceSuggestionButtons()
 		self:RenderPlaceSuggestions()
+		return
+	end
+
+	if strKind == "queued" or strKind == "batch" then
+		if not self.bPlaceScriptSpawns then return end
+		if strKind == "batch" and type(vData.items) == "table" then
+			self.tPlaceQueue = vData.items
+			if self.bPlaceShowingQueue then self:RenderPlaceSuggestions() end
+		elseif strKind == "queued" and vData.ok == true and type(vData.item) == "table" then
+			local strLabel = vData.item.script_spawn == true and "Script spawn queued" or "Edit queued"
+			self:ShowPlacementStatus(string.format("%s (%s/%s).", strLabel, tostring(vData.n or "?"), tostring(vData.max or "?")), "ok")
+			if self.bPlaceShowingQueue then self:SendPlaceCommand("/s !place batch") end
+		end
 		return
 	end
 
@@ -3208,8 +3300,8 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 	end
 
 	if strKind == "similar" then
-		if self.bPlacementAllowed and self.wndPlaceSimilar and self.wndPlaceSimilar:IsShown()
-			and vData.ok == true and self.tPlaceTarget and vData.of == self.tPlaceTarget.creature
+		if self:CanComparePlacementTarget() and self.wndPlaceSimilar and self.wndPlaceSimilar:IsShown()
+			and vData.ok == true and vData.of == self.tPlaceTarget.creature
 			and type(vData.items) == "table"
 		then
 			self.tPlaceSimilar = vData
@@ -3252,13 +3344,16 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 	end
 
 	if strKind == "select" or (strKind == "new" and self.bPlacePostures) then
+		if not self.bPlacementAllowed then return end
 		self:ClearPlaceSubmitPending()
 		self:ClosePlaceSimilar()
 		self:ClosePlaceSuggestions()
 		self:ClosePlacePostures()
 		self.bPlaceFlagDup = false
-		if vData.ok == true then
-			local bAdd = strKind == "new"
+		local bAdd = strKind == "new"
+		local bRowless = not bAdd and (tonumber(vData.row_id) == 0 or vData.row == "s0000000" or vData.script_spawn == true)
+		local bScript = bRowless and self.bPlaceScriptSpawns and vData.script_spawn == true and vData.row_id == 0
+		if vData.ok == true and (not bRowless or bScript) then
 			local t = self.tPlaceTarget
 			if bAdd and t and t.add and vData.unit ~= nil and t.unit == vData.unit then
 				if ktPlacePostureLabels[vData.posture] then t.posture = vData.posture end
@@ -3274,7 +3369,8 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			local nPosture = self.bPlacePostures and ktPlacePostureLabels[vData.posture] and vData.posture or nil
 			self.tPlaceTarget = {
 				editable = true,
-				script_spawn = false,
+				script_spawn = bScript == true,
+				script_source = bScript and vData.script_source or nil,
 				add = bAdd,
 				unit = vData.unit,
 				row = strRow,
@@ -3308,10 +3404,12 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 				self:ShowPlacementStatus("Previewing new spawn.", "info")
 			elseif vData.moving == "patrol" then
 				self:ShowPlacementStatus("Patrolling NPC. Report route issues in the Bug tab.", "warn")
+			elseif bScript then
+				self:ShowPlacementStatus("Script spawn selected. Suggestions are applied manually.", "info")
 			else
 				self:ShowPlacementStatus(string.format("Selected %s (%s).", strRow, self.tPlaceTarget.name), "ok")
 			end
-		elseif vData.reason == "script_spawn" then
+		elseif vData.reason == "script_spawn" or bRowless then
 			self.tPlaceTarget = {
 				editable = false,
 				script_spawn = true,
@@ -3345,21 +3443,13 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 	end
 
 	if strKind == "state" then
+		if not self:CanEditPlacementTarget() then return end
 		if vData.ok == false then
 			self:ShowPlacementStatus(tostring(vData.msg or "Preview update failed."), "err")
 			return
 		end
 		local t = self.tPlaceTarget
-		if type(t) ~= "table" then
-			t = {
-				editable = true,
-				script_spawn = false,
-				row = tostring(vData.row or "?"),
-				name = "Selected Spawn",
-			}
-			self.tPlaceTarget = t
-		end
-		if vData.row ~= nil then t.row = tostring(vData.row) end
+		if vData.row ~= nil and t.row ~= "?" and t.row ~= vData.row then return end
 		if vData.x ~= nil then t.x = tonumber(vData.x) or t.x end
 		if vData.y ~= nil then t.y = tonumber(vData.y) or t.y end
 		if vData.z ~= nil then t.z = tonumber(vData.z) or t.z end
@@ -3403,7 +3493,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			t.dyaw_deg = 0
 			t.moved = false
 		end
-		local strRow = tostring(vData.row or (t and t.row) or "target")
+		local strRow = t and t.script_spawn and "script spawn" or tostring(vData.row or (t and t.row) or "target")
 		self:RefreshPlacementReadout()
 		self:RefreshPlacementControls()
 		self:ShowPlacementStatus("Reset preview for " .. strRow .. ".", "ok")
@@ -3420,6 +3510,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		local strMessage = strKind == "batch_submitted"
 			and string.format("Submitted batch #%s.", tostring(vData.batch or "?"))
 			or string.format("Submitted proposal #%s.", tostring(vData.id or "?"))
+		if strKind == "batch_submitted" then self.tPlaceQueue = nil end
 		self:FinishPlacementSubmission(strMessage, "ok")
 		return
 	end

@@ -1,13 +1,16 @@
 -- Standalone Lua 5.1 unit tests for addons/NexusBugReport/NexusBugReport.lua.
 -- Run from launcher root: lua5.1 tests/NexusBugReport.test.lua
 
+local nAssertions = 0
 local function assert_eq(a, b, msg)
+	nAssertions = nAssertions + 1
 	if a ~= b then
 		error((msg or "assert_eq failed") .. ": expected " .. tostring(b) .. ", got " .. tostring(a), 2)
 	end
 end
 
 local function assert_true(cond, msg)
+	nAssertions = nAssertions + 1
 	if not cond then
 		error(msg or "assertion failed", 2)
 	end
@@ -1227,15 +1230,10 @@ do
 	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Fix")
 
 	placeChat([[select {"ok":false,"reason":"script_spawn","creature":72051,"name":"Script Arrow","x":12,"y":20,"z":30,"yaw":1}]])
-	assert_true(A.wndPlaceSimilarBtn._enabled, "script spawns can still list similar models")
+	assert_true(not A.wndPlaceSimilarBtn._enabled, "read-only selections cannot request similar props")
 	click(A.OnPlaceSimilar)
-	assert_eq(sent_commands[7], "/s !place similar")
-	placeChat([[similar {"ok":true,"of":72051,"read_only":true,"n":1,"items":[{"creature":72053,"name":"Triple Arrow","model":"directional_000_trip","why":"family"}]}]])
-	assert_true(not A.tPlaceSimilarRows[1]._enabled)
-	assert_true(not A.wndPlaceSimilarOriginal._enabled)
-	click(A.OnPlaceSimilarRow, A.tPlaceSimilarRows[1])
-	assert_eq(#sent_commands, 7, "read-only results cannot start a swap")
-	assert_true(A.wndPlaceSimilarStatus:GetText():find("read-only", 1, true) ~= nil)
+	assert_eq(#sent_commands, 6)
+	assert_true(not A.wndPlaceSimilar:IsShown())
 end
 
 -- Saved suggestions can be compared across targets while ordinary edits stay independent.
@@ -1406,6 +1404,134 @@ do
 	placeChat([[submitted {"ok":true,"id":603,"action":"add"}]])
 end
 
+-- Script-spawn edits require the capability and an editable selection from the realm.
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+	local scriptSelect = [[select {"ok":true,"row":"s0000000","row_id":0,"script_spawn":true,"script_source":"map/3460","creature":72051,"name":"Guide Arrow","x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"pending":[{"id":301,"action":"move"},{"id":302,"action":"swap","creature":72053}]}]]
+	sent_commands = {}
+	assert_true(not A.wndPlaceQueueBtn:IsShown())
+	placeChat(scriptSelect)
+	assert_true(not A:CanEditPlacementTarget(), "an older realm cannot unlock script edits")
+	assert_true(not A.wndPlaceSimilarBtn._enabled)
+	click(A.OnPlaceSimilar)
+	click(A.OnPlaceQueue)
+	assert_eq(#sent_commands, 0)
+
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true}]])
+	assert_true(A.wndPlaceQueueBtn:IsShown())
+	placeChat([[select {"ok":false,"reason":"script_spawn","script_spawn":false,"script_source":null,"creature":72051}]])
+	assert_true(not A:CanEditPlacementTarget())
+	assert_true(not A.wndPlaceSimilarBtn._enabled)
+	assert_true(not A.wndPlaceSuggestionsBtn._enabled)
+	click(A.OnPlaceNearby)
+	placeChat(string.format([[nearby {"ok":true,"r":%d,"items":[{"eid":501,"cid":72051,"row":0,"d":3,"t":false,"script_spawn":true},{"eid":502,"cid":72052,"row":0,"d":5,"t":false},{"eid":503,"cid":72053,"row":10,"d":7}]}]], A.nPlaceNearbyRadius))
+	A:OnPlaceNearbyFilter(A.wndPlaceNearby:FindChild("PlaceNearbyAll"))
+	assert_eq(A.tPlaceNearbyRows[1]:FindChild("NearbyBadges"):GetText(), "[Untargetable]  [Script spawn]")
+	assert_eq(A.tPlaceNearbyRows[2]:FindChild("NearbyBadges"):GetText(), "[Untargetable]  [Read-only]")
+	A:OnPlaceNearbyFilter(A.wndPlaceNearby:FindChild("PlaceNearbyEditable"))
+	assert_eq(#A.tPlaceNearbyRows, 2)
+	assert_eq(A.tPlaceNearbyRows[1]:GetData(), 501)
+	assert_eq(A.tPlaceNearbyRows[2]:GetData(), 503)
+	click(A.OnPlaceNearbyRow, A.tPlaceNearbyRows[1])
+	assert_eq(sent_commands[#sent_commands], "/s !place select 501")
+	placeChat(scriptSelect)
+	assert_true(A:CanEditPlacementTarget())
+	assert_true(A:CanMovePlacementTarget())
+	assert_true(not A.tPlaceTarget.add)
+	assert_eq(A.wndPlaceRowText:GetText(), "Script spawn")
+	assert_eq(A.wndPlaceSourceText._tooltip, "map/3460")
+	assert_true(A.wndPlaceSimilarBtn._enabled)
+	assert_true(A.wndPlacePostureBtn._enabled)
+	assert_true(A.wndPlaceSubmitBtn._enabled)
+	assert_true(not A.wndActionRemoveDup._enabled)
+	click(A.OnPlaceAction, A.wndActionRemoveDup)
+	assert_true(not A.bPlaceFlagDup)
+
+	click(A.OnPlaceSuggestions)
+	assert_eq(A.tPlaceSuggestionRows[1]:FindChild("SuggestionDetail"):GetText(), "Script spawn  •  Pending")
+	assert_eq(A.tPlaceSuggestionRows[1]._tooltip, "map/3460")
+	click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[1])
+	assert_eq(sent_commands[#sent_commands], "/s !place view 301")
+	placeChat([[view {"ok":true,"id":301,"row":0,"unit":570,"action":"move","script_spawn":true}]])
+	click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[2])
+	placeChat([[view {"ok":true,"id":302,"row":0,"unit":571,"action":"swap","script_spawn":true}]])
+	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (1)")
+	click(A.OnPlaceShowViews)
+	assert_eq(sent_commands[#sent_commands], "/s !place views")
+	placeChat([[views {"ok":true,"items":[{"id":302,"row":0,"action":"swap","creature":72053,"script_spawn":true},{"id":303,"row":0,"action":"add","creature":20}]}]])
+	assert_eq(A.tPlaceSuggestionRows[1]:FindChild("SuggestionDetail"):GetText(), "Script spawn  •  Creature #72053")
+	assert_eq(A.tPlaceSuggestionRows[2]:FindChild("SuggestionDetail"):GetText(), "New spawn  •  Creature #20")
+
+	placeChat([[queued {"ok":true,"n":1,"max":25,"item":{"row":"","creature":72051,"action":"move","script_spawn":true}}]])
+	assert_eq(A.wndPlaceStatusText:GetText(), "Script spawn queued (1/25).")
+	click(A.OnPlaceQueue)
+	assert_eq(sent_commands[#sent_commands], "/s !place batch")
+	placeChat([[batch {"n":2,"max":25,"items":[{"row":"","creature":72051,"action":"move","script_spawn":true},{"row":"","creature":20,"action":"add","script_spawn":false}]}]])
+	assert_eq(A.wndPlaceSuggestions:FindChild("SuggestionsTitle"):GetText(), "Queued Edits")
+	assert_eq(A.tPlaceSuggestionRows[1]:FindChild("SuggestionDetail"):GetText(), "Script spawn  •  Creature #72051")
+	assert_eq(A.tPlaceSuggestionRows[2]:FindChild("SuggestionDetail"):GetText(), "New spawn  •  Creature #20")
+	assert_true(not A.tPlaceSuggestionRows[1]._enabled)
+	assert_true(not A.wndPlaceSuggestions:FindChild("SuggestionsClear"):IsShown())
+	A:ClosePlaceSuggestions()
+
+	click(A.OnPlaceNudge, make_widget("NudgeFwdBtn"))
+	assert_true(sent_commands[#sent_commands]:find("/s !place nudge ", 1, true) == 1)
+	click(A.OnPlaceTurn, make_widget("TurnP15Btn"))
+	assert_true(sent_commands[#sent_commands]:find("/s !place turn ", 1, true) == 1)
+	placeChat([[state {"ok":true,"row":"s0000000","x":11,"y":20,"z":30,"dist":1,"dyaw_deg":15,"moved":true,"posture":0}]])
+	assert_eq(A.tPlaceTarget.x, 11)
+	assert_eq(A.wndPlaceSourceText._tooltip, "map/3460")
+	click(A.OnPlacePostureMenu)
+	local wndKneel = make_widget("Kneel")
+	wndKneel:SetData(6)
+	click(A.OnPlacePosturePick, wndKneel)
+	assert_eq(sent_commands[#sent_commands], "/s !place posture 6")
+	placeChat([[posture {"ok":true,"row":"s0000000","posture":6,"old":0}]])
+	assert_eq(A.tPlaceTarget.posture, 6)
+
+	click(A.OnPlaceSimilar)
+	assert_eq(sent_commands[#sent_commands], "/s !place similar")
+	placeChat([[similar {"ok":true,"of":72051,"read_only":true,"items":[{"creature":72053,"name":"Triple Arrow"}]}]])
+	assert_true(not A.tPlaceSimilarRows[1]._enabled)
+	local nSent = #sent_commands
+	click(A.OnPlaceSimilarRow, A.tPlaceSimilarRows[1])
+	assert_eq(#sent_commands, nSent)
+	placeChat([[similar {"ok":true,"of":72051,"read_only":false,"items":[{"creature":72053,"name":"Triple Arrow"}]}]])
+	assert_true(A.tPlaceSimilarRows[1]._enabled)
+	click(A.OnPlaceSimilarRow, A.tPlaceSimilarRows[1])
+	assert_eq(sent_commands[#sent_commands], "/s !place swap 72053")
+	placeChat([[swap {"ok":true,"row":"s0000000","creature":72051,"swap":72053,"name":"Triple Arrow","posture":6}]])
+	A:ClosePlaceSimilar()
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[#sent_commands], "/s !place submit swap")
+	placeChat([[submitted {"ok":true,"id":304,"action":"swap"}]])
+	assert_true(A.tPlaceTarget == nil)
+	assert_eq(A.wndPlaceStatusText:GetText(), "Submitted proposal #304.")
+
+	placeChat([[select {"ok":true,"row":"s0000000","row_id":0,"script_spawn":true,"script_source":null,"creature":72051,"posture":0}]])
+	assert_true(A:CanEditPlacementTarget(), "missing source text does not revoke editing")
+	assert_eq(A.wndPlaceSourceText:GetText(), "Script source unavailable")
+	assert_eq(A.wndPlaceSourceText._tooltip, "")
+	placeChat([[state {"ok":true,"row":"s0000000","x":5,"dist":5,"moved":true,"posture":0}]])
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[#sent_commands], "/s !place submit move")
+
+	placeChat(scriptSelect)
+	placeChat([[reset {"ok":true,"row":"s0000000","posture":0}]])
+	assert_eq(A.wndPlaceRowText:GetText(), "Script spawn")
+	placeChat([[hello {"allowed":true,"views":true,"postures":true}]])
+	assert_true(not A.wndPlaceQueueBtn:IsShown())
+	placeChat([[state {"ok":true,"row":"s0000000","x":99}]])
+	assert_true(not A:CanEditPlacementTarget(), "a preview update cannot restore a revoked edit")
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true}]])
+end
+
 -- Denied err + OnWorldEntered both re-lock Placement Mode
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"denied","msg":"Placement access is not enabled for this account."}' } },
@@ -1418,6 +1544,7 @@ assert_true(not A.wndPlaceSimilar:IsShown())
 assert_true(not A.wndPlaceSuggestions:IsShown())
 assert_true(not A.wndPlaceSuggestionsBtn:IsShown())
 assert_true(not A.wndPlacePostureBtn:IsShown())
+assert_true(not A.wndPlaceQueueBtn:IsShown())
 
 -- World transition resets allowed gate until fresh hello
 A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })
@@ -1514,4 +1641,4 @@ Apollo.RegisterSlashCommand = orig_reg_slash
 GameLib.GetGameTime = orig_get_game_time
 _G.Print = nil
 
-print("NexusBugReport.test.lua: all assertions passed")
+print(string.format("NexusBugReport.test.lua: %d assertions passed", nAssertions))
