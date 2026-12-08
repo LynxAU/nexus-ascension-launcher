@@ -160,11 +160,12 @@ public class AddonTests
     public void Bug_Report_Addon_Is_Complete()
     {
         string dir = Path.Combine(AddonsRoot(), "NexusBugReport");
-        foreach (string f in new[] { "toc.xml", "NexusBugReport.lua", "NexusBugReport.xml" })
+        foreach (string f in new[] { "toc.xml", "MouseLook.lua", "NexusBugReport.lua", "NexusBugReport.xml" })
             Assert.True(File.Exists(Path.Combine(dir, f)), f);
         string toc = File.ReadAllText(Path.Combine(dir, "toc.xml"));
         Assert.Contains("APIVersion=\"16\"", toc);
         Assert.Contains("Name=\"NexusBugReport\"", toc);
+        Assert.Contains("MouseLook.lua", toc);
         Assert.Contains("NexusBugReport.lua", toc);
         Assert.Contains("NexusBugReport.xml", toc);
         System.Xml.Linq.XDocument.Load(Path.Combine(dir, "NexusBugReport.xml"));   // well-formed

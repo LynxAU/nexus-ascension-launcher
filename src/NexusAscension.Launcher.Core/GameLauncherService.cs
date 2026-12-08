@@ -24,7 +24,6 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
     IGameProcess? _game;
 
     internal string? AddonSourceOverride { get; init; }
-    internal IEnumerable<string>? UserIniPathsOverride { get; init; }
 
     /// <summary>True while the game this launcher started is still running.</summary>
     public bool GameRunning => _game is { HasExited: false };
@@ -184,7 +183,7 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
 
             bool gamepadEnabled = config.Gamepad?.Enabled == true;
             if (!gamepadEnabled)
-                RemoveGamepadAddonAndRestoreMouseLook(destinations);
+                RemoveGamepadAddon(destinations);
 
             if (source is null || !Directory.EnumerateDirectories(source).Any())
                 return new(0, [], "No addons found beside the launcher, so character select won't enter the world by itself.");
@@ -227,19 +226,14 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         }
     }
 
-    void RemoveGamepadAddonAndRestoreMouseLook(IEnumerable<string> destinations)
+    static void RemoveGamepadAddon(IEnumerable<string> destinations)
     {
-        bool removed = false;
         foreach (string destRoot in destinations)
         {
             string gamepadDest = Path.Combine(destRoot, GamepadAddonName);
-            if (!Directory.Exists(gamepadDest))
-                continue;
-            Directory.Delete(gamepadDest, recursive: true);
-            removed = true;
+            if (Directory.Exists(gamepadDest))
+                Directory.Delete(gamepadDest, recursive: true);
         }
-        if (removed)
-            GameSettings.RestoreKeyboardMouseLook(WinePrefix, UserIniPathsOverride);
     }
 
     // Published builds keep addons/ beside the single-file exe; a repo run finds the checkout's copy through it too.

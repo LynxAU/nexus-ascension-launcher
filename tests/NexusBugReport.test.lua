@@ -152,6 +152,7 @@ _G.Apollo = {
 }
 
 local script_dir = debug.getinfo(1, "S").source:match("@?(.*[/\\])") or "./"
+dofile(script_dir .. "../addons/NexusBugReport/MouseLook.lua")
 local addon_path = script_dir .. "../addons/NexusBugReport/NexusBugReport.lua"
 local fn, load_err = loadfile(addon_path)
 assert_true(fn ~= nil, "failed to load addon: " .. tostring(load_err))
@@ -294,9 +295,73 @@ A:OnChatMessage(sys_chan, {
 assert_eq(A.bHelloAcked, true, "[NA-BUGI] hello ack marks session acked")
 assert_true(active_hello_timer.stopped, "hello retry timer must be stopped on ack")
 assert_eq(A.timerHello, nil)
+assert_eq(A.tMouseLook, nil, "older realms never start mouse-look sync")
 local count_before = #sent_commands
 A:TrySendHello()
 assert_eq(#sent_commands, count_before, "TrySendHello must be a no-op once acked")
+
+local mouseLookCVars = {
+	["player.mouseLookWhileIdle"] = true,
+	["player.mouseLookWhileMoving"] = false,
+	["player.mouseLookWhileCombat"] = true,
+	["player.mouseLookWhileUI"] = false,
+	["player.mouseLookWhilePositionalAOESpell"] = false,
+	["player.mouseLookCrosshair"] = true,
+}
+Apollo.GetConsoleVariable = function(key) return mouseLookCVars[key] end
+Apollo.SetConsoleVariable = function(key, value) mouseLookCVars[key] = value end
+
+A:HandleBugiPayload("hello", { ok = true, mouselook = true })
+assert_eq(A.tMouseLook.timer.interval, 0.5)
+A:OnMouseLookTick()
+assert_eq(sent_commands[#sent_commands], "/s !bugi mouselook 1")
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = { { strText = '[NA-BUGI] mouselook 1/1 {"ok":true,"seq":1,"flags":null}' } },
+})
+A:OnMouseLookTick()
+assert_eq(sent_commands[#sent_commands], "/s !bugi mouselook 2 37", "first use imports local preferences")
+A:HandleBugiPayload("mouselook", { ok = true, seq = 2, flags = 37 })
+count_before = #sent_commands
+A:OnMouseLookTick()
+assert_eq(#sent_commands, count_before, "unchanged preferences send nothing")
+
+mouseLookCVars["player.mouseLookWhileMoving"] = true
+A:OnMouseLookTick()
+assert_eq(sent_commands[#sent_commands], "/s !bugi mouselook 3 39")
+mouseLookCVars["player.mouseLookWhileMoving"] = false
+for _ = 1, 4 do A:OnMouseLookTick() end
+assert_eq(sent_commands[#sent_commands], "/s !bugi mouselook 4 37", "retry the current mask when a write reply is lost")
+A:HandleBugiPayload("mouselook", { ok = true, seq = 3, flags = 39 })
+assert_eq(A.tMouseLook.sequence, 4, "a late reply cannot acknowledge a later checkpoint")
+A:HandleBugiPayload("mouselook", { ok = true, seq = 4, flags = 37 })
+
+local mouseLookTimer = A.tMouseLook.timer
+A:OnWorldEntered()
+assert_true(mouseLookTimer.stopped)
+assert_eq(A.tMouseLook, nil)
+local oldGetAddon = Apollo.GetAddon
+local controller = { bEnabled = true }
+Apollo.GetAddon = function(name)
+	if name == "NexusGamepad" then return controller end
+	return oldGetAddon(name)
+end
+mouseLookCVars["player.mouseLookWhileMoving"] = true
+A:HandleBugiPayload("hello", { ok = true, mouselook = true })
+A:OnMouseLookTick()
+assert_eq(sent_commands[#sent_commands], "/s !bugi mouselook 5")
+A:HandleBugiPayload("mouselook", { ok = true, seq = 5, flags = 0 })
+A:OnMouseLookTick()
+assert_eq(A.tMouseLook.restore, 0, "wait for the controller to capture its original settings")
+controller.tSavedCVars = {}
+A:OnMouseLookTick()
+assert_eq(A.tMouseLook.saved, 0, "an all-off account profile is restored")
+assert_eq(controller.tSavedCVars["player.mouseLookWhileMoving"], false)
+assert_eq(mouseLookCVars["player.mouseLookWhileMoving"], true, "controller overrides stay active")
+assert_eq(mouseLookCVars["player.mouseLookCrosshair"], false)
+count_before = #sent_commands
+A:OnMouseLookTick()
+assert_eq(#sent_commands, count_before, "controller overrides cannot overwrite account settings")
+Apollo.GetAddon = oldGetAddon
 
 A:OnWorldEntered()
 assert_eq(A.bHelloAcked, false, "OnWorldEntered resets bHelloAcked")

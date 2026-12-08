@@ -517,7 +517,15 @@ assert_eq(saved_after_reset.tHudPositions, nil, "tHudPositions cleared after res
 -- 10. Verify SetEnabled(false) automatically locks HUD & hides all panels
 instA:SetHudUnlocked(true)
 assert_eq(instA.bHudUnlocked, true)
+local lookIdle = "player.mouseLookWhileIdle"
+local lookCombat = "player.mouseLookWhileCombat"
+instA.tSavedCVars = { [lookIdle] = true, [lookCombat] = false }
 instA:SetEnabled(false)
+assert_eq(mock_cvars[lookIdle], true, "restore the player's enabled mouse look")
+assert_eq(mock_cvars[lookCombat], false, "restore the player's disabled mouse look")
+assert_eq(instA.tSavedCVars, nil, "recapture preferences when enabling Controller Mode again")
+instA:SetEnabled(false)
+assert_eq(mock_cvars[lookIdle], true, "a missing controller snapshot leaves mouse look alone")
 assert_eq(instA.bHudUnlocked, false, "Disabling HUD locks panels")
 for _, def in ipairs(NexusGamepad.HudElementDefs) do
 	assert_eq(instA[def.field]:IsShown(), false, def.key .. " hidden when disabled")

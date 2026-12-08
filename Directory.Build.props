@@ -3,7 +3,7 @@
   <PropertyGroup>
     <Product>Nexus Ascension Launcher</Product>
     <Company>Nexus Ascension</Company>
-    <Version>0.8.12</Version>
+    <Version>0.8.13</Version>
     <Description>Nexus Ascension's WildStar launcher: sign-in, news and Play for the standard client.</Description>
     <Copyright>Nexus Ascension is a fan project, not affiliated with NCSOFT or Carbine Studios.</Copyright>
   </PropertyGroup>

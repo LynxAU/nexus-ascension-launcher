@@ -181,35 +181,6 @@ public static class GameSettings
         return touched;
     }
 
-    /// <summary>
-    /// Restores WildStar's keyboard-and-mouse mouselook CVars to false when Controller Mode is disabled.
-    /// Only call this when removing a previously deployed NexusGamepad addon.
-    /// </summary>
-    public static List<string> RestoreKeyboardMouseLook(string winePrefix, IEnumerable<string>? overridePaths = null)
-    {
-        var touched = new List<string>();
-        foreach (string ini in overridePaths ?? UserIniPaths(winePrefix))
-        {
-            try
-            {
-                if (!File.Exists(ini))
-                    continue;
-                var lines = new List<string>(File.ReadAllLines(ini));
-                SetKey(lines, "player.mouseLookWhileIdle", "false");
-                SetKey(lines, "player.mouseLookWhileMoving", "false");
-                SetKey(lines, "player.mouseLookWhileCombat", "false");
-                SetKey(lines, "player.mouseLookWhilePositionalAOESpell", "false");
-                File.WriteAllLines(ini, lines);
-                touched.Add(ini);
-            }
-            catch
-            {
-                // a read-only or locked User.ini must never block launch or Settings save
-            }
-        }
-        return touched;
-    }
-
     static void SetKey(List<string> lines, string key, string value)
     {
         for (int i = 0; i < lines.Count; i++)

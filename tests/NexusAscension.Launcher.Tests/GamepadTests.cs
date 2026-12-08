@@ -400,7 +400,7 @@ public class GamepadTests
     }
 
     [Fact]
-    public void OptIn_Addon_Lifecycle_Deploys_And_Restores_UserIni_Cleanly()
+    public void OptIn_Addon_Lifecycle_Preserves_UserIni_Preferences()
     {
         using var dir = new TempDir();
         string game = dir.Sub("WildStar");
@@ -410,14 +410,15 @@ public class GamepadTests
 
         string prefix = dir.Sub("prefix");
         string roaming = Path.Combine(prefix, "drive_c", "users", "tester", "AppData", "Roaming");
-        Directory.CreateDirectory(roaming);
+        Directory.CreateDirectory(Path.Combine(roaming, "NCSOFT", "WildStar"));
         string appDataAddons = Path.Combine(roaming, "NCSOFT", "WildStar", "Addons");
 
-        string ini = Path.Combine(dir.Path, "User.ini");
-        File.WriteAllText(ini, "login.account=test\nplayer.mouseLookWhileIdle=true\nplayer.mouseLookWhileCombat=true\n");
+        string ini = Path.Combine(roaming, "NCSOFT", "WildStar", "User.ini");
+        const string original = "login.account=test\nplayer.mouseLookWhileIdle=true\nplayer.mouseLookWhileCombat=true\n";
+        File.WriteAllText(ini, original);
 
         var cfg = new LauncherConfig { GamePath = game, WinePrefix = prefix };
-        var svc = new GameLauncherService(cfg) { UserIniPathsOverride = [ini] };
+        var svc = new GameLauncherService(cfg);
 
         // 1. Default disabled: deploys AutoEnter & NexusBugReport, skips NexusGamepad, and leaves User.ini untouched!
         var r1 = svc.DeployAddons(GamepadGlyphs.PlayStation);
@@ -426,7 +427,7 @@ public class GamepadTests
         Assert.True(Directory.Exists(Path.Combine(appDataAddons, "AutoEnter")));
         Assert.False(Directory.Exists(Path.Combine(game, "Addons", "NexusGamepad")));
         Assert.False(Directory.Exists(Path.Combine(appDataAddons, "NexusGamepad")));
-        Assert.Contains("player.mouseLookWhileIdle=true", File.ReadAllText(ini));
+        Assert.Equal(original, File.ReadAllText(ini));
 
         // 2. Enable Controller Mode -> deploys NexusGamepad + rendered NexusGamepadSettings.lua to game & AppData dirs.
         cfg.Gamepad.Enabled = true;
@@ -439,19 +440,15 @@ public class GamepadTests
         Assert.True(Directory.Exists(appDataGpDir));
         Assert.Contains("glyphs = \"playstation\"", File.ReadAllText(Path.Combine(gpDir, "NexusGamepadSettings.lua")));
         Assert.Contains("glyphs = \"playstation\"", File.ReadAllText(Path.Combine(appDataGpDir, "NexusGamepadSettings.lua")));
+        Assert.Equal(original, File.ReadAllText(ini));
 
-        // 3. Disable Controller Mode -> deletes Addons/NexusGamepad from both locations and restores mouselook CVars to false!
+        // 3. Disabling Controller Mode removes its addon and preserves the player's settings.
         cfg.Gamepad.Enabled = false;
         var r3 = svc.DeployAddons();
         Assert.Null(r3.Warning);
         Assert.False(Directory.Exists(gpDir));
         Assert.False(Directory.Exists(appDataGpDir));
-        string restoredIni = File.ReadAllText(ini);
-        Assert.Contains("player.mouseLookWhileIdle=false", restoredIni);
-        Assert.Contains("player.mouseLookWhileMoving=false", restoredIni);
-        Assert.Contains("player.mouseLookWhileCombat=false", restoredIni);
-        Assert.Contains("player.mouseLookWhilePositionalAOESpell=false", restoredIni);
-        Assert.Contains("login.account=test", restoredIni);
+        Assert.Equal(original, File.ReadAllText(ini));
     }
 
     [Fact]

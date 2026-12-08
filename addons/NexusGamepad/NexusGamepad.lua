@@ -576,10 +576,6 @@ function NexusGamepad:OnDocumentReady()
 	self:RefreshCrossbarBadges()
 	self:RefreshConfigControls()
 
-	if self.bEnabled then
-		self:ApplyControllerCVars()
-	end
-
 	if GameLib.GetPlayerUnit() ~= nil then
 		self:OnCharacterCreated()
 	end
@@ -595,6 +591,9 @@ function NexusGamepad:OnInterfaceMenuListHasLoaded()
 end
 
 function NexusGamepad:OnCharacterCreated()
+	if self.bEnabled then
+		self:ApplyControllerCVars()
+	end
 	self:OnDeferredLayout()
 end
 
@@ -947,20 +946,15 @@ function NexusGamepad:ApplyControllerCVars()
 end
 
 function NexusGamepad:RestoreSavedCVars()
+	if type(self.tSavedCVars) ~= "table" then return end
 	pcall(function()
-		if type(self.tSavedCVars) ~= "table" then
-			Apollo.SetConsoleVariable("player.mouseLookWhileIdle", false)
-			Apollo.SetConsoleVariable("player.mouseLookWhileMoving", false)
-			Apollo.SetConsoleVariable("player.mouseLookWhileCombat", false)
-			Apollo.SetConsoleVariable("player.mouseLookWhilePositionalAOESpell", false)
-			return
-		end
 		for _, item in ipairs(ktControllerCVars) do
 			local orig = self.tSavedCVars[item.name]
 			if orig ~= nil then
 				Apollo.SetConsoleVariable(item.name, orig)
 			end
 		end
+		self.tSavedCVars = nil
 	end)
 end
 
@@ -1546,7 +1540,7 @@ function NexusGamepad:OnSlashCommand(_, strArg)
 		Print("NexusGamepad: Controller Mode enabled.")
 	elseif arg == "off" then
 		self:SetEnabled(false)
-		Print("NexusGamepad: Controller Mode disabled and mouselook defaults restored.")
+		Print("NexusGamepad: Controller Mode disabled.")
 	elseif arg == "xbox" or arg == "ps" or arg == "playstation" or arg == "nintendo" then
 		self.strGlyphs = NormalizeGlyphStyle(arg)
 		self:RefreshCrossbarBadges()

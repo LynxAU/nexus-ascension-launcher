@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.12","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.13","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -23,8 +23,9 @@ require "GameLib"
 require "ChatSystemLib"
 
 local NexusBugReport = {}
+local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.12"
+local kAddonVersion  = "0.8.13"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -715,6 +716,7 @@ end
 
 function NexusBugReport:OnWorldEntered()
 	self:EnsureChatLogHook()
+	MouseLook.Reset(self)
 	self.bHelloAcked = false
 	self.nHelloAttempts = 0
 	self.bTesterFeedback = false
@@ -768,6 +770,10 @@ end
 
 function NexusBugReport:TrySendHello()
 	self:TrySendHandshake("bHelloAcked", "nHelloAttempts", "timerHello", "TrySendHello", "/s !bugi hello", kHelloRetrySec)
+end
+
+function NexusBugReport:OnMouseLookTick()
+	MouseLook.Tick(self)
 end
 
 function NexusBugReport:TrySendPlaceHello()
@@ -853,12 +859,15 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 		if self.timerHello then self.timerHello:Stop() self.timerHello = nil end
 	end
 	if strKey == "hello" then
+		if vData.mouselook == true then MouseLook.Enable(self) end
 		self.bTesterFeedback = vData.tester_feedback == true
 		if self.wndReportToolsBtn then self.wndReportToolsBtn:Show(self.bTesterFeedback) end
 		if self.wndAttachScreenshot then
 			self.wndAttachScreenshot:Show(self.bTesterFeedback)
 			self.wndAttachScreenshot:SetText(type(GameLib.TakeScreenshot) == "function" and "Attach screenshot" or "Attach recent screenshot")
 		end
+	elseif strKey == "mouselook" then
+		MouseLook.OnReply(self, vData)
 	elseif strKey == "tools" then
 		self.tReportTools = vData
 		self:RenderNearbyNpcs()
