@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.11","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.12","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -24,7 +24,7 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.11"
+local kAddonVersion  = "0.8.12"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -649,6 +649,8 @@ function NexusBugReport:OnDocumentReady()
 	end
 	self.wndRetestSection = self.wndMain:FindChild("RetestSection")
 	self.wndRetestCard = self.wndMain:FindChild("RetestCard")
+	self.wndConfirmedFixed = self.wndMain:FindChild("ConfirmedFixedBtn")
+	self.wndStillBroken = self.wndMain:FindChild("StillBrokenBtn")
 	self.wndRetestGoto = self.wndMain:FindChild("RetestGotoBtn")
 
 	-- Floating HUD notification toast
@@ -717,6 +719,8 @@ function NexusBugReport:OnWorldEntered()
 	self.nHelloAttempts = 0
 	self.bTesterFeedback = false
 	self.bQaAccess = false
+	self.nPendingRetest = nil
+	if self.timerRetest then self.timerRetest:Stop() self.timerRetest = nil end
 	if self.timerSimilar then self.timerSimilar:Stop() self.timerSimilar = nil end
 	self.bWaitingForSimilar = false
 	self.bSendAfterSimilar = false
@@ -871,14 +875,31 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 	elseif strKey == "details" then
 		self:OnSimilarPosted(vData)
 	elseif strKey == "retest" then
+		local nId = tonumber(vData.id) or self.nPendingRetest
+		if self.nPendingRetest and self.nPendingRetest ~= nId then return end
 		self.nPendingRetest = nil
 		if self.timerRetest then self.timerRetest:Stop() self.timerRetest = nil end
+		self:SetRetestButtonsEnabled(true)
 		local strResult = vData.fixed == true and "Retest recorded: confirmed fixed." or "Retest recorded: still broken."
-		self:ShowTicketsStatus(vData.ok and strResult or "Could not record your retest. Refresh the ticket and try again.", vData.ok)
-		if vData.ok and self.tCurrentDetail and self.tCurrentDetail.id == vData.id and type(self.tCurrentDetail.retest) == "table" then
-			self.tCurrentDetail.retest.last_fixed = vData.fixed
-			self:RenderRetestCard(self.tCurrentDetail.retest)
+		local d = self.tCurrentDetail
+		local bReopened = vData.status == "posted" or vData.status == "new"
+		local bResolved = vData.status == "resolved"
+		if vData.ok == true and nId and (bReopened or bResolved) then
+			if d and d.id == nId then
+				d.status = vData.status
+				d.retest = nil
+				d.can_reply = bReopened
+				if bReopened then d.note = nil end
+				self:RenderTicketDetail(d)
+				pcall(ChatSystemLib.Command, string.format("/s !bugi show %d", nId))
+			end
+			pcall(ChatSystemLib.Command, "/s !bugi list")
+			strResult = bResolved and "Fix verified. This ticket is closed." or "Ticket reopened. You can add more details."
+		elseif vData.ok and d and d.id == nId and type(d.retest) == "table" then
+			d.retest.last_fixed = vData.fixed
+			self:RenderRetestCard(d.retest)
 		end
+		self:ShowTicketsStatus(vData.ok and strResult or "Could not record your retest. Refresh the ticket and try again.", vData.ok)
 	elseif strKey == "list" then
 		if vData.ok then
 			self.tTickets = vData.tickets or {}
@@ -1902,6 +1923,7 @@ function NexusBugReport:RenderTicketDetail(d)
 	if self.wndReplyClosedNotice then self.wndReplyClosedNotice:Show(not bCanReply and not bRetest) end
 	if self.wndRetestSection then self.wndRetestSection:Show(bRetest) end
 	if bRetest then
+		self:SetRetestButtonsEnabled(not self.nPendingRetest)
 		self:RenderRetestCard(d.retest)
 		pcall(ChatSystemLib.Command, "/s !qa-access")
 	end
@@ -1934,10 +1956,16 @@ function NexusBugReport:RenderRetestCard(t)
 	self.wndRetestCard:SetText(strInfo)
 end
 
+function NexusBugReport:SetRetestButtonsEnabled(bEnabled)
+	if self.wndConfirmedFixed then self.wndConfirmedFixed:Enable(bEnabled) end
+	if self.wndStillBroken then self.wndStillBroken:Enable(bEnabled) end
+end
+
 function NexusBugReport:Retest(bFixed)
 	local t = self.tCurrentDetail
 	if not t or type(t.retest) ~= "table" or not tonumber(t.id) or self.nPendingRetest then return end
 	self.nPendingRetest = t.id
+	self:SetRetestButtonsEnabled(false)
 	self:ShowTicketsStatus("Sending your retest and a fresh snapshot…", true)
 	pcall(ChatSystemLib.Command, string.format("/s !bugi retest %d %s", t.id, bFixed and "fixed" or "broken"))
 	self.timerRetest = ApolloTimer.Create(kReplyWindow, false, "OnRetestTimeout", self)
@@ -1947,6 +1975,7 @@ function NexusBugReport:OnRetestTimeout()
 	self.timerRetest = nil
 	if not self.nPendingRetest then return end
 	self.nPendingRetest = nil
+	self:SetRetestButtonsEnabled(true)
 	self:ShowTicketsStatus("No retest confirmation yet. Refresh the ticket to check.", false)
 end
 

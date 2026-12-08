@@ -1637,6 +1637,53 @@ A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "NAQA ACCESS 1"}}})
 A:OnRetestGoto()
 assert_eq(sent_commands[2], "/s !qa goto ticket 47")
 
+-- A retest receipt updates the open ticket immediately and refreshes the list and thread.
+do
+	local function selectFixed(id)
+		A:HandleBugiPayload("detail", {
+			ok = true, id = id, status = "fixed", can_reply = false, note = "Fixed in a patch.",
+			retest = {quest_id = 700},
+		})
+		sent_commands = {}
+		assert_true(A.wndRetestSection:IsShown())
+	end
+	selectFixed(48)
+	A:OnConfirmFixed()
+	assert_eq(sent_commands[1], "/s !bugi retest 48 fixed")
+	assert_true(not A.wndConfirmedFixed._enabled)
+	assert_true(not A.wndStillBroken._enabled)
+	A:HandleBugiPayload("retest", {ok = true, id = 48, fixed = true, status = "resolved"})
+	assert_eq(A.tCurrentDetail.status, "resolved")
+	assert_eq(A.tCurrentDetail.note, "Fixed in a patch.")
+	assert_true(not A.wndRetestSection:IsShown())
+	assert_true(not A.wndReplySection:IsShown())
+	assert_eq(sent_commands[2], "/s !bugi show 48")
+	assert_eq(sent_commands[3], "/s !bugi list")
+	A:OnStillBroken()
+	assert_eq(#sent_commands, 3)
+
+	selectFixed(49)
+	A:OnStillBroken()
+	assert_eq(sent_commands[1], "/s !bugi retest 49 broken")
+	A:HandleBugiPayload("retest", {ok = true, id = 49, fixed = false, status = "posted"})
+	assert_eq(A.tCurrentDetail.status, "posted")
+	assert_true(A.wndReplySection:IsShown())
+	assert_true(not A.wndRetestSection:IsShown())
+	assert_true(not A.wndDetailResolution:IsShown())
+	assert_eq(sent_commands[2], "/s !bugi show 49")
+	assert_eq(sent_commands[3], "/s !bugi list")
+
+	selectFixed(49)
+	A:OnStillBroken()
+	A:OnRetestTimeout()
+	assert_true(A.wndRetestSection:IsShown())
+	assert_true(A.wndStillBroken._enabled)
+	A:OnStillBroken()
+	A:HandleBugiPayload("retest", {ok = false, err = "not_found"})
+	assert_true(A.wndRetestSection:IsShown())
+	assert_true(A.wndConfirmedFixed._enabled)
+end
+
 Apollo.RegisterSlashCommand = orig_reg_slash
 GameLib.GetGameTime = orig_get_game_time
 _G.Print = nil
