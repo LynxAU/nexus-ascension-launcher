@@ -1238,6 +1238,174 @@ do
 	assert_true(A.wndPlaceSimilarStatus:GetText():find("read-only", 1, true) ~= nil)
 end
 
+-- Saved suggestions can be compared across targets while ordinary edits stay independent.
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+	sent_commands = {}
+	assert_true(not A.wndPlaceSuggestionsBtn:IsShown(), "older servers do not advertise views")
+	placeChat([[hello {"allowed":true,"views":true}]])
+	assert_true(A.wndPlaceSuggestionsBtn:IsShown())
+
+	placeChat([[select {"ok":true,"row":"s0000010","creature":20,"moving":"none","pending":[{"id":101,"action":"rotate","status":"pending","mine":true,"note":"Faces the door"},{"id":102,"action":"swap","status":"approved","creature":22}]}]])
+	assert_eq(A.wndPlaceSuggestionsBtn:GetText(), "Suggestions (2)")
+	click(A.OnPlaceSuggestions)
+	assert_eq(#A.tPlaceSuggestionRows, 2)
+	local tRow = A.tPlaceSuggestionRows[1]
+	assert_eq(tRow:FindChild("SuggestionDetail"):GetText(), "Pending  •  Mine  •  Faces the door")
+	assert_eq(A.tPlaceSuggestionRows[2]:FindChild("SuggestionDetail"):GetText(), "Approved  •  Creature #22")
+	click(A.OnPlaceViewSuggestion, tRow)
+	assert_eq(sent_commands[1], "/s !place view 101")
+	placeChat([[view {"ok":true,"id":101,"row":10,"unit":9001,"action":"rotate","creature":20}]])
+	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (1)")
+	assert_eq(A.tPlaceSuggestionRows[1]:FindChild("SuggestionState"):GetText(), "Viewing")
+	click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[2])
+	assert_eq(sent_commands[2], "/s !place view 102")
+	placeChat([[view {"ok":true,"id":102,"row":10,"unit":9002,"action":"swap","creature":22,"hidden":true}]])
+	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (1)", "a second proposal for the same row replaces the preview")
+	assert_eq(A.tPlaceSuggestionRows[1]:FindChild("SuggestionState"):GetText(), "View")
+	placeChat([[err {"code":"not_found","msg":"No stored suggestion for this spawn."}]])
+	assert_eq(A.wndPlaceSuggestionsStatus:GetText(), "No stored suggestion for this spawn.")
+	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (1)")
+
+	placeChat([[select {"ok":true,"row":"s0000011","creature":21,"moving":"patrol","pending":[{"id":103,"action":"remove_dup","status":"pending"}]}]])
+	assert_true(not A.wndPlaceSuggestions:IsShown())
+	assert_true(A:CanEditPlacementTarget())
+	assert_true(not A:CanMovePlacementTarget())
+	assert_true(A.wndPlaceRowText:GetText():find("[Patrol]", 1, true) ~= nil)
+	assert_true(not A.wndPlaceSubmitBtn._enabled)
+	assert_true(A.wndActionRemoveDup._enabled)
+	click(A.OnPlaceNudge, make_widget("NudgeFwdBtn"))
+	click(A.OnPlaceSubmit)
+	assert_eq(#sent_commands, 2)
+
+	click(A.OnPlaceSuggestions)
+	click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[1])
+	assert_eq(sent_commands[3], "/s !place view 103")
+	placeChat([[view {"ok":true,"id":103,"row":11,"unit":0,"action":"remove_dup","creature":21,"hidden":true}]])
+	click(A.OnPlaceShowViews)
+	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (2)")
+	assert_eq(#A.tPlaceSuggestionRows, 2)
+	assert_eq(A.tPlaceSuggestionRows[1]:FindChild("SuggestionDetail"):GetText(), "s0000010  •  Creature #22")
+	assert_eq(A.tPlaceSuggestionRows[2]:FindChild("SuggestionDetail"):GetText(), "s0000011  •  Original hidden")
+	click(A.OnPlaceViewNearby)
+	assert_eq(sent_commands[4], "/s !place view nearby 40")
+	placeChat([[views {"ok":true,"n":4,"items":[{"id":102,"row":10,"action":"swap","creature":22,"hidden":true},{"id":103,"row":11,"action":"remove_dup","hidden":true},{"id":104,"row":0,"action":"add","creature":23},{"id":105,"row":0,"action":"add","creature":24}]}]])
+	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (4)")
+	assert_eq(A.tPlaceSuggestionRows[3]:FindChild("SuggestionDetail"):GetText(), "New spawn  •  Creature #23")
+	assert_eq(A.tPlaceSuggestionRows[4]:FindChild("SuggestionDetail"):GetText(), "New spawn  •  Creature #24")
+	click(A.OnPlaceClearViews)
+	assert_eq(sent_commands[5], "/s !place view clear")
+	placeChat([[views {"ok":true,"n":0,"items":[]}]])
+	assert_eq(A.wndPlaceSuggestionsStatus:GetText(), "No active previews.")
+	assert_true(not A.wndPlaceSuggestions:FindChild("SuggestionsClear")._enabled)
+
+	A:ClosePlaceSuggestions()
+	click(A.OnPlaceAction, A.wndActionRemoveDup)
+	assert_true(A.wndPlaceSubmitBtn._enabled, "patrol blocks edits to the pose, but not duplicate reports")
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[6], "/s !place submit remove_dup")
+	placeChat([[submitted {"ok":true,"id":106}]])
+
+	placeChat([[select {"ok":true,"row":"s0000012","creature":23,"moving":"wander","pending":[]} ]])
+	assert_true(A:CanMovePlacementTarget())
+	assert_true(A.wndPlaceRowText:GetText():find("[Wandering]", 1, true) ~= nil)
+	click(A.OnPlaceSuggestions)
+	assert_eq(A.wndPlaceSuggestionsStatus:GetText(), "No pending or approved suggestions for this object.")
+	placeChat([[select {"ok":true,"row":"s0000012","creature":23,"moving":"wander","pending":null}]])
+	click(A.OnPlaceSuggestions)
+	assert_true(A.wndPlaceSuggestionsStatus:GetText():find("unavailable", 1, true) ~= nil)
+end
+
+-- Postures use the server's preview state and keep the correct submit action.
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+	local function pick(nPosture)
+		click(A.OnPlacePostureMenu)
+		assert_true(A.wndPlacePostures:IsShown())
+		assert_eq(#A.tPlacePostureOptions, 11)
+		for _, wnd in ipairs(A.tPlacePostureOptions) do
+			local nId = wnd:GetData()
+			assert_true(nId ~= 7 and nId ~= 12 and nId ~= 13)
+			if nId == nPosture then
+				click(A.OnPlacePosturePick, wnd)
+			end
+		end
+	end
+
+	sent_commands = {}
+	assert_true(not A.wndPlacePostureBtn:IsShown(), "a views-only server does not expose postures")
+	placeChat([[hello {"allowed":true,"views":true,"postures":true}]])
+	assert_true(A.wndPlacePostureBtn:IsShown())
+	assert_true(not A.wndPlacePostureBtn._enabled, "a wanderer cannot hold a posture")
+	click(A.OnPlacePostureMenu)
+	assert_true(not A.wndPlacePostures:IsShown())
+	placeChat([[select {"ok":true,"row":"s0000009","creature":99,"moving":"patrol","posture":0}]])
+	assert_true(not A.wndPlacePostureBtn._enabled)
+
+	local strSelect = [[select {"ok":true,"row":"s0000010","creature":20,"moving":"none","posture":0}]]
+	placeChat(strSelect)
+	assert_true(A.wndPlacePostureBtn._enabled)
+	pick(6)
+	assert_eq(sent_commands[1], "/s !place posture 6")
+	assert_eq(A.tPlaceTarget.posture, 0, "wait for the server before changing the posture")
+	placeChat([[posture {"ok":true,"row":"s0000009","posture":6,"old":0}]])
+	assert_eq(A.tPlaceTarget.posture, 0, "ignore a previous target's reply")
+	placeChat([[posture {"ok":true,"row":"s0000010","posture":6,"label":"Looting (Kneel)","old":0}]])
+	assert_eq(A.tPlaceTarget.posture, 6)
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Posture")
+	assert_true(not A.wndActionRemoveDup._enabled)
+	A.wndPlaceNote:SetText("Kneel by the crate")
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[2], "/s !place submit posture Kneel by the crate")
+	placeChat([[submitted {"ok":true,"id":601,"action":"posture"}]])
+	assert_true(A.tPlaceTarget == nil)
+
+	placeChat(strSelect)
+	placeChat([[posture {"ok":true,"row":"s0000010","posture":6,"old":0}]])
+	placeChat([[state {"ok":true,"row":"s0000010","x":0,"dist":0,"dyaw_deg":0,"moved":true,"posture":6}]])
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Fix")
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[3], "/s !place submit move")
+	placeChat([[submitted {"ok":true,"id":602,"action":"move"}]])
+
+	placeChat(strSelect)
+	placeChat([[swap {"ok":true,"row":"s0000010","creature":20,"swap":22,"name":"Replacement","posture":0}]])
+	pick(2)
+	assert_eq(sent_commands[4], "/s !place posture 2")
+	placeChat([[posture {"ok":true,"row":"s0000010","posture":2,"old":0}]])
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Swap")
+	placeChat([[original {"ok":true,"row":"s0000010","creature":20,"posture":2}]])
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Posture")
+	click(A.OnPlaceReset)
+	assert_eq(sent_commands[5], "/s !place reset")
+	placeChat([[reset {"ok":true,"row":"s0000010","posture":0}]])
+	assert_eq(A.tPlaceTarget.posture, 0)
+	assert_true(A.wndActionRemoveDup._enabled)
+
+	placeChat([[new {"ok":true,"unit":2501,"creature":21,"world":22,"x":1,"y":2,"z":3,"yaw":0,"posture":0}]])
+	assert_true(A.tPlaceTarget.add)
+	pick(1)
+	assert_eq(sent_commands[6], "/s !place posture 1")
+	placeChat([[posture {"ok":true,"row":"s0000000","unit":2501,"posture":1,"old":0}]])
+	assert_eq(A.tPlaceTarget.posture, 1)
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit New Spawn")
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[7], "/s !place submit add")
+	placeChat([[submitted {"ok":true,"id":603,"action":"add"}]])
+end
+
 -- Denied err + OnWorldEntered both re-lock Placement Mode
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"denied","msg":"Placement access is not enabled for this account."}' } },
@@ -1247,6 +1415,9 @@ assert_true(not A.wndPlacementBtn:IsShown())
 assert_true(not A.wndPlacement:IsShown())
 assert_true(not A.wndPlaceNearby:IsShown())
 assert_true(not A.wndPlaceSimilar:IsShown())
+assert_true(not A.wndPlaceSuggestions:IsShown())
+assert_true(not A.wndPlaceSuggestionsBtn:IsShown())
+assert_true(not A.wndPlacePostureBtn:IsShown())
 
 -- World transition resets allowed gate until fresh hello
 A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })

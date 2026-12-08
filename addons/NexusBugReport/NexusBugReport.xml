@@ -165,7 +165,7 @@
         </Control>
     </Form>
 
-    <Form Name="PlacementForm" Class="Window" LAnchorPoint="1" LAnchorOffset="-460" TAnchorPoint=".5" TAnchorOffset="-241" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint=".5" BAnchorOffset="241" RelativeToClient="1" Template="CRB_NormalFramedThin" Moveable="1" Border="1" Sprite="BlackFill" Picture="1" BGOpacity=".94" BGColor="ff0d151e" TextColor="ffffffff" Overlapped="1" Escapable="1" InterruptControl="1" Visible="0" NewWindowDepth="2">
+    <Form Name="PlacementForm" Class="Window" LAnchorPoint="1" LAnchorOffset="-460" TAnchorPoint=".5" TAnchorOffset="-258" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint=".5" BAnchorOffset="258" RelativeToClient="1" Template="CRB_NormalFramedThin" Moveable="1" Border="1" Sprite="BlackFill" Picture="1" BGOpacity=".94" BGColor="ff0d151e" TextColor="ffffffff" Overlapped="1" Escapable="1" InterruptControl="1" Visible="0" NewWindowDepth="2">
         <Event Name="WindowClosed" Function="OnPlacementClosed"/>
         <!-- Header & Target Strip -->
         <Control Class="Window" LAnchorPoint="0" LAnchorOffset="14" TAnchorPoint="0" TAnchorOffset="10" RAnchorPoint="0" RAnchorOffset="178" BAnchorPoint="0" BAnchorOffset="36" RelativeToClient="1" Font="CRB_InterfaceMedium_B" Text="Placement Studio" TextColor="ffffd166" Name="PlaceTitle" IgnoreMouse="1" DT_VCENTER="1"/>
@@ -290,6 +290,15 @@
         <Control Class="Button" Base="CRB_Basekit:kitBtn_Metal_LargeGreen" Font="CRB_Button" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="256" TAnchorPoint="0" TAnchorOffset="422" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="470" DT_VCENTER="1" DT_CENTER="1" Name="PlaceSubmitBtn" RelativeToClient="1" Text="Submit Fix" NormalTextColor="UI_BtnTextGreenNormal" PressedTextColor="UI_BtnTextGreenPressed" FlybyTextColor="UI_BtnTextGreenFlyby" PressedFlybyTextColor="UI_BtnTextGreenPressedFlyby" DisabledTextColor="UI_BtnTextGreenDisabled" NewControlDepth="5">
             <Event Name="ButtonSignal" Function="OnPlaceSubmit"/>
         </Control>
+        <Control Class="Button" Name="PlaceSuggestionsBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="474" RAnchorPoint="0" RAnchorOffset="146" BAnchorPoint="0" BAnchorOffset="504" Text="Suggestions" DT_CENTER="1" DT_VCENTER="1" Visible="0">
+            <Event Name="ButtonSignal" Function="OnPlaceSuggestions"/>
+        </Control>
+        <Control Class="Button" Name="PlaceViewingBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="152" TAnchorPoint="0" TAnchorOffset="474" RAnchorPoint="0" RAnchorOffset="286" BAnchorPoint="0" BAnchorOffset="504" Text="Viewing (0)" DT_CENTER="1" DT_VCENTER="1" Visible="0">
+            <Event Name="ButtonSignal" Function="OnPlaceShowViews"/>
+        </Control>
+        <Control Class="Button" Name="PlacePostureBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="292" TAnchorPoint="0" TAnchorOffset="474" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="504" Text="Posture" DT_CENTER="1" DT_VCENTER="1" Visible="0">
+            <Event Name="ButtonSignal" Function="OnPlacePostureMenu"/>
+        </Control>
         <Control Class="Window" Name="PlaceNearby" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="46" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" RelativeToClient="1" Sprite="BlackFill" Picture="1" BGColor="ff0d151e" BGOpacity="1" Border="1" Visible="0" Overlapped="1" NewWindowDepth="4" NewControlDepth="10">
             <Control Class="Window" Name="PlaceNearbyRadiusLabel" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="0" RAnchorOffset="78" BAnchorPoint="0" BAnchorOffset="34" Font="CRB_InterfaceSmall_B" Text="Radius" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
             <Control Class="Button" Name="PlaceNearby10" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceNearbyRadius" LAnchorPoint="0" LAnchorOffset="80" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="0" RAnchorOffset="141" BAnchorPoint="0" BAnchorOffset="34" Text="10m" DT_CENTER="1" DT_VCENTER="1">
@@ -327,6 +336,24 @@
             <Control Class="Window" Name="PlaceSimilarStatus" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="38" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="74" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBodyHighlight" IgnoreMouse="1" DT_VCENTER="1" DT_WORDBREAK="1"/>
             <Control Class="Window" Name="PlaceSimilarList" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="78" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" Template="Holo_ScrollListSmall" VScroll="1" Border="1" UseTemplateBG="1"/>
         </Control>
+        <Control Class="Window" Name="PlaceSuggestions" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="46" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" RelativeToClient="1" Sprite="BlackFill" Picture="1" BGColor="ff0d151e" BGOpacity="1" Border="1" Visible="0" Overlapped="1" NewWindowDepth="4" NewControlDepth="10">
+            <Control Class="Window" Name="SuggestionsTitle" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="1" RAnchorOffset="-96" BAnchorPoint="0" BAnchorOffset="34" Font="CRB_InterfaceSmall_B" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
+            <Control Class="Button" Name="SuggestionsBack" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="1" LAnchorOffset="-90" TAnchorPoint="0" TAnchorOffset="6" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="34" Text="Back" DT_CENTER="1" DT_VCENTER="1">
+                <Event Name="ButtonSignal" Function="ClosePlaceSuggestions"/>
+            </Control>
+            <Control Class="Button" Name="SuggestionsNearby" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="38" RAnchorPoint="0" RAnchorOffset="197" BAnchorPoint="0" BAnchorOffset="66" Text="Preview Nearby (40m)" DT_CENTER="1" DT_VCENTER="1">
+                <Event Name="ButtonSignal" Function="OnPlaceViewNearby"/>
+            </Control>
+            <Control Class="Button" Name="SuggestionsClear" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="204" TAnchorPoint="0" TAnchorOffset="38" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="66" Text="Clear Views" DT_CENTER="1" DT_VCENTER="1">
+                <Event Name="ButtonSignal" Function="OnPlaceClearViews"/>
+            </Control>
+            <Control Class="Window" Name="SuggestionsStatus" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="69" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="105" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBodyHighlight" IgnoreMouse="1" DT_VCENTER="1" DT_WORDBREAK="1"/>
+            <Control Class="Window" Name="SuggestionsList" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="107" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="1" BAnchorOffset="-10" Template="Holo_ScrollListSmall" VScroll="1" Border="1" UseTemplateBG="1"/>
+        </Control>
+        <Control Class="Window" Name="PlacePostures" LAnchorPoint="1" LAnchorOffset="-250" TAnchorPoint="0" TAnchorOffset="170" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="471" RelativeToClient="1" Sprite="BlackFill" Picture="1" BGColor="ff0d151e" BGOpacity="1" Border="1" Visible="0" Overlapped="1" NewWindowDepth="4" NewControlDepth="10">
+            <Control Class="Window" Name="PosturesTitle" LAnchorPoint="0" LAnchorOffset="10" TAnchorPoint="0" TAnchorOffset="4" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="28" Font="CRB_InterfaceSmall_B" Text="Preview a posture" TextColor="UI_TextHoloTitle" DT_VCENTER="1" IgnoreMouse="1"/>
+            <Control Class="Window" Name="PosturesList" LAnchorPoint="0" LAnchorOffset="4" TAnchorPoint="0" TAnchorOffset="30" RAnchorPoint="1" RAnchorOffset="-4" BAnchorPoint="1" BAnchorOffset="-4" Template="Holo_ScrollListSmall" VScroll="1"/>
+        </Control>
     </Form>
 
     <Form Name="PlaceNearbyRow" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="1" RAnchorOffset="-18" BAnchorPoint="0" BAnchorOffset="42">
@@ -340,5 +367,14 @@
         <Control Class="Window" Name="SimilarName" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-70" BAnchorPoint="0" BAnchorOffset="23" Font="CRB_InterfaceSmall_B" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
         <Control Class="Window" Name="SimilarModel" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="23" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="40" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBody" IgnoreMouse="1" DT_VCENTER="1"/>
         <Control Class="Window" Name="SimilarPreview" LAnchorPoint="1" LAnchorOffset="-64" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="23" Font="CRB_InterfaceSmall" Text="Preview" TextColor="ff2fe0d4" IgnoreMouse="1" DT_RIGHT="1" DT_VCENTER="1" Visible="0"/>
+    </Form>
+    <Form Name="PlaceSuggestionRow" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="1" RAnchorOffset="-18" BAnchorPoint="0" BAnchorOffset="50">
+        <Event Name="ButtonSignal" Function="OnPlaceViewSuggestion"/>
+        <Control Class="Window" Name="SuggestionTitle" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-76" BAnchorPoint="0" BAnchorOffset="24" Font="CRB_InterfaceSmall_B" TextColor="UI_TextHoloTitle" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" Name="SuggestionDetail" LAnchorPoint="0" LAnchorOffset="8" TAnchorPoint="0" TAnchorOffset="24" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="47" Font="CRB_InterfaceSmall" TextColor="UI_TextHoloBody" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" Name="SuggestionState" LAnchorPoint="1" LAnchorOffset="-72" TAnchorPoint="0" TAnchorOffset="1" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="24" Font="CRB_InterfaceSmall" TextColor="ff2fe0d4" IgnoreMouse="1" DT_RIGHT="1" DT_VCENTER="1"/>
+    </Form>
+    <Form Name="PlacePostureOption" Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="1" RAnchorOffset="0" BAnchorPoint="0" BAnchorOffset="24" DT_VCENTER="1">
+        <Event Name="ButtonSignal" Function="OnPlacePosturePick"/>
     </Form>
 </Forms>
