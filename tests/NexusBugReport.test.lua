@@ -788,4 +788,274 @@ local lines_active = A:BuildLines("Step stuck", "quest", A:GatherClient(), true,
 local doc_active = decode_report_payload(lines_active)
 assert_eq(doc_active.quest_completed, nil)
 
+-- 12. Trusted Tester Placement Mode ([NA-PLACE] protocol, silent capability gate, UI, commands, debounce)
+assert_true(A.IsPlaceChatLine('[NA-PLACE] hello {"allowed":true}'))
+assert_true(not A.IsPlaceChatLine('[NA-BUGI] list 1/1 {}'))
+local pkind, pdata, perr = A.ParsePlaceLine('[NA-PLACE] select {"ok":true,"row":"s0001427","row_id":1427}')
+assert_eq(pkind, "select")
+assert_true(perr == nil and pdata.ok == true and pdata.row == "s0001427")
+local bad_pkind, bad_pdata, bad_perr = A.ParsePlaceLine("[NA-PLACE] err {bad")
+assert_eq(bad_pkind, "err")
+assert_true(bad_pdata == nil and bad_perr ~= nil)
+
+-- ChatLog suppresses [NA-PLACE] on system channel only
+local msg_place_sys = { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":false}' } } }
+local msg_place_say = { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } }
+assert_true(A.ShouldSuppressChatMessage(sys_chan, msg_place_sys))
+assert_true(not A.ShouldSuppressChatMessage(say_chan, msg_place_say))
+local delivered_before_place = #chatlog_delivered
+fake_chatlog:OnChatMessage(sys_chan, msg_place_sys, "x")
+assert_eq(#chatlog_delivered, delivered_before_place, "[NA-PLACE] system line must be suppressed")
+fake_chatlog:OnChatMessage(say_chan, msg_place_say, "x")
+assert_eq(#chatlog_delivered, delivered_before_place + 1, "[NA-PLACE] say line must not be suppressed")
+
+-- Pure placement helpers
+assert_eq(A.FormatPlaceNudgeCommand(0.5, 0, 0), "/s !place nudge 0.5 0 0")
+assert_eq(A.FormatPlaceNudgeCommand(0, -0.5, 0), "/s !place nudge 0 -0.5 0")
+assert_eq(A.FormatPlaceNudgeCommand(0, 0, 2.0), "/s !place nudge 0 0 2")
+assert_eq(A.ResolvePlaceSubmitAction(true, { dist = 0.0, dyaw_deg = 0 }), "remove_dup")
+assert_eq(A.ResolvePlaceSubmitAction(false, { dist = 0.02, dyaw_deg = 15 }), "rotate")
+assert_eq(A.ResolvePlaceSubmitAction(false, { dist = 0.02, dyaw_deg = -5 }), "rotate")
+assert_eq(A.ResolvePlaceSubmitAction(false, { dist = 0.5, dyaw_deg = 15 }), "move")
+assert_eq(A.ResolvePlaceSubmitAction(false, { dist = 0, dyaw_deg = 0 }), "move")
+assert_eq(A.SanitizePlaceNote("  fix\nline\tgap  "), "fix line gap")
+assert_true(#A.SanitizePlaceNote(string.rep("x", 450)) <= 300)
+
+-- XML checks for PlacementModeBtn & PlacementForm
+local place_btn_tag, place_btn_pos = find_control_tag("PlacementModeBtn")
+assert_true(place_btn_tag:find('Visible="0"') ~= nil, "PlacementModeBtn must default to Visible=0")
+assert_true(place_btn_pos > new_panel_pos and place_btn_pos > tickets_panel_pos, "PlacementModeBtn must come after both panels")
+local place_form_s, place_form_e = xml_src:find('<Form%s+Name="PlacementForm"[^>]*>')
+assert_true(place_form_s ~= nil, "missing PlacementForm in XML")
+local place_form_tag = xml_src:sub(place_form_s, place_form_e)
+assert_true(place_form_tag:find('Visible="0"') ~= nil, "PlacementForm must default to Visible=0")
+assert_true(place_form_tag:find('Moveable="1"') ~= nil, "PlacementForm must be Moveable=1")
+assert_true(place_form_tag:find('Escapable="1"') ~= nil, "PlacementForm must be Escapable=1")
+
+-- Register slash command capture + Print capture for gate tests
+local slash_cmds = {}
+local orig_reg_slash = Apollo.RegisterSlashCommand
+Apollo.RegisterSlashCommand = function(cmd, fnName, inst)
+	slash_cmds[cmd] = { fn = fnName, inst = inst }
+end
+local printed_notices = {}
+_G.Print = function(msg)
+	printed_notices[#printed_notices + 1] = msg
+end
+
+local fake_time = 1000.0
+local orig_get_game_time = GameLib.GetGameTime
+GameLib.GetGameTime = function() return fake_time end
+
+A:OnLoad()
+A:OnDocumentReady()
+assert_true(slash_cmds["place"] ~= nil, "/place slash command must be registered")
+assert_eq(A.bPlacementAllowed, false)
+assert_true(not A.wndPlacementBtn:IsShown(), "PlacementModeBtn must stay hidden before hello")
+assert_true(not A.wndPlacement:IsShown(), "PlacementForm must stay hidden before hello")
+
+-- Hello retry schedules and sends !place hello
+sent_commands = {}
+A:TrySendPlaceHello()
+assert_eq(sent_commands[1], "/s !place hello")
+
+-- Denied account stays 100% hidden even on OpenPlacementWindow / OnPlacementModeBtn
+A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":false}' } } })
+assert_eq(A.bPlacementAllowed, false)
+assert_eq(A.bPlacementHelloAcked, true)
+assert_true(not A.wndPlacementBtn:IsShown())
+assert_true(not A.wndPlacement:IsShown())
+A:OpenPlacementWindow()
+A:OnPlacementModeBtn()
+assert_true(not A.wndPlacement:IsShown(), "PlacementForm must never open when denied")
+
+-- /place when denied prints notice and re-queries !place hello
+sent_commands = {}
+printed_notices = {}
+A:OnSlashPlace("place", "")
+assert_eq(sent_commands[1], "/s !place hello")
+assert_true(#printed_notices == 1, "denied /place should print a brief notice")
+assert_true(not A.wndPlacement:IsShown())
+
+-- Receiving allowed=true after /place unlocks UI and opens PlacementForm without duplicate notices
+A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })
+assert_eq(A.bPlacementAllowed, true)
+assert_true(A.wndPlacementBtn:IsShown(), "PlacementModeBtn shows when allowed=true")
+assert_true(A.wndPlacement:IsShown(), "pending /place opens PlacementForm on allowed=true")
+assert_eq(#printed_notices, 1)
+
+-- Initially no target: edit/submit buttons disabled
+assert_eq(A.wndPlaceRowText:GetText(), "Row: No target selected")
+assert_true(not A.wndPlaceSubmitBtn._enabled, "Submit disabled with no target")
+assert_true(not A.wndPlaceResetBtn._enabled, "Reset disabled with no target")
+
+-- Select Target & Debounce
+sent_commands = {}
+A:OnPlaceSelect()
+assert_eq(sent_commands[1], "/s !place select")
+fake_time = fake_time + 0.02
+A:OnPlaceSelect() -- within 80ms debounce window
+assert_eq(#sent_commands, 1, "fast repeat click must be debounced")
+fake_time = fake_time + 0.2
+
+-- Script spawn reply: readout shows read-only, edit/submit stay disabled
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = {
+		{
+			strText = "[NA-PLACE] select " .. A.JsonEncode({
+				ok = false,
+				reason = "script_spawn",
+				creature = 11063,
+				name = "Patrol Guard",
+				world = 426,
+				zone = 595,
+				x = 10.5,
+				y = 2.0,
+				z = -3.5,
+				yaw = 1.5708,
+			}),
+		},
+	},
+})
+assert_eq(A.wndPlaceRowText:GetText(), "Row: Script spawn (read-only)")
+assert_true(A.wndPlaceStatusText:GetText():find("Report in Bug Tab") ~= nil)
+assert_true(not A.wndPlaceSubmitBtn._enabled, "Submit disabled for script_spawn")
+assert_true(not A.wndPlaceResetBtn._enabled, "Reset disabled for script_spawn")
+
+-- Static spawn reply: readout updates and controls enable (raw server JSON matching contract)
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = {
+		{
+			strText = '[NA-PLACE] select {"ok":true,"row":"s0001427","row_id":1427,"creature":11063,"name":"Deadeye Brightland","world":426,"zone":595,"x":4341.270,"y":-751.900,"z":-5682.930,"yaw":2.0809,"ox":4341.270,"oy":-751.900,"oz":-5682.930,"oyaw":2.0809}',
+		},
+	},
+})
+assert_eq(A.wndPlaceRowText:GetText(), "Row: s0001427")
+assert_eq(A.wndPlaceWorldText:GetText(), "World 426 / Zone 595")
+assert_eq(A.wndPlaceCreatureText:GetText(), "NPC: Deadeye Brightland (#11063)")
+assert_true(A.wndPlaceYawText:GetText():find("2.0809 rad") ~= nil)
+assert_true(A.wndPlaceSubmitBtn._enabled, "Submit enabled for static spawn")
+assert_true(A.wndPlaceResetBtn._enabled, "Reset enabled for static spawn")
+
+-- Quick Align, Step Toggle, Nudge Pad, Rotate Row
+sent_commands = {}
+A:OnPlaceAlign(make_widget("AlignToMeFaceBtn"))
+fake_time = fake_time + 0.2
+A:OnPlaceAlign(make_widget("AlignGroundBtn"))
+fake_time = fake_time + 0.2
+A:OnPlaceStep(make_widget("Step_0_1"))
+A:OnPlaceNudge(make_widget("NudgeFwdBtn"))
+fake_time = fake_time + 0.2
+A:OnPlaceStep(make_widget("Step_0_5"))
+A:OnPlaceNudge(make_widget("NudgeLeftBtn"))
+fake_time = fake_time + 0.2
+A:OnPlaceStep(make_widget("Step_2_0"))
+A:OnPlaceNudge(make_widget("NudgeUpBtn"))
+fake_time = fake_time + 0.2
+A:OnPlaceTurn(make_widget("TurnM45Btn"))
+fake_time = fake_time + 0.2
+A:OnPlaceTurn(make_widget("Turn180Btn"))
+
+assert_eq(sent_commands[1], "/s !place to_me_face")
+assert_eq(sent_commands[2], "/s !place ground")
+assert_eq(sent_commands[3], "/s !place nudge 0.1 0 0")
+assert_eq(sent_commands[4], "/s !place nudge 0 -0.5 0")
+assert_eq(sent_commands[5], "/s !place nudge 0 0 2")
+assert_eq(sent_commands[6], "/s !place turn -45")
+assert_eq(sent_commands[7], "/s !place turn 180")
+
+-- [NA-PLACE] state auto-selects rotate when dist < 0.05 and |dyaw| > 0
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = {
+		{
+			strText = "[NA-PLACE] state " .. A.JsonEncode({
+				ok = true,
+				row = "s0001427",
+				x = 4341.27,
+				y = -751.9,
+				z = -5682.93,
+				yaw = 1.5708,
+				dx = 0,
+				dy = 0,
+				dz = 0,
+				dist = 0.0,
+				dyaw_deg = -29.2,
+			}),
+		},
+	},
+})
+assert_eq(A.wndPlaceActionHint:GetText(), "Mode: rotate")
+
+-- Submit Fix sends rotate + note, prevents duplicate in-flight submit, handles submitted reply
+A.wndPlaceNote:SetText("  Facing away from camp\n")
+sent_commands = {}
+fake_time = fake_time + 0.2
+A:OnPlaceSubmit()
+assert_eq(sent_commands[1], "/s !place submit rotate Facing away from camp")
+assert_true(A.bPlaceSubmitPending)
+assert_true(not A.wndPlaceSubmitBtn._enabled, "Submit button disabled while pending")
+fake_time = fake_time + 0.2
+A:OnPlaceSubmit()
+assert_eq(#sent_commands, 1, "in-flight submit blocks duplicate submit")
+
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = {
+		{ strText = '[NA-PLACE] submitted {"ok":true,"id":42,"row":"s0001427","action":"rotate"}' },
+	},
+})
+assert_eq(A.bPlaceSubmitPending, false)
+assert_true(A.wndPlaceSubmitBtn._enabled)
+assert_eq(A.wndPlaceNote:GetText(), "")
+assert_true(A.wndPlaceStatusText:GetText():find("Submitted proposal #42 for s0001427") ~= nil)
+
+-- Flag Duplicate overrides move/rotate
+A:OnPlaceAction(make_widget("ActionRemoveDupBtn"))
+assert_eq(A.wndPlaceActionHint:GetText(), "Mode: remove_dup")
+sent_commands = {}
+fake_time = fake_time + 0.2
+A:OnPlaceSubmit()
+assert_eq(sent_commands[1], "/s !place submit remove_dup")
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = {
+		{ strText = '[NA-PLACE] submitted {"ok":true,"id":43,"row":"s0001427","action":"remove_dup"}' },
+	},
+})
+
+-- Reset & no_target error
+sent_commands = {}
+fake_time = fake_time + 0.2
+A:OnPlaceReset()
+assert_eq(sent_commands[1], "/s !place reset")
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = { { strText = '[NA-PLACE] reset {"ok":true,"row":"s0001427"}' } },
+})
+assert_true(A.wndPlaceStatusText:GetText():find("Reset preview for s0001427") ~= nil)
+
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"no_target","msg":"Target an NPC or static object first."}' } },
+})
+assert_eq(A.wndPlaceRowText:GetText(), "Row: No target selected")
+assert_true(not A.wndPlaceSubmitBtn._enabled)
+
+-- Denied err + OnWorldEntered both re-lock Placement Mode
+A:OnChatMessage(sys_chan, {
+	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"denied","msg":"Placement access is not enabled for this account."}' } },
+})
+assert_eq(A.bPlacementAllowed, false)
+assert_true(not A.wndPlacementBtn:IsShown())
+assert_true(not A.wndPlacement:IsShown())
+
+-- World transition resets allowed gate until fresh hello
+A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })
+A:OnSlashPlace("place", "")
+assert_true(A.wndPlacement:IsShown())
+A:OnWorldEntered()
+assert_eq(A.bPlacementAllowed, false)
+assert_true(not A.wndPlacementBtn:IsShown())
+assert_true(not A.wndPlacement:IsShown())
+
+Apollo.RegisterSlashCommand = orig_reg_slash
+GameLib.GetGameTime = orig_get_game_time
+_G.Print = nil
+
 print("NexusBugReport.test.lua: all assertions passed")

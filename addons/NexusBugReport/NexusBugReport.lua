@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.6","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.7","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -24,7 +24,7 @@ require "ChatSystemLib"
 
 local NexusBugReport = {}
 
-local kAddonVersion  = "0.8.6"
+local kAddonVersion  = "0.8.7"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -35,6 +35,10 @@ local kErrorKeep     = 5
 local kMaxRecentCompleted = 5
 local kReplyWindow   = 20     -- seconds the window listens for the server's answer after the last line
 local kBugiPrefix    = "[NA-BUGI] "
+local kPlacePrefix   = "[NA-PLACE] "
+local kPlaceNoteMaxChars = 300
+local kPlaceDebounceSec  = 0.08
+local kPlaceSubmitTimeoutSec = 8.0
 local kHelloMaxAttempts = 10
 local kHelloRetrySec = 2.0
 
@@ -309,6 +313,24 @@ local function IsBugiChatLine(strLine)
 	return type(strLine) == "string" and strLine:sub(1, #kBugiPrefix) == kBugiPrefix
 end
 
+local function IsPlaceChatLine(strLine)
+	return type(strLine) == "string" and strLine:sub(1, #kPlacePrefix) == kPlacePrefix
+end
+
+local function ParsePlaceLine(strLine)
+	if not IsPlaceChatLine(strLine) then return nil end
+	local strRest = strLine:sub(#kPlacePrefix + 1)
+	local strKind, strJson = strRest:match("^(%S+)%s+(.+)$")
+	if not strKind or not strJson then
+		return nil, nil, "malformed [NA-PLACE] line"
+	end
+	local vData, strErr = JsonDecode(strJson)
+	if strErr or type(vData) ~= "table" then
+		return strKind, nil, strErr or "expected JSON object"
+	end
+	return strKind, vData, nil
+end
+
 local function ParseBugiLine(strLine)
 	if not IsBugiChatLine(strLine) then return nil end
 	local strRest = strLine:sub(#kBugiPrefix + 1)
@@ -367,7 +389,8 @@ local function ShouldSuppressChatMessage(channel, tMessage)
 	if ChatSystemLib and ChatSystemLib.ChatChannel_System and nType ~= nil and nType ~= ChatSystemLib.ChatChannel_System then
 		return false
 	end
-	return IsBugiChatLine(ExtractChatText(tMessage))
+	local strText = ExtractChatText(tMessage)
+	return IsBugiChatLine(strText) or IsPlaceChatLine(strText)
 end
 
 local function FormatStatusLabel(strCode)
@@ -405,17 +428,62 @@ local function EstimateWrappedHeight(strText, nCharsPerLine, nLineHeight, nMinHe
 	return math.max(nMinHeight or nLineHeight, nTotalLines * nLineHeight + 8)
 end
 
+local function FormatPlaceNum(n)
+	if math.abs(n) < 1e-6 then return "0" end
+	local s = string.format("%.3f", n)
+	s = s:gsub("0+$", ""):gsub("%.$", "")
+	if s == "-0" then return "0" end
+	return s
+end
+
+local function FormatPlaceNudgeCommand(fFwd, fRight, fUp)
+	return string.format("/s !place nudge %s %s %s", FormatPlaceNum(fFwd or 0), FormatPlaceNum(fRight or 0), FormatPlaceNum(fUp or 0))
+end
+
+local function ResolvePlaceSubmitAction(bFlagDup, tTarget)
+	if bFlagDup then return "remove_dup" end
+	if type(tTarget) == "table" then
+		local fDist = math.abs(tonumber(tTarget.dist) or 0)
+		local fDyaw = math.abs(tonumber(tTarget.dyaw_deg) or 0)
+		if fDist < 0.05 and fDyaw > 0 then
+			return "rotate"
+		end
+	end
+	return "move"
+end
+
+local function SanitizePlaceNote(strText)
+	local s = tostring(strText or ""):gsub("[%c]+", " "):gsub("[ \t]+", " ")
+	s = TrimText(s)
+	if Apollo and Apollo.StringLength and Apollo.StringSub and Apollo.StringLength(s) > kPlaceNoteMaxChars then
+		s = Apollo.StringSub(s, 1, kPlaceNoteMaxChars)
+	elseif #s > kPlaceNoteMaxChars then
+		s = s:sub(1, kPlaceNoteMaxChars)
+	end
+	-- Also cap UTF-8 byte length so "/s !place submit remove_dup <note>" stays within WildStar's 440-byte chat limit.
+	if #s > 380 then
+		local tPieces = SplitChunks(s, 380)
+		s = tPieces[1] or ""
+	end
+	return TrimText(s)
+end
+
 -- Exposed for tests run outside the client.
 NexusBugReport.JsonEncode = JsonEncode
 NexusBugReport.JsonDecode = JsonDecode
 NexusBugReport.SplitChunks = SplitChunks
 NexusBugReport.IsBugiChatLine = IsBugiChatLine
+NexusBugReport.IsPlaceChatLine = IsPlaceChatLine
 NexusBugReport.ParseBugiLine = ParseBugiLine
+NexusBugReport.ParsePlaceLine = ParsePlaceLine
 NexusBugReport.NewBugiAssembler = NewBugiAssembler
 NexusBugReport.ReassembleBugiLine = ReassembleBugiLine
 NexusBugReport.ShouldSuppressChatMessage = ShouldSuppressChatMessage
 NexusBugReport.FormatStatusLabel = FormatStatusLabel
 NexusBugReport.EstimateWrappedHeight = EstimateWrappedHeight
+NexusBugReport.FormatPlaceNudgeCommand = FormatPlaceNudgeCommand
+NexusBugReport.ResolvePlaceSubmitAction = ResolvePlaceSubmitAction
+NexusBugReport.SanitizePlaceNote = SanitizePlaceNote
 
 -----------------------------------------------------------------------------------------------
 -- Addon
@@ -451,6 +519,18 @@ function NexusBugReport:OnLoad()
 	self.nToastReportId = nil
 	self.bHelloAcked = false
 	self.nHelloAttempts = 0
+	self.bPlacementAllowed = false
+	self.bPlacementHelloAcked = false
+	self.nPlaceHelloAttempts = 0
+	self.timerPlaceHello = nil
+	self.timerPlaceSubmit = nil
+	self.bPlaceSlashPending = false
+	self.bPlaceSlashNotified = false
+	self.bPlaceSubmitPending = false
+	self.tPlaceTarget = nil
+	self.nPlaceStep = 0.5
+	self.bPlaceFlagDup = false
+	self.fPlaceLastCmdAt = nil
 	self.tTicketRowForms = {}
 	self.tCommentForms = {}
 	self.tQuestRowForms = {}
@@ -559,16 +639,23 @@ function NexusBugReport:OnDocumentReady()
 		self.wndToastText = self.wndToast:FindChild("ToastText")
 	end
 
+	-- Trusted Tester Placement Mode (strictly hidden unless [NA-PLACE] hello {"allowed":true})
+	self.wndPlacementBtn = self.wndMain:FindChild("PlacementModeBtn")
+	if self.wndPlacementBtn then self.wndPlacementBtn:Show(false, true) end
+	self:InitPlacementForm()
+
 	Apollo.RegisterSlashCommand("bug", "OnSlash", self)
 	Apollo.RegisterSlashCommand("bugreport", "OnSlash", self)
 	Apollo.RegisterSlashCommand("bugs", "OnSlashTickets", self)
 	Apollo.RegisterSlashCommand("tickets", "OnSlashTickets", self)
+	Apollo.RegisterSlashCommand("place", "OnSlashPlace", self)
 	Apollo.RegisterEventHandler("NexusBugReport_Toggle", "OnSlash", self)
 	Apollo.RegisterEventHandler("TargetUnitChanged", "OnTargetChanged", self)
 	Apollo.RegisterEventHandler("InterfaceMenuListHasLoaded", "OnInterfaceMenuListHasLoaded", self)
 	self:OnInterfaceMenuListHasLoaded()
 	self:EnsureChatLogHook()
 	self:ScheduleHello()
+	self:SchedulePlaceHello()
 end
 
 function NexusBugReport:OnInterfaceMenuListHasLoaded()
@@ -599,33 +686,49 @@ function NexusBugReport:ScheduleHello()
 	self.timerHello = ApolloTimer.Create(0.8, false, "TrySendHello", self)
 end
 
+function NexusBugReport:SchedulePlaceHello()
+	if self.bPlacementHelloAcked then return end
+	if self.timerPlaceHello then self.timerPlaceHello:Stop() self.timerPlaceHello = nil end
+	self.timerPlaceHello = ApolloTimer.Create(0.9, false, "TrySendPlaceHello", self)
+end
+
 function NexusBugReport:OnWorldEntered()
 	self:EnsureChatLogHook()
 	self.bHelloAcked = false
 	self.nHelloAttempts = 0
+	self:ResetPlacementSessionState()
 	self:ScheduleHello()
+	self:SchedulePlaceHello()
+end
+
+function NexusBugReport:TrySendHandshake(strAckField, strAttemptsField, strTimerField, strCallback, strCommand, fRetrySec)
+	if self[strAckField] then return end
+	local ok, unitPlayer = pcall(GameLib.GetPlayerUnit)
+	if ok and unitPlayer ~= nil then
+		if (self[strAttemptsField] or 0) >= kHelloMaxAttempts then
+			self[strTimerField] = nil
+			return
+		end
+		self[strAttemptsField] = (self[strAttemptsField] or 0) + 1
+		pcall(ChatSystemLib.Command, strCommand)
+		if self[strAttemptsField] < kHelloMaxAttempts and not self[strAckField] then
+			if self[strTimerField] then self[strTimerField]:Stop() end
+			self[strTimerField] = ApolloTimer.Create(fRetrySec or kHelloRetrySec, false, strCallback, self)
+		else
+			self[strTimerField] = nil
+		end
+	else
+		if self[strTimerField] then self[strTimerField]:Stop() end
+		self[strTimerField] = ApolloTimer.Create(1.5, false, strCallback, self)
+	end
 end
 
 function NexusBugReport:TrySendHello()
-	if self.bHelloAcked then return end
-	local ok, unitPlayer = pcall(GameLib.GetPlayerUnit)
-	if ok and unitPlayer ~= nil then
-		if self.nHelloAttempts >= kHelloMaxAttempts then
-			self.timerHello = nil
-			return
-		end
-		self.nHelloAttempts = self.nHelloAttempts + 1
-		pcall(ChatSystemLib.Command, "/s !bugi hello")
-		if self.nHelloAttempts < kHelloMaxAttempts and not self.bHelloAcked then
-			if self.timerHello then self.timerHello:Stop() end
-			self.timerHello = ApolloTimer.Create(kHelloRetrySec, false, "TrySendHello", self)
-		else
-			self.timerHello = nil
-		end
-	else
-		if self.timerHello then self.timerHello:Stop() end
-		self.timerHello = ApolloTimer.Create(1.5, false, "TrySendHello", self)
-	end
+	self:TrySendHandshake("bHelloAcked", "nHelloAttempts", "timerHello", "TrySendHello", "/s !bugi hello", kHelloRetrySec)
+end
+
+function NexusBugReport:TrySendPlaceHello()
+	self:TrySendHandshake("bPlacementHelloAcked", "nPlaceHelloAttempts", "timerPlaceHello", "TrySendPlaceHello", "/s !place hello", kHelloRetrySec)
 end
 
 -----------------------------------------------------------------------------------------------
@@ -648,6 +751,15 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 			local strKey, vData = ReassembleBugiLine(self.tBugiState, strLine)
 			if strKey ~= nil then
 				self:HandleBugiPayload(strKey, vData)
+			end
+			return
+		end
+
+		if IsPlaceChatLine(strLine) then
+			self:EnsureChatLogHook()
+			local strKind, vData = ParsePlaceLine(strLine)
+			if strKind ~= nil and vData ~= nil then
+				self:HandlePlacePayload(strKind, vData)
 			end
 			return
 		end
@@ -1077,6 +1189,7 @@ end
 function NexusBugReport:OpenWindow(strTab)
 	if self.wndMain == nil then return end
 	self:EnsureChatLogHook()
+	self:UpdatePlacementGateUI()
 	if not self.bHelloAcked then self:TrySendHello() end
 	self.wndMain:Invoke()
 	if strTab == "tickets" then
@@ -1682,6 +1795,647 @@ function NexusBugReport:StopSending()
 	if self.timerSend then self.timerSend:Stop() self.timerSend = nil end
 	if self.wndSend then self.wndSend:Enable(true) end
 	if self.wndSendReplyBtn then self.wndSendReplyBtn:Enable(true) end
+end
+
+-----------------------------------------------------------------------------------------------
+-- Trusted Tester Placement Studio (!place <-> [NA-PLACE])
+-----------------------------------------------------------------------------------------------
+
+local ktPlaceSteps = {
+	Step_0_1 = 0.1,
+	Step_0_5 = 0.5,
+	Step_2_0 = 2.0,
+}
+
+local ktPlaceAlignCmds = {
+	AlignToMeBtn     = "to_me",
+	AlignToMeFaceBtn = "to_me_face",
+	AlignMatchYawBtn = "match_facing",
+	AlignFaceMeBtn   = "face_me",
+	AlignGroundBtn   = "ground",
+}
+
+local ktPlaceNudges = {
+	NudgeFwdBtn   = {  1,  0,  0 },
+	NudgeBackBtn  = { -1,  0,  0 },
+	NudgeRightBtn = {  0,  1,  0 },
+	NudgeLeftBtn  = {  0, -1,  0 },
+	NudgeUpBtn    = {  0,  0,  1 },
+	NudgeDownBtn  = {  0,  0, -1 },
+}
+
+local ktPlaceTurns = {
+	TurnM45Btn = -45,
+	TurnM15Btn = -15,
+	TurnM5Btn  = -5,
+	TurnP5Btn  = 5,
+	TurnP15Btn = 15,
+	TurnP45Btn = 45,
+	Turn180Btn = 180,
+}
+
+local ktPlaceEditBtnNames = {
+	"AlignToMeBtn", "AlignToMeFaceBtn", "AlignMatchYawBtn", "AlignFaceMeBtn", "AlignGroundBtn",
+	"NudgeFwdBtn", "NudgeBackBtn", "NudgeLeftBtn", "NudgeRightBtn", "NudgeUpBtn", "NudgeDownBtn",
+	"TurnM45Btn", "TurnM15Btn", "TurnM5Btn", "TurnP5Btn", "TurnP15Btn", "TurnP45Btn", "Turn180Btn",
+	"PlaceResetBtn",
+}
+
+local ktPlaceStatusColors = {
+	ok   = "ff8ce99a",
+	warn = "ffffb347",
+	err  = "ffff6a6a",
+	info = "UI_TextHoloBodyHighlight",
+}
+
+local function FormatPlaceYaw(fYaw)
+	local y = tonumber(fYaw)
+	if y == nil then return "Yaw: -" end
+	local fDeg = (y * 180.0) / math.pi
+	return string.format("Yaw: %.1f° (%.4f rad)", fDeg, y)
+end
+
+local function FormatPlaceWorldZone(nWorld, nZone)
+	local strWorld = (type(nWorld) == "number" and nWorld > 0) and tostring(nWorld) or "-"
+	local strZone = (type(nZone) == "number" and nZone > 0) and tostring(nZone) or "-"
+	return "World " .. strWorld .. " / Zone " .. strZone
+end
+
+function NexusBugReport:InitPlacementForm()
+	self.wndPlacement = self.xmlDoc and Apollo.LoadForm(self.xmlDoc, "PlacementForm", nil, self) or nil
+	if not self.wndPlacement then return end
+	self.wndPlacement:Show(false, true)
+
+	self.wndPlaceRowText = self.wndPlacement:FindChild("PlaceRowText")
+	self.wndPlaceWorldText = self.wndPlacement:FindChild("PlaceWorldText")
+	self.wndPlaceCreatureText = self.wndPlacement:FindChild("PlaceCreatureText")
+	self.wndPlaceCoordsText = self.wndPlacement:FindChild("PlaceCoordsText")
+	self.wndPlaceYawText = self.wndPlacement:FindChild("PlaceYawText")
+	self.wndPlaceDeltaText = self.wndPlacement:FindChild("PlaceDeltaText")
+	self.wndPlaceStatusText = self.wndPlacement:FindChild("PlaceStatusText")
+	self.wndPlaceSelectBtn = self.wndPlacement:FindChild("PlaceSelectBtn")
+	self.wndPlaceNote = self.wndPlacement:FindChild("PlaceNoteInput")
+	self.wndPlaceActionHint = self.wndPlacement:FindChild("PlaceActionHint")
+	self.wndPlaceResetBtn = self.wndPlacement:FindChild("PlaceResetBtn")
+	self.wndPlaceSubmitBtn = self.wndPlacement:FindChild("PlaceSubmitBtn")
+	self.wndActionMoveRotate = self.wndPlacement:FindChild("ActionMoveRotateBtn")
+	self.wndActionRemoveDup = self.wndPlacement:FindChild("ActionRemoveDupBtn")
+	self.tPlaceStepBtns = {
+		Step_0_1 = self.wndPlacement:FindChild("Step_0_1"),
+		Step_0_5 = self.wndPlacement:FindChild("Step_0_5"),
+		Step_2_0 = self.wndPlacement:FindChild("Step_2_0"),
+	}
+	self.tPlaceEditBtns = {}
+	for _, strName in ipairs(ktPlaceEditBtnNames) do
+		self.tPlaceEditBtns[#self.tPlaceEditBtns + 1] = self.wndPlacement:FindChild(strName)
+	end
+	if self.wndPlaceNote then
+		self.wndPlaceNote:SetMaxTextLength(kPlaceNoteMaxChars)
+	end
+	self:UpdatePlacementGateUI()
+	self:RefreshPlacementReadout()
+	self:RefreshPlacementControls()
+end
+
+function NexusBugReport:PrintPlaceNotice(strMsg)
+	if type(Print) == "function" then
+		pcall(Print, tostring(strMsg or ""))
+	end
+end
+
+function NexusBugReport:ResetPlacementSessionState()
+	self.bPlacementAllowed = false
+	self.bPlacementHelloAcked = false
+	self.nPlaceHelloAttempts = 0
+	self.bPlaceSlashPending = false
+	self.bPlaceSlashNotified = false
+	self.bPlaceSubmitPending = false
+	self.tPlaceTarget = nil
+	self.fPlaceLastCmdAt = nil
+	if self.timerPlaceHello then self.timerPlaceHello:Stop() self.timerPlaceHello = nil end
+	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() self.timerPlaceSubmit = nil end
+	self:UpdatePlacementGateUI()
+	self:RefreshPlacementReadout()
+	self:RefreshPlacementControls()
+	self:ShowPlacementStatus("", "info")
+end
+
+function NexusBugReport:UpdatePlacementGateUI()
+	local bAllowed = (self.bPlacementAllowed == true)
+	if self.wndPlacementBtn then
+		self.wndPlacementBtn:Show(bAllowed)
+	end
+	if not bAllowed and self.wndPlacement then
+		self.wndPlacement:Show(false)
+	end
+end
+
+function NexusBugReport:CanEditPlacementTarget()
+	return self.bPlacementAllowed == true
+		and type(self.tPlaceTarget) == "table"
+		and self.tPlaceTarget.editable == true
+end
+
+function NexusBugReport:CheckPlaceDebounce()
+	local fNow = nil
+	if GameLib and GameLib.GetGameTime then
+		local ok, v = pcall(GameLib.GetGameTime)
+		if ok and type(v) == "number" then fNow = v end
+	end
+	if fNow == nil then return true end
+	local fLast = self.fPlaceLastCmdAt
+	if fLast ~= nil then
+		local fDelta = fNow - fLast
+		if fDelta >= 0 and fDelta < kPlaceDebounceSec then
+			return false
+		end
+	end
+	self.fPlaceLastCmdAt = fNow
+	return true
+end
+
+function NexusBugReport:ShowPlacementStatus(strText, strTone)
+	if not self.wndPlaceStatusText then return end
+	self.wndPlaceStatusText:SetText(strText or "")
+	local strColor = ktPlaceStatusColors[strTone] or ktPlaceStatusColors.info
+	self.wndPlaceStatusText:SetTextColor(ApolloColor.new(strColor))
+end
+
+function NexusBugReport:RefreshPlacementReadout()
+	if not self.wndPlacement then return end
+	local t = self.tPlaceTarget
+	if type(t) ~= "table" then
+		if self.wndPlaceRowText then
+			self.wndPlaceRowText:SetText("Row: No target selected")
+			self.wndPlaceRowText:SetTextColor(ApolloColor.new("UI_TextHoloBody"))
+		end
+		if self.wndPlaceWorldText then self.wndPlaceWorldText:SetText("World - / Zone -") end
+		if self.wndPlaceCreatureText then self.wndPlaceCreatureText:SetText("NPC: Target an NPC and click Select Target") end
+		if self.wndPlaceCoordsText then self.wndPlaceCoordsText:SetText("X: -   Y: -   Z: -") end
+		if self.wndPlaceYawText then self.wndPlaceYawText:SetText("Yaw: -") end
+		if self.wndPlaceDeltaText then self.wndPlaceDeltaText:SetText("Delta: dDist - | dY - | dYaw -") end
+		if self.wndPlaceActionHint then self.wndPlaceActionHint:SetText("Mode: -") end
+		return
+	end
+
+	if self.wndPlaceWorldText then
+		self.wndPlaceWorldText:SetText(FormatPlaceWorldZone(t.world, t.zone))
+	end
+	if self.wndPlaceCreatureText then
+		local strCid = (t.creature ~= nil) and tostring(t.creature) or "?"
+		self.wndPlaceCreatureText:SetText(string.format("NPC: %s (#%s)", tostring(t.name or "Unknown"), strCid))
+	end
+	if self.wndPlaceCoordsText then
+		self.wndPlaceCoordsText:SetText(string.format("X: %.3f   Y: %.3f   Z: %.3f", tonumber(t.x) or 0, tonumber(t.y) or 0, tonumber(t.z) or 0))
+	end
+	if self.wndPlaceYawText then
+		self.wndPlaceYawText:SetText(FormatPlaceYaw(t.yaw))
+	end
+
+	if t.script_spawn then
+		if self.wndPlaceRowText then
+			self.wndPlaceRowText:SetText("Row: Script spawn (read-only)")
+			self.wndPlaceRowText:SetTextColor(ApolloColor.new("ffffb347"))
+		end
+		if self.wndPlaceDeltaText then
+			self.wndPlaceDeltaText:SetText("Delta: Read-only script spawn (Report in Bug Tab)")
+		end
+		if self.wndPlaceActionHint then
+			self.wndPlaceActionHint:SetText("Read-only")
+		end
+	else
+		if self.wndPlaceRowText then
+			self.wndPlaceRowText:SetText("Row: " .. tostring(t.row or "?"))
+			self.wndPlaceRowText:SetTextColor(ApolloColor.new("ff2fe0d4"))
+		end
+		if self.wndPlaceDeltaText then
+			self.wndPlaceDeltaText:SetText(string.format(
+				"Delta: dDist %.3f m | dY %+.3f m | dYaw %+.1f°",
+				tonumber(t.dist) or 0,
+				tonumber(t.dy) or 0,
+				tonumber(t.dyaw_deg) or 0
+			))
+		end
+		if self.wndPlaceActionHint then
+			self.wndPlaceActionHint:SetText("Mode: " .. ResolvePlaceSubmitAction(self.bPlaceFlagDup, t))
+		end
+	end
+end
+
+function NexusBugReport:RefreshPlacementControls()
+	if not self.wndPlacement then return end
+	local bCanEdit = self:CanEditPlacementTarget()
+	for _, wndBtn in ipairs(self.tPlaceEditBtns or {}) do
+		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanEdit) end
+	end
+	if self.wndPlaceSubmitBtn and self.wndPlaceSubmitBtn.Enable then
+		self.wndPlaceSubmitBtn:Enable(bCanEdit and not self.bPlaceSubmitPending)
+	end
+	if self.wndPlaceNote and self.wndPlaceNote.Enable then
+		self.wndPlaceNote:Enable(bCanEdit)
+	end
+	if self.wndActionMoveRotate and self.wndActionMoveRotate.SetCheck then
+		self.wndActionMoveRotate:SetCheck(not self.bPlaceFlagDup)
+	end
+	if self.wndActionRemoveDup and self.wndActionRemoveDup.SetCheck then
+		self.wndActionRemoveDup:SetCheck(self.bPlaceFlagDup == true)
+	end
+	for strName, fVal in pairs(ktPlaceSteps) do
+		local wndStep = self.tPlaceStepBtns and self.tPlaceStepBtns[strName] or nil
+		if wndStep and wndStep.SetCheck then
+			wndStep:SetCheck(math.abs((self.nPlaceStep or 0.5) - fVal) < 1e-6)
+		end
+	end
+	if self.wndPlaceActionHint then
+		if bCanEdit then
+			self.wndPlaceActionHint:SetText("Mode: " .. ResolvePlaceSubmitAction(self.bPlaceFlagDup, self.tPlaceTarget))
+		elseif type(self.tPlaceTarget) == "table" and self.tPlaceTarget.script_spawn then
+			self.wndPlaceActionHint:SetText("Read-only")
+		else
+			self.wndPlaceActionHint:SetText("Mode: -")
+		end
+	end
+end
+
+function NexusBugReport:OpenPlacementWindow()
+	if not self.bPlacementAllowed or not self.wndPlacement then return end
+	self:EnsureChatLogHook()
+	self:UpdatePlacementGateUI()
+	self:RefreshPlacementReadout()
+	self:RefreshPlacementControls()
+	self.wndPlacement:Invoke()
+	if self.wndPlacement.ToFront then self.wndPlacement:ToFront() end
+end
+
+function NexusBugReport:ClosePlacementWindow()
+	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
+		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
+	end
+	if self.wndPlacement then self.wndPlacement:Show(false) end
+end
+
+function NexusBugReport:TogglePlacementWindow()
+	if not self.bPlacementAllowed or not self.wndPlacement then return end
+	if self.wndPlacement:IsShown() then
+		self:ClosePlacementWindow()
+	else
+		self:OpenPlacementWindow()
+	end
+end
+
+function NexusBugReport:OnPlacementModeBtn()
+	if not self.bPlacementAllowed then
+		self:UpdatePlacementGateUI()
+		return
+	end
+	self:TogglePlacementWindow()
+end
+
+function NexusBugReport:OnPlaceClose()
+	self:ClosePlacementWindow()
+end
+
+function NexusBugReport:OnPlacementClosed()
+	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
+		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
+	end
+end
+
+function NexusBugReport:OnSlashPlace(_, strArgs)
+	local strArg = TrimText(strArgs or ""):lower()
+	if not self.bPlacementAllowed then
+		self.bPlaceSlashPending = true
+		if self.bPlacementHelloAcked then
+			self.bPlaceSlashNotified = true
+			self:PrintPlaceNotice("Placement Studio is restricted to trusted placement testers. Re-checking access...")
+		else
+			self.bPlaceSlashNotified = false
+			self:PrintPlaceNotice("Checking Placement Studio access...")
+		end
+		self.bPlacementHelloAcked = false
+		self.nPlaceHelloAttempts = 0
+		self:TrySendPlaceHello()
+		return
+	end
+	if strArg == "hello" or strArg == "check" then
+		self.bPlaceSlashPending = true
+		self.bPlaceSlashNotified = false
+		self.bPlacementHelloAcked = false
+		self.nPlaceHelloAttempts = 0
+		self:TrySendPlaceHello()
+		return
+	end
+	self:TogglePlacementWindow()
+end
+
+function NexusBugReport:SendPlaceCommand(strCmd)
+	if not self.bPlacementAllowed then return false end
+	if not self:CheckPlaceDebounce() then return false end
+	pcall(ChatSystemLib.Command, strCmd)
+	return true
+end
+
+function NexusBugReport:OnPlaceSelect()
+	pcall(function()
+		if not self.bPlacementAllowed then return end
+		if self:SendPlaceCommand("/s !place select") then
+			self:ShowPlacementStatus("Selecting current target...", "info")
+		end
+	end)
+end
+
+function NexusBugReport:OnPlaceAlign(wndHandler)
+	pcall(function()
+		if not self:CanEditPlacementTarget() then return end
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		local strSub = ktPlaceAlignCmds[strName]
+		if strSub then
+			self:SendPlaceCommand("/s !place " .. strSub)
+		end
+	end)
+end
+
+function NexusBugReport:OnPlaceStep(wndHandler)
+	pcall(function()
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		local fStep = ktPlaceSteps[strName]
+		if fStep then
+			self.nPlaceStep = fStep
+			self:RefreshPlacementControls()
+		end
+	end)
+end
+
+function NexusBugReport:OnPlaceNudge(wndHandler)
+	pcall(function()
+		if not self:CanEditPlacementTarget() then return end
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		local tDir = ktPlaceNudges[strName]
+		if not tDir then return end
+		local fStep = self.nPlaceStep or 0.5
+		local strCmd = FormatPlaceNudgeCommand(tDir[1] * fStep, tDir[2] * fStep, tDir[3] * fStep)
+		self:SendPlaceCommand(strCmd)
+	end)
+end
+
+function NexusBugReport:OnPlaceTurn(wndHandler)
+	pcall(function()
+		if not self:CanEditPlacementTarget() then return end
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		local nDeg = ktPlaceTurns[strName]
+		if not nDeg then return end
+		self:SendPlaceCommand(string.format("/s !place turn %d", nDeg))
+	end)
+end
+
+function NexusBugReport:OnPlaceAction(wndHandler)
+	pcall(function()
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		self.bPlaceFlagDup = (strName == "ActionRemoveDupBtn")
+		self:RefreshPlacementControls()
+	end)
+end
+
+function NexusBugReport:OnPlaceNoteReturn()
+	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
+		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
+	end
+end
+
+function NexusBugReport:OnPlaceReset()
+	pcall(function()
+		if not self:CanEditPlacementTarget() then return end
+		if self:SendPlaceCommand("/s !place reset") then
+			self:ShowPlacementStatus("Resetting preview...", "info")
+		end
+	end)
+end
+
+function NexusBugReport:OnPlaceSubmitTimeout()
+	if self.bPlaceSubmitPending then
+		self.bPlaceSubmitPending = false
+		self.timerPlaceSubmit = nil
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus("No response from server yet. Check target and try again.", "warn")
+	end
+end
+
+function NexusBugReport:OnPlaceSubmit()
+	pcall(function()
+		if not self:CanEditPlacementTarget() then return end
+		if self.bPlaceSubmitPending then return end
+		if not self:CheckPlaceDebounce() then return end
+
+		local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, self.tPlaceTarget)
+		local strNote = SanitizePlaceNote(self.wndPlaceNote and self.wndPlaceNote:GetText() or "")
+		local strCmd = strNote ~= ""
+			and string.format("/s !place submit %s %s", strAction, strNote)
+			or string.format("/s !place submit %s", strAction)
+
+		self.bPlaceSubmitPending = true
+		if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() end
+		self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+		if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
+			pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
+		end
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus("Submitting proposal (" .. strAction .. ")...", "info")
+		pcall(ChatSystemLib.Command, strCmd)
+	end)
+end
+
+function NexusBugReport:ClearPlaceSubmitPending()
+	self.bPlaceSubmitPending = false
+	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() self.timerPlaceSubmit = nil end
+end
+
+function NexusBugReport:HandlePlacePayload(strKind, vData)
+	if type(vData) ~= "table" then return end
+
+	if strKind == "hello" then
+		self.bPlacementHelloAcked = true
+		if self.timerPlaceHello then self.timerPlaceHello:Stop() self.timerPlaceHello = nil end
+		local bAllowed = (vData.allowed == true)
+		self.bPlacementAllowed = bAllowed
+		if not bAllowed then
+			self.tPlaceTarget = nil
+			self:ClearPlaceSubmitPending()
+		end
+		self:UpdatePlacementGateUI()
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		if self.bPlaceSlashPending then
+			local bWasNotified = self.bPlaceSlashNotified
+			self.bPlaceSlashPending = false
+			self.bPlaceSlashNotified = false
+			if bAllowed then
+				self:OpenPlacementWindow()
+			elseif not bWasNotified then
+				self:PrintPlaceNotice("Placement Studio is only available to trusted placement testers.")
+			end
+		end
+		return
+	end
+
+	if strKind == "select" then
+		self:ClearPlaceSubmitPending()
+		if vData.ok == true then
+			local strRow = vData.row or (vData.row_id and string.format("s%07d", tonumber(vData.row_id) or 0)) or "?"
+			local fX = tonumber(vData.x) or 0
+			local fY = tonumber(vData.y) or 0
+			local fZ = tonumber(vData.z) or 0
+			local fYaw = tonumber(vData.yaw) or 0
+			self.tPlaceTarget = {
+				editable = true,
+				script_spawn = false,
+				row = strRow,
+				row_id = tonumber(vData.row_id),
+				creature = tonumber(vData.creature),
+				name = tostring(vData.name or "Unknown"),
+				world = tonumber(vData.world),
+				zone = tonumber(vData.zone),
+				x = fX,
+				y = fY,
+				z = fZ,
+				yaw = fYaw,
+				ox = tonumber(vData.ox) or fX,
+				oy = tonumber(vData.oy) or fY,
+				oz = tonumber(vData.oz) or fZ,
+				oyaw = tonumber(vData.oyaw) or fYaw,
+				dx = 0,
+				dy = 0,
+				dz = 0,
+				dist = 0,
+				dyaw_deg = 0,
+			}
+			self:RefreshPlacementReadout()
+			self:RefreshPlacementControls()
+			self:ShowPlacementStatus(string.format("Selected %s (%s).", strRow, self.tPlaceTarget.name), "ok")
+		elseif vData.reason == "script_spawn" then
+			self.tPlaceTarget = {
+				editable = false,
+				script_spawn = true,
+				reason = "script_spawn",
+				row = "Script spawn (read-only)",
+				row_id = nil,
+				creature = tonumber(vData.creature),
+				name = tostring(vData.name or "Unknown"),
+				world = tonumber(vData.world),
+				zone = tonumber(vData.zone),
+				x = tonumber(vData.x) or 0,
+				y = tonumber(vData.y) or 0,
+				z = tonumber(vData.z) or 0,
+				yaw = tonumber(vData.yaw) or 0,
+				dx = 0,
+				dy = 0,
+				dz = 0,
+				dist = 0,
+				dyaw_deg = 0,
+			}
+			self:RefreshPlacementReadout()
+			self:RefreshPlacementControls()
+			self:ShowPlacementStatus("Script spawn (read-only) — Report in Bug Tab.", "warn")
+		else
+			self.tPlaceTarget = nil
+			self:RefreshPlacementReadout()
+			self:RefreshPlacementControls()
+			self:ShowPlacementStatus(tostring(vData.msg or vData.reason or "Target cannot be edited."), "err")
+		end
+		return
+	end
+
+	if strKind == "state" then
+		if vData.ok == false then
+			self:ShowPlacementStatus(tostring(vData.msg or "Preview update failed."), "err")
+			return
+		end
+		local t = self.tPlaceTarget
+		if type(t) ~= "table" then
+			t = {
+				editable = true,
+				script_spawn = false,
+				row = tostring(vData.row or "?"),
+				name = "Selected Spawn",
+			}
+			self.tPlaceTarget = t
+		end
+		if vData.row ~= nil then t.row = tostring(vData.row) end
+		if vData.x ~= nil then t.x = tonumber(vData.x) or t.x end
+		if vData.y ~= nil then t.y = tonumber(vData.y) or t.y end
+		if vData.z ~= nil then t.z = tonumber(vData.z) or t.z end
+		if vData.yaw ~= nil then t.yaw = tonumber(vData.yaw) or t.yaw end
+		t.dx = tonumber(vData.dx) or 0
+		t.dy = tonumber(vData.dy) or 0
+		t.dz = tonumber(vData.dz) or 0
+		t.dist = tonumber(vData.dist) or 0
+		t.dyaw_deg = tonumber(vData.dyaw_deg) or 0
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus(string.format("Preview: dDist %.3f m, dYaw %+.1f°", t.dist, t.dyaw_deg), "info")
+		return
+	end
+
+	if strKind == "reset" then
+		self:ClearPlaceSubmitPending()
+		if vData.ok == false then
+			self:RefreshPlacementControls()
+			self:ShowPlacementStatus(tostring(vData.msg or "Reset failed."), "err")
+			return
+		end
+		local t = self.tPlaceTarget
+		if type(t) == "table" then
+			if t.ox ~= nil then t.x = t.ox end
+			if t.oy ~= nil then t.y = t.oy end
+			if t.oz ~= nil then t.z = t.oz end
+			if t.oyaw ~= nil then t.yaw = t.oyaw end
+			t.dx = 0
+			t.dy = 0
+			t.dz = 0
+			t.dist = 0
+			t.dyaw_deg = 0
+		end
+		local strRow = tostring(vData.row or (t and t.row) or "target")
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus("Reset preview for " .. strRow .. ".", "ok")
+		return
+	end
+
+	if strKind == "submitted" then
+		self:ClearPlaceSubmitPending()
+		if vData.ok == false then
+			self:RefreshPlacementControls()
+			self:ShowPlacementStatus(tostring(vData.msg or "Submit failed."), "err")
+			return
+		end
+		if self.wndPlaceNote then self.wndPlaceNote:SetText("") end
+		self:RefreshPlacementControls()
+		local strId = tostring(vData.id or "?")
+		local strRow = tostring(vData.row or (self.tPlaceTarget and self.tPlaceTarget.row) or "?")
+		local strAction = tostring(vData.action or "")
+		local strMsg = strAction ~= ""
+			and string.format("Submitted proposal #%s for %s (%s)", strId, strRow, strAction)
+			or string.format("Submitted proposal #%s for %s", strId, strRow)
+		self:ShowPlacementStatus(strMsg, "ok")
+		return
+	end
+
+	if strKind == "err" then
+		self:ClearPlaceSubmitPending()
+		local strCode = tostring(vData.code or "")
+		local strMsg = tostring(vData.msg or "Placement command failed.")
+		if strCode == "denied" then
+			self:ResetPlacementSessionState()
+			self.bPlacementHelloAcked = true
+			self:PrintPlaceNotice(strMsg)
+			return
+		elseif strCode == "no_target" then
+			self.tPlaceTarget = nil
+			self:RefreshPlacementReadout()
+		end
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus(strMsg, "err")
+	end
 end
 
 local NexusBugReportInst = NexusBugReport:new()

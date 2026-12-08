@@ -101,6 +101,9 @@
             <Event Name="ButtonCheck" Function="OnTabMyTickets"/>
         </Control>
         <Control Class="Window" LAnchorPoint="0" LAnchorOffset="368" TAnchorPoint="0" TAnchorOffset="75" RAnchorPoint="0" RAnchorOffset="393" BAnchorPoint="0" BAnchorOffset="95" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="" TextColor="ff101216" BGColor="ffffb347" Sprite="WhiteFill" Picture="1" Name="UnreadBadge" IgnoreMouse="1" DT_CENTER="1" DT_VCENTER="1" Visible="0" NewControlDepth="6"/>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="1" LAnchorOffset="-185" TAnchorPoint="0" TAnchorOffset="70" RAnchorPoint="1" RAnchorOffset="-45" BAnchorPoint="0" BAnchorOffset="100" DT_VCENTER="1" DT_CENTER="1" Name="PlacementModeBtn" Text="Placement Studio" NormalTextColor="ff2fe0d4" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled" BGColor="ffffffff" TextColor="ffffffff" NewControlDepth="4" Visible="0">
+            <Event Name="ButtonSignal" Function="OnPlacementModeBtn"/>
+        </Control>
     </Form>
 
     <Form Name="QuestOptionForm" Class="Window" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="1" RAnchorOffset="-18" BAnchorPoint="0" BAnchorOffset="26" Template="Default" Border="0">
@@ -133,6 +136,123 @@
         </Control>
         <Control Class="Button" Base="CRB_Basekit:kitBtn_Close" ButtonType="PushButton" LAnchorPoint="1" LAnchorOffset="-32" TAnchorPoint="0" TAnchorOffset="8" RAnchorPoint="1" RAnchorOffset="-8" BAnchorPoint="0" BAnchorOffset="32" Name="ToastDismissBtn">
             <Event Name="ButtonSignal" Function="OnToastDismiss"/>
+        </Control>
+    </Form>
+
+    <Form Name="PlacementForm" Class="Window" LAnchorPoint="1" LAnchorOffset="-460" TAnchorPoint=".5" TAnchorOffset="-241" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint=".5" BAnchorOffset="241" RelativeToClient="1" Template="CRB_NormalFramedThin" Moveable="1" Border="1" Sprite="BlackFill" Picture="1" BGOpacity=".94" BGColor="ff0d151e" TextColor="ffffffff" Overlapped="1" Escapable="1" InterruptControl="1" Visible="0" NewWindowDepth="2">
+        <Event Name="WindowClosed" Function="OnPlacementClosed"/>
+        <!-- Header & Target Strip -->
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="14" TAnchorPoint="0" TAnchorOffset="10" RAnchorPoint="0" RAnchorOffset="254" BAnchorPoint="0" BAnchorOffset="36" RelativeToClient="1" Font="CRB_InterfaceMedium_B" Text="Placement Studio (Trusted)" TextColor="ffffd166" Name="PlaceTitle" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="260" TAnchorPoint="0" TAnchorOffset="10" RAnchorPoint="0" RAnchorOffset="394" BAnchorPoint="0" BAnchorOffset="36" DT_VCENTER="1" DT_CENTER="1" Name="PlaceSelectBtn" Text="Select Target" NormalTextColor="ff2fe0d4" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceSelect"/>
+        </Control>
+        <Control Class="Button" Base="CRB_Basekit:kitBtn_Close" Font="Thick" ButtonType="PushButton" LAnchorPoint="1" LAnchorOffset="-40" TAnchorPoint="0" TAnchorOffset="8" RAnchorPoint="1" RAnchorOffset="-10" BAnchorPoint="0" BAnchorOffset="38" Name="PlaceCloseBtn" NewControlDepth="5">
+            <Event Name="ButtonSignal" Function="OnPlaceClose"/>
+        </Control>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="41" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="42" RelativeToClient="1" Sprite="WhiteFill" Picture="1" BGColor="332fe0d4" Name="PlaceHeaderDivider" IgnoreMouse="1"/>
+
+        <!-- Live Readout Block -->
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="46" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="148" RelativeToClient="1" Sprite="BlackFill" Picture="1" BGOpacity=".65" BGColor="ff070c12" Border="1" Name="PlaceReadoutBg" IgnoreMouse="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="20" TAnchorPoint="0" TAnchorOffset="50" RAnchorPoint="0" RAnchorOffset="230" BAnchorPoint="0" BAnchorOffset="68" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Row: No target selected" TextColor="ff2fe0d4" Name="PlaceRowText" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="234" TAnchorPoint="0" TAnchorOffset="50" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint="0" BAnchorOffset="68" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="World - / Zone -" TextColor="UI_TextHoloBody" Name="PlaceWorldText" IgnoreMouse="1" DT_VCENTER="1" DT_RIGHT="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="20" TAnchorPoint="0" TAnchorOffset="69" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint="0" BAnchorOffset="87" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="NPC: Target an NPC and click Select Target" TextColor="UI_TextHoloTitle" Name="PlaceCreatureText" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="20" TAnchorPoint="0" TAnchorOffset="88" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint="0" BAnchorOffset="106" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="X: -   Y: -   Z: -" TextColor="UI_TextHoloBody" Name="PlaceCoordsText" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="20" TAnchorPoint="0" TAnchorOffset="107" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint="0" BAnchorOffset="125" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="Yaw: -" TextColor="UI_TextHoloBody" Name="PlaceYawText" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="20" TAnchorPoint="0" TAnchorOffset="126" RAnchorPoint="1" RAnchorOffset="-20" BAnchorPoint="0" BAnchorOffset="144" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="Delta: dDist - | dY - | dYaw -" TextColor="UI_TextHoloBodyHighlight" Name="PlaceDeltaText" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="14" TAnchorPoint="0" TAnchorOffset="151" RAnchorPoint="1" RAnchorOffset="-14" BAnchorPoint="0" BAnchorOffset="181" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="" TextColor="UI_TextHoloBodyHighlight" Name="PlaceStatusText" IgnoreMouse="1" DT_VCENTER="1" DT_WORDBREAK="1"/>
+
+        <!-- Quick Align Row -->
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="184" RAnchorPoint="0" RAnchorOffset="76" BAnchorPoint="0" BAnchorOffset="212" DT_VCENTER="1" DT_CENTER="1" Name="AlignToMeBtn" Text="To Me" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceAlign"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="80" TAnchorPoint="0" TAnchorOffset="184" RAnchorPoint="0" RAnchorOffset="190" BAnchorPoint="0" BAnchorOffset="212" DT_VCENTER="1" DT_CENTER="1" Name="AlignToMeFaceBtn" Text="To Me + Face" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceAlign"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="194" TAnchorPoint="0" TAnchorOffset="184" RAnchorPoint="0" RAnchorOffset="280" BAnchorPoint="0" BAnchorOffset="212" DT_VCENTER="1" DT_CENTER="1" Name="AlignMatchYawBtn" Text="Match Yaw" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceAlign"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="284" TAnchorPoint="0" TAnchorOffset="184" RAnchorPoint="0" RAnchorOffset="360" BAnchorPoint="0" BAnchorOffset="212" DT_VCENTER="1" DT_CENTER="1" Name="AlignFaceMeBtn" Text="Face Me" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceAlign"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="364" TAnchorPoint="0" TAnchorOffset="184" RAnchorPoint="0" RAnchorOffset="428" BAnchorPoint="0" BAnchorOffset="212" DT_VCENTER="1" DT_CENTER="1" Name="AlignGroundBtn" Text="Ground" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceAlign"/>
+        </Control>
+
+        <!-- Nudge Pad + Step Toggle -->
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="220" RAnchorPoint="0" RAnchorOffset="72" BAnchorPoint="0" BAnchorOffset="246" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Step:" TextColor="UI_TextHoloTitle" Name="PlaceNudgeLabel" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceStep" LAnchorPoint="0" LAnchorOffset="76" TAnchorPoint="0" TAnchorOffset="220" RAnchorPoint="0" RAnchorOffset="144" BAnchorPoint="0" BAnchorOffset="246" DT_VCENTER="1" DT_CENTER="1" Name="Step_0_1" Text="0.1m" Checked="0" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonCheck" Function="OnPlaceStep"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceStep" LAnchorPoint="0" LAnchorOffset="148" TAnchorPoint="0" TAnchorOffset="220" RAnchorPoint="0" RAnchorOffset="216" BAnchorPoint="0" BAnchorOffset="246" DT_VCENTER="1" DT_CENTER="1" Name="Step_0_5" Text="0.5m" Checked="1" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonCheck" Function="OnPlaceStep"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceStep" LAnchorPoint="0" LAnchorOffset="220" TAnchorPoint="0" TAnchorOffset="220" RAnchorPoint="0" RAnchorOffset="288" BAnchorPoint="0" BAnchorOffset="246" DT_VCENTER="1" DT_CENTER="1" Name="Step_2_0" Text="2.0m" Checked="0" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonCheck" Function="OnPlaceStep"/>
+        </Control>
+
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="100" TAnchorPoint="0" TAnchorOffset="250" RAnchorPoint="0" RAnchorOffset="180" BAnchorPoint="0" BAnchorOffset="277" DT_VCENTER="1" DT_CENTER="1" Name="NudgeFwdBtn" Text="Fwd" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceNudge"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="100" TAnchorPoint="0" TAnchorOffset="281" RAnchorPoint="0" RAnchorOffset="180" BAnchorPoint="0" BAnchorOffset="308" DT_VCENTER="1" DT_CENTER="1" Name="NudgeBackBtn" Text="Back" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceNudge"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="265" RAnchorPoint="0" RAnchorOffset="94" BAnchorPoint="0" BAnchorOffset="292" DT_VCENTER="1" DT_CENTER="1" Name="NudgeLeftBtn" Text="Left" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceNudge"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="186" TAnchorPoint="0" TAnchorOffset="265" RAnchorPoint="0" RAnchorOffset="268" BAnchorPoint="0" BAnchorOffset="292" DT_VCENTER="1" DT_CENTER="1" Name="NudgeRightBtn" Text="Right" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceNudge"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="316" TAnchorPoint="0" TAnchorOffset="250" RAnchorPoint="0" RAnchorOffset="428" BAnchorPoint="0" BAnchorOffset="277" DT_VCENTER="1" DT_CENTER="1" Name="NudgeUpBtn" Text="Up" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceNudge"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="316" TAnchorPoint="0" TAnchorOffset="281" RAnchorPoint="0" RAnchorOffset="428" BAnchorPoint="0" BAnchorOffset="308" DT_VCENTER="1" DT_CENTER="1" Name="NudgeDownBtn" Text="Down" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceNudge"/>
+        </Control>
+
+        <!-- Rotate Row -->
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="64" BAnchorPoint="0" BAnchorOffset="344" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Yaw:" TextColor="UI_TextHoloTitle" Name="PlaceRotateLabel" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="68" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="116" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="TurnM45Btn" Text="-45°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="120" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="168" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="TurnM15Btn" Text="-15°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="172" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="220" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="TurnM5Btn" Text="-5°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="224" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="272" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="TurnP5Btn" Text="+5°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="276" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="324" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="TurnP15Btn" Text="+15°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="328" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="376" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="TurnP45Btn" Text="+45°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="380" TAnchorPoint="0" TAnchorOffset="316" RAnchorPoint="0" RAnchorOffset="428" BAnchorPoint="0" BAnchorOffset="344" DT_VCENTER="1" DT_CENTER="1" Name="Turn180Btn" Text="180°" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonSignal" Function="OnPlaceTurn"/>
+        </Control>
+
+        <!-- Submit Bar -->
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="68" BAnchorPoint="0" BAnchorOffset="380" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Action:" TextColor="UI_TextHoloTitle" Name="PlaceActionLabel" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceAction" LAnchorPoint="0" LAnchorOffset="72" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="246" BAnchorPoint="0" BAnchorOffset="380" DT_VCENTER="1" DT_CENTER="1" Name="ActionMoveRotateBtn" Text="Move / Rotate" Checked="1" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonCheck" Function="OnPlaceAction"/>
+        </Control>
+        <Control Class="Button" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceAction" LAnchorPoint="0" LAnchorOffset="252" TAnchorPoint="0" TAnchorOffset="352" RAnchorPoint="0" RAnchorOffset="428" BAnchorPoint="0" BAnchorOffset="380" DT_VCENTER="1" DT_CENTER="1" Name="ActionRemoveDupBtn" Text="Flag Duplicate" Checked="0" NormalTextColor="UI_BtnTextHoloNormal" PressedTextColor="UI_BtnTextHoloPressed" FlybyTextColor="UI_BtnTextHoloFlyby" PressedFlybyTextColor="UI_BtnTextHoloPressedFlyby" DisabledTextColor="UI_BtnTextHoloDisabled">
+            <Event Name="ButtonCheck" Function="OnPlaceAction"/>
+        </Control>
+
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="386" RAnchorPoint="0" RAnchorOffset="68" BAnchorPoint="0" BAnchorOffset="414" RelativeToClient="1" Font="CRB_InterfaceSmall_B" Text="Note:" TextColor="UI_TextHoloTitle" Name="PlaceNoteLabel" IgnoreMouse="1" DT_VCENTER="1"/>
+        <Control Class="EditBox" Name="PlaceNoteInput" ReadOnly="0" MultiLine="0" Template="Holo_InputBox" VScroll="0" LAnchorPoint="0" LAnchorOffset="72" TAnchorPoint="0" TAnchorOffset="386" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="414" BGColor="ff000000" TextColor="UI_TextHoloBody" Border="1" UseTemplateBG="1" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="" DT_VCENTER="1" WantReturn="0" TabStop="1" NoSelectOnFocus="1">
+            <Event Name="EditBoxReturn" Function="OnPlaceNoteReturn"/>
+        </Control>
+
+        <Control Class="Button" Base="CRB_Basekit:kitBtn_Metal_LargeBlue" Font="CRB_Button" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="422" RAnchorPoint="0" RAnchorOffset="148" BAnchorPoint="0" BAnchorOffset="470" DT_VCENTER="1" DT_CENTER="1" Name="PlaceResetBtn" RelativeToClient="1" Text="Reset" NormalTextColor="UI_BtnTextBlueNormal" PressedTextColor="UI_BtnTextBluePressed" FlybyTextColor="UI_BtnTextBlueFlyby" PressedFlybyTextColor="UI_BtnTextBluePressedFlyby" DisabledTextColor="UI_BtnTextBlueDisabled" NewControlDepth="5">
+            <Event Name="ButtonSignal" Function="OnPlaceReset"/>
+        </Control>
+        <Control Class="Window" LAnchorPoint="0" LAnchorOffset="154" TAnchorPoint="0" TAnchorOffset="426" RAnchorPoint="0" RAnchorOffset="250" BAnchorPoint="0" BAnchorOffset="466" RelativeToClient="1" Font="CRB_InterfaceSmall" Text="Mode: move" TextColor="UI_TextHoloBody" Name="PlaceActionHint" IgnoreMouse="1" DT_CENTER="1" DT_VCENTER="1"/>
+        <Control Class="Button" Base="CRB_Basekit:kitBtn_Metal_LargeGreen" Font="CRB_Button" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="256" TAnchorPoint="0" TAnchorOffset="422" RAnchorPoint="1" RAnchorOffset="-12" BAnchorPoint="0" BAnchorOffset="470" DT_VCENTER="1" DT_CENTER="1" Name="PlaceSubmitBtn" RelativeToClient="1" Text="Submit Fix" NormalTextColor="UI_BtnTextGreenNormal" PressedTextColor="UI_BtnTextGreenPressed" FlybyTextColor="UI_BtnTextGreenFlyby" PressedFlybyTextColor="UI_BtnTextGreenPressedFlyby" DisabledTextColor="UI_BtnTextGreenDisabled" NewControlDepth="5">
+            <Event Name="ButtonSignal" Function="OnPlaceSubmit"/>
         </Control>
     </Form>
 </Forms>
