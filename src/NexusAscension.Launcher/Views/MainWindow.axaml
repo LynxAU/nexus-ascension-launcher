@@ -654,8 +654,8 @@
                                 Margin="10,0,10,0" VerticalAlignment="Center"
                                 IsVisible="{Binding IsLoggedIn}"
                                 IsEnabled="{Binding !AttachingScreenshot}"
-                                Command="{Binding AttachLatestScreenshotCommand}"
-                                ToolTip.Tip="Attach your newest WildStar screenshot to your latest open /bugreport ticket">
+                                Command="{Binding OpenScreenshotPickerCommand}"
+                                ToolTip.Tip="Choose WildStar screenshots and attach them to one of your /bugreport tickets">
                             <TextBlock Text="{Binding AttachScreenshotLabel}" FontSize="11" FontWeight="SemiBold" LetterSpacing="1.2"/>
                         </Button>
 

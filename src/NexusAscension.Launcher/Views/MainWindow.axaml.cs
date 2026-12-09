@@ -31,6 +31,7 @@ public partial class MainWindow : Window
         DataContext = vm;
         vm.RequestLoginDialog += ShowLoginDialog;
         vm.RequestSettingsDialog += ShowSettingsDialog;
+        vm.RequestScreenshotPicker += ShowScreenshotPicker;
         vm.Confirm = ConfirmAsync;
         _gameTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _gameTimer.Tick += (_, _) => vm.RefreshGameState();
@@ -108,6 +109,20 @@ public partial class MainWindow : Window
         });
         dialog = new LoginDialog { DataContext = loginVm };
         await dialog.ShowDialog(this);
+    }
+
+    async void ShowScreenshotPicker(ScreenshotPickerViewModel picker)
+    {
+        var vm = (MainViewModel)DataContext!;
+        vm.SetScreenshotPickerOpen(true);
+        try
+        {
+            await new ScreenshotPickerDialog { DataContext = picker }.ShowDialog(this);
+        }
+        finally
+        {
+            vm.SetScreenshotPickerOpen(false);
+        }
     }
 
     async void ShowSettingsDialog()

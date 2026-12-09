@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<Addon Author="Nexus Ascension" APIVersion="16" Name="NexusUIFixes" Description="Guards for stock-addon errors the final client ships with">
+    <Script Name="NexusUIFixes.lua"/>
+</Addon>

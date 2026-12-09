@@ -1,0 +1,167 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:NexusAscension.Launcher.ViewModels"
+        x:Class="NexusAscension.Launcher.Views.ScreenshotPickerDialog"
+        x:DataType="vm:ScreenshotPickerViewModel"
+        Icon="/Assets/icon.png"
+        Title="Attach screenshots — Nexus Ascension"
+        Width="860" Height="660" CanResize="False"
+        WindowDecorations="None"
+        WindowStartupLocation="CenterOwner"
+        Background="#070D15">
+
+    <Border BorderBrush="#1C3440" BorderThickness="1">
+        <Panel>
+            <Border>
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Offset="0" Color="#070D15"/>
+                        <GradientStop Offset="1" Color="#04070B"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <Ellipse Width="620" Height="380" HorizontalAlignment="Right" VerticalAlignment="Top"
+                     Margin="0,-220,-160,0" IsHitTestVisible="False">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Offset="0" Color="#262FE0D4"/>
+                        <GradientStop Offset="1" Color="#002FE0D4"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+
+            <Border Height="44" VerticalAlignment="Top" Background="Transparent" PointerPressed="OnDragPressed"/>
+            <Button Theme="{StaticResource NxCaptionButton}" Classes="close" ToolTip.Tip="Close"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0" Click="OnCloseClick">
+                <Path Data="{StaticResource NxIconClose}" Width="12" Height="12" Stretch="Uniform"
+                      Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.6"/>
+            </Button>
+
+            <Grid Margin="32,24,32,22" RowDefinitions="Auto,Auto,*,Auto,Auto">
+                <!-- Heading -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12">
+                    <Image Source="/Assets/Brand/sigil.webp" Width="34" Height="34"/>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Classes="overline" Text="BUG REPORT"/>
+                        <TextBlock Text="Attach screenshots" FontSize="19" FontWeight="SemiBold"
+                                   Foreground="{StaticResource NxTextBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Ticket choice -->
+                <Grid Grid.Row="1" Margin="0,18,0,12" ColumnDefinitions="Auto,*,Auto">
+                    <TextBlock Grid.Column="0" Text="Ticket" VerticalAlignment="Center" Margin="0,0,12,0"
+                               FontSize="12" Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                    <ComboBox Grid.Column="1" Classes="nx" HorizontalAlignment="Stretch"
+                              ItemsSource="{Binding Tickets}" SelectedItem="{Binding SelectedTicket}"
+                              IsEnabled="{Binding CanEdit}"
+                              PlaceholderText="No recent bug reports">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BugTicketOption">
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="2" Theme="{StaticResource NxGlassButton}" Margin="10,0,0,0" Height="34"
+                            Command="{Binding RefreshCommand}" IsEnabled="{Binding CanEdit}"
+                            ToolTip.Tip="Reload your tickets and the Screenshots folder">
+                        <TextBlock Text="REFRESH" FontSize="11" FontWeight="SemiBold" LetterSpacing="1.2"/>
+                    </Button>
+                </Grid>
+
+                <!-- Screenshot grid -->
+                <Border Grid.Row="2" Classes="glass" Padding="8">
+                    <Panel>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding Screenshots}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ScreenshotPickerItem">
+                                        <Button Margin="5" Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                                Command="{Binding $parent[Window].((vm:ScreenshotPickerViewModel)DataContext).ToggleCommand}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip.Tip="{Binding File.Path}">
+                                            <Border Width="176" CornerRadius="10" BorderThickness="2" Padding="4"
+                                                    Background="#990B1520"
+                                                    BorderBrush="{Binding IsSelected, Converter={x:Static vm:PickerBrushes.SelectionBorder}}">
+                                                <StackPanel Spacing="4">
+                                                    <Panel Height="96">
+                                                        <Border CornerRadius="6" ClipToBounds="True" Background="#04070B">
+                                                            <Panel>
+                                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                                                <TextBlock Text="Loading…" IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNull}}"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                           FontSize="11" Foreground="{StaticResource NxTextMutedBrush}"/>
+                                                            </Panel>
+                                                        </Border>
+                                                        <CheckBox IsChecked="{Binding IsSelected}" IsHitTestVisible="False"
+                                                                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,2,0,0"/>
+                                                    </Panel>
+                                                    <TextBlock Text="{Binding FileName}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{StaticResource NxTextBrush}"/>
+                                                    <TextBlock FontSize="10.5" Foreground="{StaticResource NxTextMutedBrush}">
+                                                        <Run Text="{Binding TakenText}"/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding SizeText}"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock Text="No screenshots to show. Take one in-game with PrintScreen, or use Browse… to pick files."
+                                   IsVisible="{Binding !HasScreenshots}" TextWrapping="Wrap" MaxWidth="420"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                                   FontSize="12.5" Foreground="{StaticResource NxTextMutedBrush}"/>
+                    </Panel>
+                </Border>
+
+                <!-- Selection, status and progress -->
+                <StackPanel Grid.Row="3" Margin="0,12,0,0" Spacing="6">
+                    <TextBlock Text="{Binding SelectionText}" FontSize="12"
+                               Foreground="{Binding OverLimit, Converter={x:Static vm:PickerBrushes.Warning}}"/>
+                    <TextBlock Text="{Binding StatusText}" FontSize="12" TextWrapping="Wrap"
+                               IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               Foreground="{Binding StatusIsError, Converter={x:Static vm:PickerBrushes.Warning}}"/>
+                    <StackPanel Spacing="4" IsVisible="{Binding Uploading}">
+                        <ProgressBar Theme="{StaticResource NxProgressBar}" Minimum="0" Maximum="100" Value="{Binding UploadProgress}"/>
+                        <TextBlock Text="{Binding UploadProgressText}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Actions -->
+                <Grid Grid.Row="4" Margin="0,14,0,0" ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                    <Button Grid.Column="0" Theme="{StaticResource NxGlassButton}" Height="38" Padding="14,0"
+                            Click="OnBrowseClick" IsEnabled="{Binding CanEdit}"
+                            ToolTip.Tip="Pick screenshots from any folder">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Path Data="{StaticResource NxIconFolder}" Width="14" Height="14" Stretch="Uniform"
+                                  Fill="{Binding $parent[Button].Foreground}" VerticalAlignment="Center"/>
+                            <TextBlock Text="BROWSE…" FontSize="11" FontWeight="SemiBold" LetterSpacing="1.2" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="38" Padding="14,0" Margin="8,0,0,0"
+                            Command="{Binding SelectNoneCommand}" IsEnabled="{Binding CanEdit}">
+                        <TextBlock Text="SELECT NONE" FontSize="11" FontWeight="SemiBold" LetterSpacing="1.2"/>
+                    </Button>
+                    <Button Grid.Column="3" Theme="{StaticResource NxGlassButton}" Height="38" Padding="18,0" Margin="0,0,8,0"
+                            Click="OnCloseClick">
+                        <TextBlock Text="CANCEL" FontSize="11" FontWeight="SemiBold" LetterSpacing="1.2"/>
+                    </Button>
+                    <Button Grid.Column="4" Theme="{StaticResource NxPlayButton}" Width="170" Height="42"
+                            Command="{Binding AttachCommand}" IsEnabled="{Binding CanAttachSelection}">
+                        <TextBlock Text="{Binding AttachLabel}" FontSize="13" FontWeight="Black" LetterSpacing="2"
+                                   Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Button>
+                </Grid>
+            </Grid>
+        </Panel>
+    </Border>
+</Window>

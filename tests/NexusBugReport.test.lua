@@ -1597,6 +1597,109 @@ do
 	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true}]])
 end
 
+-- My Proposals reads server statuses, and staging keeps the edit server-side.
+do
+	local function placeChat(payload)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. payload } } })
+	end
+	local function placeClick(fn, wnd)
+		A.fPlaceLastCmdAt = nil
+		fn(A, wnd)
+	end
+	assert_true(not A.wndPlaceMineBtn:IsShown(), "older realms do not show review or staging buttons")
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true}]])
+	assert_true(A.wndPlaceMineBtn:IsShown())
+	placeClick(A.OnPlaceMine)
+	assert_eq(sent_commands[#sent_commands], "/s !place mine")
+	placeChat([[mine {"before":"0","n":2,"next":"11"}]])
+	placeChat([[mine_item {"id":"9007199254740993","action":"move","world":22,"status":"pending","reviewer_note":""}]])
+	placeChat([[mine_item {"id":"11","batch":"10","action":"rotate","world":22,"status":"applied","reviewer_note":"Looks good now"}]])
+	assert_eq(#A.tPlaceMineWindows, 2)
+	assert_eq(A.tPlaceMineWindows[2]:FindChild("PlaceMineRowStatus"):GetText(), "Applied")
+	assert_true(A.tPlaceMineWindows[2]._tooltip:find("Looks good now", 1, true) ~= nil)
+	placeClick(A.OnPlaceMineRow, A.tPlaceMineWindows[2])
+	assert_true(not A.wndPlaceMine:FindChild("PlaceMineWithdraw")._enabled)
+	local nBefore = #sent_commands
+	placeClick(A.OnPlaceMineWithdraw)
+	assert_eq(#sent_commands, nBefore, "an applied proposal cannot be withdrawn")
+	placeClick(A.OnPlaceMineRow, A.tPlaceMineWindows[1])
+	assert_true(A.wndPlaceMine:FindChild("PlaceMineWithdraw")._enabled)
+	placeClick(A.OnPlaceMineWithdraw)
+	assert_eq(sent_commands[#sent_commands], "/s !place withdraw 9007199254740993", "keep a bigint ID exact")
+	placeChat([[withdrawn {"id":"9007199254740993"}]])
+	assert_eq(#A.tPlaceMineWindows, 1)
+	placeClick(A.OnPlaceMineOlder)
+	assert_eq(sent_commands[#sent_commands], "/s !place mine 11")
+	placeChat([[mine {"before":"11","n":1}]])
+	placeChat([[mine_item {"id":"10","action":"move","world":22,"status":"approved","reviewer_note":"Approved on retest"}]])
+	assert_eq(A.tPlaceMineWindows[1]:FindChild("PlaceMineRowStatus"):GetText(), "Approved")
+	placeClick(A.OnPlaceMineRefresh)
+	assert_eq(sent_commands[#sent_commands], "/s !place mine 11", "refresh the page already open")
+	local verify = A.wndPlaceMineVerify
+	local fixed = verify:FindChild("PlaceMineConfirmFixed")
+	local unfixed = verify:FindChild("PlaceMineUnfixed")
+	assert_true(not verify:IsShown(), "legacy realms keep retest controls hidden")
+	placeChat([[hello {"allowed":true,"proposals":true,"script_spawns":true,"verify":true}]])
+	placeClick(A.OnPlaceMine)
+	placeChat([[mine {"before":"0","n":2}]])
+	placeChat([[mine_item {"id":"10","action":"move","world":22,"status":"approved"}]])
+	placeChat([[mine_item {"id":"9007199254740993","action":"rotate","world":22,"status":"applied"}]])
+	placeClick(A.OnPlaceMineRow, A.tPlaceMineWindows[1])
+	assert_true(not verify:IsShown(), "an approved proposal is still waiting for rollout")
+	nBefore = #sent_commands
+	placeClick(A.OnPlaceMineVerify, fixed)
+	assert_eq(#sent_commands, nBefore)
+	placeClick(A.OnPlaceMineRow, A.tPlaceMineWindows[2])
+	assert_eq(A.tPlaceMineWindows[2]:FindChild("PlaceMineRowStatus"):GetText(), "Awaiting retest")
+	assert_true(verify:IsShown())
+	assert_true(fixed._enabled and unfixed._enabled)
+	assert_true(not A.wndPlaceMine:FindChild("PlaceMineWithdraw"):IsShown())
+	A.wndPlaceVerifyNote:SetText("  Clear\npath now  ")
+	placeClick(A.OnPlaceMineVerify, fixed)
+	assert_eq(sent_commands[#sent_commands], "/s !place verify 9007199254740993 fixed Clear path now")
+	assert_true(not fixed._enabled and not unfixed._enabled)
+	placeChat([[verified {"id":"10","verification_status":"fixed"}]])
+	assert_true(A.bPlaceSubmitPending, "ignore an acknowledgement for another proposal")
+	placeChat([[verified {"id":"9007199254740993","verification_status":"fixed","verification_note":"Clear path now"}]])
+	assert_eq(A.tPlaceMineWindows[2]:FindChild("PlaceMineRowStatus"):GetText(), "Confirmed fixed")
+	assert_true(A.tPlaceMineWindows[2]._tooltip:find("Tester: Clear path now", 1, true) ~= nil)
+	assert_eq(A.wndPlaceVerifyNote:GetText(), "")
+	placeClick(A.OnPlaceMineVerify, unfixed)
+	assert_eq(sent_commands[#sent_commands], "/s !place verify 9007199254740993 unfixed")
+	placeChat([[err {"code":"verify_unavailable","msg":"Refresh My Proposals."}]])
+	assert_true(unfixed._enabled)
+	assert_eq(A.wndPlaceMineStatus:GetText(), "Refresh My Proposals.")
+	placeClick(A.OnPlaceMineVerify, unfixed)
+	placeChat([[verified {"id":"9007199254740993","verification_status":"unfixed","verification_note":""}]])
+	assert_eq(A.tPlaceMineWindows[2]:FindChild("PlaceMineRowStatus"):GetText(), "Unfixed")
+
+	local refresh = A.timerPlaceMine
+	A:ClosePlaceMine()
+	assert_true(refresh.stopped)
+
+	placeChat([[select {"ok":true,"row":"s0000010","creature":20,"moving":"none","posture":0}]])
+	placeChat([[state {"ok":true,"row":"s0000010","x":8,"dist":2,"dyaw_deg":0,"moved":true,"posture":0}]])
+	A.wndPlaceNote:SetText("Next to steps")
+	placeClick(A.OnPlaceSubmit, A.wndPlaceStageBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place stage move Next to steps")
+	placeChat([[staged {"n":1}]])
+	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (1)")
+	assert_eq(A.tPlaceTarget, nil, "staging releases the selection")
+	placeClick(A.OnPlaceQueue)
+	placeChat([[batch {"n":1,"max":25,"items":[{"row":"s0000010","action":"move","creature":20}]}]])
+	assert_eq(A.wndPlaceSuggestions:FindChild("SuggestionsTitle"):GetText(), "Staged Edits")
+	local wndRemove = A.tPlaceSuggestionRows[1]:FindChild("PlaceStageRemove")
+	assert_true(wndRemove:IsShown())
+	placeClick(A.OnPlaceStageRemove, wndRemove)
+	assert_eq(sent_commands[#sent_commands], "/s !place batch remove 1")
+	placeChat([[batch {"n":1,"max":25,"items":[{"row":"s0000011","action":"move","creature":20}]}]])
+	placeClick(A.OnPlaceBatchAction, A.wndPlaceSuggestions:FindChild("PlaceBatchSubmit"))
+	assert_eq(sent_commands[#sent_commands], "/s !place batch submit")
+	placeChat([[batch_submitted {"ok":true,"batch":12,"ids":[12]}]])
+	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (0)")
+	assert_eq(A.wndPlaceStatusText:GetText(), "Submitted batch #12.")
+end
+
 -- Denied err + OnWorldEntered both re-lock Placement Mode
 A:OnChatMessage(sys_chan, {
 	arMessageSegments = { { strText = '[NA-PLACE] err {"code":"denied","msg":"Placement access is not enabled for this account."}' } },
@@ -1747,6 +1850,232 @@ do
 	A:HandleBugiPayload("retest", {ok = false, err = "not_found"})
 	assert_true(A.wndRetestSection:IsShown())
 	assert_true(A.wndConfirmedFixed._enabled)
+end
+
+-- 13. Placement Studio Scale, 3D Prop Tilt, and Looping Emotes
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+
+	-- XML structural checks for Scale, Tilt, BottomSection, Tabs, Emotes
+	find_control_tag("PlaceScaleRow")
+	find_control_tag("PlaceScaleValue")
+	find_control_tag("ScaleResetBtn")
+	find_control_tag("PlaceTiltRow")
+	find_control_tag("PlaceTiltControls")
+	find_control_tag("PlaceTiltNotice")
+	find_control_tag("PlaceTiltValue")
+	find_control_tag("TiltStepBtn")
+	find_control_tag("TiltLevelBtn")
+	find_control_tag("PlaceBottomSection")
+	find_control_tag("PlacePostureTabs")
+	find_control_tag("PlaceEmoteFilters")
+	find_control_tag("PlaceEmoteClearBtn")
+	assert_true(xml_src:find('<Form%s+Name="PlaceEmoteOption"') ~= nil, "missing PlaceEmoteOption form")
+
+	-- Pure helpers: scale clamp, tilt wrap, 3D support check, submit action resolution
+	assert_eq(A.FormatPlaceScaleCommand(1.5), "/s !place scale 1.5")
+	assert_eq(A.FormatPlaceScaleCommand(0.01), "/s !place scale 0.1")
+	assert_eq(A.FormatPlaceScaleCommand(12.5), "/s !place scale 10")
+	assert_eq(A.FormatPlaceTiltCommand(15, -15), "/s !place tilt 15 -15")
+	assert_eq(A.FormatPlaceTiltCommand(195, -195), "/s !place tilt -165 165")
+	assert_eq(A.FormatPlaceTiltCommand(360, -360), "/s !place tilt 0 0")
+	assert_true(A.TargetSupports3DTilt({ supports_3d = true }))
+	assert_true(not A.TargetSupports3DTilt({ supports_3d = false }))
+	assert_true(A.TargetSupports3DTilt({ yaw_only = false }))
+	assert_true(not A.TargetSupports3DTilt({ yaw_only = true }))
+	assert_true(not A.TargetSupports3DTilt({ supports_3d = false, yaw_only = false }))
+
+	assert_eq(A.ResolvePlaceSubmitAction(false, {
+		dist = 0, dyaw_deg = 0, moved = false, oldScale = 1.0, scale = 1.5,
+	}), "scale")
+	assert_eq(A.ResolvePlaceSubmitAction(false, {
+		dist = 0, dyaw_deg = 0, moved = false, oldScale = 1.0, scale = 1.5, oldEmote = 0, emote = 74, oldPosture = 0, posture = 7,
+	}), "scale", "scale takes precedence over posture when both changed cleanly")
+	assert_eq(A.ResolvePlaceSubmitAction(false, {
+		dist = 0, dyaw_deg = 0, moved = false, oldPitch = 0, pitch = 0.26, oldRoll = 0, roll = 0,
+	}), "rotate", "tilt-only change resolves to rotate")
+	assert_eq(A.ResolvePlaceSubmitAction(false, {
+		dist = 0, dyaw_deg = 0, moved = false, oldEmote = 0, emote = 74, oldPosture = 7, posture = 7,
+	}), "posture", "emote-only change resolves to posture")
+	assert_eq(A.ResolvePlaceSubmitAction(false, {
+		dist = 0.8, dyaw_deg = 0, moved = true, oldScale = 1.0, scale = 1.5,
+	}), "move", "translated + scaled target submits move")
+
+	-- Older realm without scale/tilt/emotes keeps new rows & emote tabs hidden
+	A:ResetPlacementSessionState()
+	placeChat([[hello {"allowed":true,"views":true,"postures":true}]])
+	assert_true(not A.wndPlaceScaleRow:IsShown(), "older realm hides Scale row")
+	assert_true(not A.wndPlaceTiltRow:IsShown(), "older realm hides Tilt row")
+	assert_eq(A.wndPlaceBottomSection._offsets[2], 352)
+	assert_eq(A.wndPlacement._offsets[4], 275)
+	placeChat([[select {"ok":true,"row":"s0000500","creature":500,"moving":"none","posture":0}]])
+	click(A.OnPlacePostureMenu)
+	assert_true(A.wndPlacePosturesTitle:IsShown())
+	assert_true(not A.wndPlacePostureTabs:IsShown())
+	assert_eq(#A.tPlacePostureOptions, 11)
+	A:ClosePlacePostures()
+
+	-- Modern realm advertises all capabilities alongside proposals
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true}]])
+	assert_true(A.wndPlaceScaleRow:IsShown())
+	assert_true(A.wndPlaceTiltRow:IsShown())
+	assert_eq(A.wndPlaceBottomSection._offsets[2], 416)
+	assert_eq(A.wndPlacement._offsets[4], 307)
+	assert_true(not A.wndPlaceTiltControls:IsShown(), "tilt controls hidden with no target selected")
+	assert_true(A.wndPlaceTiltNotice:IsShown())
+
+	-- Upright ground NPC (supports_3d=false / yaw_only=true): Scale & Emotes enabled, Tilt hidden + notice shown
+	sent_commands = {}
+	placeChat([[select {"ok":true,"row":"s0000600","row_id":600,"creature":11063,"unit_kind":0,"supports_3d":false,"name":"Guard","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":1.0,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
+	assert_true(A.tPlaceScaleBtns.ScaleP25Btn._enabled)
+	assert_true(not A.wndPlaceScaleResetBtn._enabled, "ScaleResetBtn disabled at 1.0x")
+	assert_true(not A.wndPlaceTiltControls:IsShown(), "ground NPC hides pitch/roll controls")
+	assert_true(A.wndPlaceTiltNotice:IsShown())
+	assert_eq(A.wndPlaceTiltNotice:GetText(), "Yaw only (ground NPC)")
+	assert_true(not A.tPlaceTiltBtns.TiltPitchPBtn._enabled)
+
+	-- Scale steppers + server reply + submit scale + stage scale
+	click(A.OnPlaceScale, A.tPlaceScaleBtns.ScaleP25Btn)
+	assert_eq(sent_commands[#sent_commands], "/s !place scale 1.25")
+	placeChat([[scale {"ok":true,"row":"s0000600","unit":1,"scale":1.25,"old":1.0}]])
+	assert_eq(A.wndPlaceScaleValue:GetText(), "1.25x")
+	assert_true(A.wndPlaceDeltaText:GetText():find("1.25x", 1, true) ~= nil)
+	assert_true(A.wndPlaceScaleResetBtn._enabled)
+	assert_true(not A.wndActionRemoveDup._enabled, "Flag Duplicate disabled when scaled")
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Scale")
+	click(A.OnPlaceSubmit)
+	assert_eq(sent_commands[#sent_commands], "/s !place submit scale")
+	placeChat([[submitted {"ok":true,"id":701,"row":"s0000600","action":"scale"}]])
+
+	-- Stage scale edit and verify Codex My Proposals / Staged Edits stay intact
+	placeChat([[select {"ok":true,"row":"s0000601","row_id":601,"creature":11063,"unit_kind":0,"supports_3d":false,"name":"Guard","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":1.0,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0,"pending":[{"id":801,"action":"scale","status":"pending","scale":1.75,"emote":74,"note":"Bigger salute"}]}]])
+	click(A.OnPlaceScale, A.tPlaceScaleBtns.ScaleM10Btn)
+	assert_eq(sent_commands[#sent_commands], "/s !place scale 0.9")
+	placeChat([[scale {"ok":true,"row":"s0000601","unit":2,"scale":0.9,"old":1.0}]])
+	click(A.OnPlaceSubmit, A.wndPlaceStageBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place stage scale")
+	placeChat([[staged {"n":1}]])
+	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (1)")
+
+	-- Also check pending item detail renders scale/emote info in Suggestions
+	placeChat([[select {"ok":true,"row":"s0000601","row_id":601,"creature":11063,"unit_kind":0,"supports_3d":false,"name":"Guard","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":1.0,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0,"pending":[{"id":801,"action":"scale","status":"pending","scale":1.75,"emote":74,"note":"Bigger"}]}]])
+	click(A.OnPlaceSuggestions)
+	assert_true(A.tPlaceSuggestionRows[1]:FindChild("SuggestionDetail"):GetText():find("1.75x", 1, true) ~= nil)
+	assert_true(A.tPlaceSuggestionRows[1]._tooltip:find("Scale: 1.75x", 1, true) ~= nil)
+	assert_true(A.tPlaceSuggestionRows[1]._tooltip:find("Emote: Salute (#74)", 1, true) ~= nil)
+	A:ClosePlaceSuggestions()
+
+	-- Looping Emote workflow: switch to Emotes tab, filter category, pick Salute (#74), clear back to Stand, reset
+	assert_eq(A.wndPlacePostureBtn:GetText(), "Posture / Emote")
+	click(A.OnPlacePostureMenu)
+	assert_true(A.wndPlacePostures:IsShown())
+	assert_true(A.wndPlacePostureTabs:IsShown())
+	assert_eq(A.strPlacePostureTab, "postures")
+	click(A.OnPlacePostureTab, A.wndPlaceEmotesTabBtn)
+	assert_eq(A.strPlacePostureTab, "emotes")
+	assert_true(A.wndPlaceEmoteFilters:IsShown())
+	assert_true(A.wndPlaceEmoteClearBtn:IsShown())
+	assert_true(not A.wndPlaceEmoteClearBtn._enabled)
+	assert_eq(#A.tPlaceEmoteOptions, 50)
+	click(A.OnPlaceEmoteCategory, A.wndPlaceEmoteFilters:FindChild("EmoteCatSocial"))
+	assert_eq(#A.tPlaceEmoteOptions, 12)
+	local wndSalute = nil
+	for _, wnd in ipairs(A.tPlaceEmoteOptions) do
+		if wnd:GetData() == 74 then wndSalute = wnd end
+	end
+	assert_true(wndSalute ~= nil, "Social category includes Salute (#74)")
+	click(A.OnPlaceEmotePick, wndSalute)
+	assert_eq(sent_commands[#sent_commands], "/s !place emote 74")
+	placeChat([[emote {"ok":true,"row":"s0000601","unit":2,"posture":7,"emote":74,"label":"Salute","old_emote":0}]])
+	assert_eq(A.tPlaceTarget.emote, 74)
+	assert_eq(A.tPlaceTarget.posture, 7)
+	assert_eq(A.wndPlacePostureBtn:GetText(), "Emote edited")
+	assert_true(A.wndPlaceDeltaText:GetText():find("Emote: Salute", 1, true) ~= nil)
+	assert_true(not A.wndActionRemoveDup._enabled, "Flag Duplicate disabled when emote changed")
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Posture")
+
+	-- Reopening Posture menu while emote active opens Emotes tab with Clear enabled
+	click(A.OnPlacePostureMenu)
+	assert_eq(A.strPlacePostureTab, "emotes")
+	assert_true(A.wndPlaceEmoteClearBtn._enabled)
+	click(A.OnPlaceEmoteClear)
+	assert_eq(sent_commands[#sent_commands], "/s !place emote 0")
+	placeChat([[emote {"ok":true,"row":"s0000601","unit":2,"posture":0,"emote":0,"label":"Stand","old_emote":0}]])
+	assert_eq(A.tPlaceTarget.emote, 0)
+	assert_true(A.wndActionRemoveDup._enabled)
+
+	-- Prop (supports_3d=true) unlocks pitch/roll controls, TiltStepBtn cycling, tilt-only rotate submit, Level & Reset
+	placeChat([[select {"ok":true,"row":"s0000700","row_id":700,"creature":72051,"unit_kind":10,"supports_3d":true,"name":"Crate","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
+	assert_true(A.wndPlaceTiltControls:IsShown(), "prop shows pitch/roll controls")
+	assert_true(not A.wndPlaceTiltNotice:IsShown())
+	assert_true(A.tPlaceTiltBtns.TiltPitchPBtn._enabled)
+	assert_true(not A.wndPlaceTiltLevelBtn._enabled, "Level disabled when P0 R0")
+	click(A.OnPlaceTiltStep)
+	assert_eq(A.nPlaceTiltStep, 45)
+	assert_eq(A.wndPlaceTiltStepBtn:GetText(), "45°")
+	assert_eq(A.tPlaceTiltBtns.TiltPitchPBtn:GetText(), "P+45°")
+	click(A.OnPlaceTiltStep)
+	assert_eq(A.nPlaceTiltStep, 5)
+	click(A.OnPlaceTiltStep)
+	assert_eq(A.nPlaceTiltStep, 15)
+	click(A.OnPlaceTilt, A.tPlaceTiltBtns.TiltPitchPBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place tilt 15 0")
+	placeChat([[tilt {"ok":true,"row":"s0000700","unit":3,"pitch":0.2618,"roll":0,"pitch_deg":15,"roll_deg":0,"supports_3d":true}]])
+	assert_eq(A.wndPlaceTiltValue:GetText(), "P15° R0°")
+	assert_true(A.wndPlaceTiltLevelBtn._enabled)
+	assert_true(not A.wndActionRemoveDup._enabled, "Flag Duplicate disabled when tilted")
+	assert_eq(A.wndPlaceActionHint:GetText(), "Mode: rotate")
+	click(A.OnPlaceTilt, A.tPlaceTiltBtns.TiltRollMBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place tilt 15 -15")
+	placeChat([[tilt {"ok":true,"row":"s0000700","unit":3,"pitch":0.2618,"roll":-0.2618,"pitch_deg":15,"roll_deg":-15,"supports_3d":true}]])
+	assert_eq(A.wndPlaceTiltValue:GetText(), "P15° R-15°")
+	local nBeforeScaleReset = #sent_commands
+	click(A.OnPlaceScaleReset)
+	assert_eq(#sent_commands, nBeforeScaleReset, "ScaleReset disabled at 1.0x")
+	click(A.OnPlaceTiltLevel)
+	assert_eq(sent_commands[#sent_commands], "/s !place tilt 0 0")
+	placeChat([[tilt {"ok":true,"row":"s0000700","unit":3,"pitch":0,"roll":0,"pitch_deg":0,"roll_deg":0,"supports_3d":true}]])
+	assert_true(not A.wndPlaceTiltLevelBtn._enabled)
+	assert_true(A.wndActionRemoveDup._enabled)
+
+	-- Scale + ResetBtn + Reset restores original scale/tilt/emote
+	click(A.OnPlaceScale, A.tPlaceScaleBtns.ScaleP50Btn)
+	assert_eq(sent_commands[#sent_commands], "/s !place scale 1.5")
+	placeChat([[scale {"ok":true,"row":"s0000700","unit":3,"scale":1.5,"old":1.0}]])
+	click(A.OnPlaceScaleReset)
+	assert_eq(sent_commands[#sent_commands], "/s !place scale 1")
+	placeChat([[scale {"ok":true,"row":"s0000700","unit":3,"scale":1.0,"old":1.0}]])
+	assert_eq(A.wndPlaceScaleValue:GetText(), "1.00x")
+	click(A.OnPlaceScale, A.tPlaceScaleBtns.ScaleP50Btn)
+	placeChat([[scale {"ok":true,"row":"s0000700","unit":3,"scale":1.5,"old":1.0}]])
+	click(A.OnPlaceTilt, A.tPlaceTiltBtns.TiltPitchMBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place tilt -15 0")
+	placeChat([[tilt {"ok":true,"row":"s0000700","unit":3,"pitch":-0.2618,"roll":0,"pitch_deg":-15,"roll_deg":0,"supports_3d":true}]])
+	click(A.OnPlaceReset)
+	assert_eq(sent_commands[#sent_commands], "/s !place reset")
+	placeChat([[reset {"ok":true,"row":"s0000700","posture":0,"scale":1,"pitch":0,"roll":0,"emote":0}]])
+	assert_eq(A.wndPlaceScaleValue:GetText(), "1.00x")
+	assert_eq(A.wndPlaceTiltValue:GetText(), "P0° R0°")
+	assert_true(A.wndActionRemoveDup._enabled)
+
+	-- Switching from an active emote back to a standalone posture clears t.emote
+	placeChat([[select {"ok":true,"row":"s0000701","row_id":701,"creature":11063,"yaw_only":true,"name":"Guard2","moving":"none","posture":0,"emote":0,"scale":1.0,"pitch":0,"roll":0}]])
+	assert_true(not A.wndPlaceTiltControls:IsShown(), "yaw_only=true hides tilt controls")
+	placeChat([[emote {"ok":true,"row":"s0000701","unit":4,"posture":7,"emote":74,"label":"Salute","old_emote":0}]])
+	assert_eq(A.tPlaceTarget.emote, 74)
+	click(A.OnPlacePostureMenu)
+	click(A.OnPlacePostureTab, A.wndPlacePosturesTabBtn)
+	click(A.OnPlacePosturePick, A.tPlacePostureOptions[2]) -- Sit (posture 1)
+	assert_eq(sent_commands[#sent_commands], "/s !place posture 1")
+	placeChat([[posture {"ok":true,"row":"s0000701","unit":4,"posture":1,"label":"Sit","old":0}]])
+	assert_eq(A.tPlaceTarget.posture, 1)
+	assert_eq(A.tPlaceTarget.emote, 0, "standalone posture clears active emote")
 end
 
 Apollo.RegisterSlashCommand = orig_reg_slash

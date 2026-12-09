@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.13","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.14","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -25,7 +25,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.13"
+local kAddonVersion  = "0.8.14"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -39,6 +39,7 @@ local kBugiPrefix    = "[NA-BUGI] "
 local kPlacePrefix   = "[NA-PLACE] "
 local kScreenshotMarker = " [attach-screenshot]"
 local kPlaceNoteMaxChars = 300
+local kPlaceVerifyNoteMaxChars = 160
 local kPlaceDebounceSec  = 0.08
 local kPlaceSubmitTimeoutSec = 8.0
 local kHelloMaxAttempts = 10
@@ -442,8 +443,72 @@ local function FormatPlaceNudgeCommand(fFwd, fRight, fUp)
 	return string.format("/s !place nudge %s %s %s", FormatPlaceNum(fFwd or 0), FormatPlaceNum(fRight or 0), FormatPlaceNum(fUp or 0))
 end
 
+local function TargetSupports3DTilt(tTarget)
+	return type(tTarget) == "table"
+		and (tTarget.supports_3d == true or (tTarget.supports_3d == nil and tTarget.yaw_only == false))
+end
+
+local function ClampPlaceScale(fScale)
+	local v = tonumber(fScale) or 1.0
+	if v < 0.1 then v = 0.1 elseif v > 10.0 then v = 10.0 end
+	return math.floor(v * 100.0 + 0.5) / 100.0
+end
+
+local function FormatPlaceScaleCommand(fScale)
+	return "/s !place scale " .. FormatPlaceNum(ClampPlaceScale(fScale))
+end
+
+local function WrapTiltDeg(fDeg)
+	local d = tonumber(fDeg) or 0
+	d = ((d + 180.0) % 360.0) - 180.0
+	if d <= -180.0 then d = 180.0 end
+	d = math.floor(d * 10.0 + 0.5) / 10.0
+	if math.abs(d) < 0.05 or math.abs(math.abs(d) - 360.0) < 0.05 then return 0 end
+	return d
+end
+
+local function RadToDeg(fRad)
+	return WrapTiltDeg(((tonumber(fRad) or 0) * 180.0) / math.pi)
+end
+
+local function FormatPlaceTiltCommand(fPitchDeg, fRollDeg)
+	return string.format(
+		"/s !place tilt %s %s",
+		FormatPlaceNum(WrapTiltDeg(fPitchDeg)),
+		FormatPlaceNum(WrapTiltDeg(fRollDeg))
+	)
+end
+
+local function HasPlaceScaleChange(tTarget)
+	return type(tTarget) == "table"
+		and type(tTarget.scale) == "number"
+		and type(tTarget.oldScale) == "number"
+		and math.abs(tTarget.scale - tTarget.oldScale) > 1e-4
+end
+
+local function HasPlaceTiltChange(tTarget)
+	if type(tTarget) ~= "table" then return false end
+	if type(tTarget.pitch) == "number" and type(tTarget.oldPitch) == "number"
+		and math.abs(tTarget.pitch - tTarget.oldPitch) > 1e-4 then
+		return true
+	end
+	if type(tTarget.roll) == "number" and type(tTarget.oldRoll) == "number"
+		and math.abs(tTarget.roll - tTarget.oldRoll) > 1e-4 then
+		return true
+	end
+	return false
+end
+
+local function HasPlaceEmoteChange(tTarget)
+	return type(tTarget) == "table" and tTarget.emote ~= nil and tTarget.oldEmote ~= nil and tTarget.emote ~= tTarget.oldEmote
+end
+
 local function HasPlacePostureChange(tTarget)
-	return tTarget and tTarget.posture ~= nil and tTarget.oldPosture ~= nil and tTarget.posture ~= tTarget.oldPosture
+	if type(tTarget) ~= "table" then return false end
+	if tTarget.posture ~= nil and tTarget.oldPosture ~= nil and tTarget.posture ~= tTarget.oldPosture then
+		return true
+	end
+	return HasPlaceEmoteChange(tTarget)
 end
 
 local function ResolvePlaceSubmitAction(bFlagDup, tTarget)
@@ -453,23 +518,30 @@ local function ResolvePlaceSubmitAction(bFlagDup, tTarget)
 	if type(tTarget) == "table" then
 		local fDist = math.abs(tonumber(tTarget.dist) or 0)
 		local fDyaw = math.abs(tonumber(tTarget.dyaw_deg) or 0)
-		if not tTarget.moved and fDist == 0 and fDyaw == 0 and HasPlacePostureChange(tTarget) then return "posture" end
-		if fDist < 0.05 and fDyaw > 0 then
+		local bTilted = HasPlaceTiltChange(tTarget)
+		local bScaled = HasPlaceScaleChange(tTarget)
+		local bPoseChanged = tTarget.moved == true or fDist > 0 or fDyaw > 0 or bTilted
+		if not bPoseChanged then
+			if bScaled then return "scale" end
+			if HasPlacePostureChange(tTarget) then return "posture" end
+		end
+		if fDist < 0.05 and (fDyaw > 0 or bTilted) then
 			return "rotate"
 		end
 	end
 	return "move"
 end
 
-local function SanitizePlaceNote(strText)
+local function SanitizePlaceNote(strText, nMaxChars)
+	nMaxChars = nMaxChars or kPlaceNoteMaxChars
 	local s = tostring(strText or ""):gsub("[%c]+", " "):gsub("[ \t]+", " ")
 	s = TrimText(s)
-	if Apollo and Apollo.StringLength and Apollo.StringSub and Apollo.StringLength(s) > kPlaceNoteMaxChars then
-		s = Apollo.StringSub(s, 1, kPlaceNoteMaxChars)
-	elseif #s > kPlaceNoteMaxChars then
-		s = s:sub(1, kPlaceNoteMaxChars)
+	if Apollo and Apollo.StringLength and Apollo.StringSub and Apollo.StringLength(s) > nMaxChars then
+		s = Apollo.StringSub(s, 1, nMaxChars)
+	elseif not (Apollo and Apollo.StringLength and Apollo.StringSub) and #s > nMaxChars then
+		s = SplitChunks(s, nMaxChars)[1] or ""
 	end
-	-- Also cap UTF-8 byte length so "/s !place submit remove_dup <note>" stays within WildStar's 440-byte chat limit.
+	-- Also cap UTF-8 byte length so placement commands stay within WildStar's 440-byte chat limit.
 	if #s > 380 then
 		local tPieces = SplitChunks(s, 380)
 		s = tPieces[1] or ""
@@ -491,6 +563,12 @@ NexusBugReport.ShouldSuppressChatMessage = ShouldSuppressChatMessage
 NexusBugReport.FormatStatusLabel = FormatStatusLabel
 NexusBugReport.EstimateWrappedHeight = EstimateWrappedHeight
 NexusBugReport.FormatPlaceNudgeCommand = FormatPlaceNudgeCommand
+NexusBugReport.FormatPlaceScaleCommand = FormatPlaceScaleCommand
+NexusBugReport.FormatPlaceTiltCommand = FormatPlaceTiltCommand
+NexusBugReport.TargetSupports3DTilt = TargetSupports3DTilt
+NexusBugReport.HasPlaceScaleChange = HasPlaceScaleChange
+NexusBugReport.HasPlaceTiltChange = HasPlaceTiltChange
+NexusBugReport.HasPlaceEmoteChange = HasPlaceEmoteChange
 NexusBugReport.ResolvePlaceSubmitAction = ResolvePlaceSubmitAction
 NexusBugReport.SanitizePlaceNote = SanitizePlaceNote
 
@@ -2290,7 +2368,7 @@ local ktPlaceTurns = {
 local ktPlaceNearbyRadii = { PlaceNearby10 = 10, PlaceNearby25 = 25, PlaceNearby50 = 50 }
 local ktPlaceNearbyFilters = { PlaceNearbyAll = "all", PlaceNearbyProps = "props", PlaceNearbyEditable = "editable" }
 local ktPlaceSuggestionActions = {
-	move = "Move", rotate = "Rotate", remove_dup = "Flag duplicate", add = "New spawn", swap = "Swap", posture = "Posture",
+	move = "Move", rotate = "Rotate", remove_dup = "Flag duplicate", add = "New spawn", swap = "Swap", posture = "Posture", scale = "Scale",
 }
 
 local ktPlacePostureLabels = {
@@ -2299,7 +2377,95 @@ local ktPlacePostureLabels = {
 	"Emote", "Still Pose", "Death Pose", "Burrowed", "State 3 (AP_State3)", "Chair", "Mannequin",
 }
 local ktPlacePostureChoices = { 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11 }
-local ktPlaceSubmitLabels = { add = "Submit New Spawn", swap = "Submit Swap", posture = "Submit Posture" }
+local ktPlaceSubmitLabels = { add = "Submit New Spawn", swap = "Submit Swap", posture = "Submit Posture", scale = "Submit Scale" }
+
+local ktPlaceScaleDeltas = {
+	ScaleM25Btn = -0.25,
+	ScaleM10Btn = -0.1,
+	ScaleP10Btn = 0.1,
+	ScaleP25Btn = 0.25,
+	ScaleP50Btn = 0.5,
+}
+local ktPlaceTiltDirs = {
+	TiltPitchMBtn = { -1, 0 },
+	TiltPitchPBtn = { 1, 0 },
+	TiltRollMBtn  = { 0, -1 },
+	TiltRollPBtn  = { 0, 1 },
+}
+local ktPlaceTiltSteps = { 5, 15, 45 }
+local ktPlaceEmoteCategories = {
+	EmoteCatAll = "all",
+	EmoteCatCombat = "combat",
+	EmoteCatCast = "cast",
+	EmoteCatState = "state",
+	EmoteCatWork = "work",
+	EmoteCatSocial = "social",
+}
+-- Curated StandState = 7 looping Emotes.tbl presets matching worldd/src/posture.rs::EMOTE_PRESETS.
+local ktPlaceEmotePresets = {
+	{ id = 43,  slug = "ready",         label = "Ready (Combat)",      category = "combat" },
+	{ id = 38,  slug = "alert",         label = "Alert",               category = "combat" },
+	{ id = 56,  slug = "block",         label = "Block Loop",          category = "combat" },
+	{ id = 71,  slug = "attack_l2r",    label = "Attack L2R",          category = "combat" },
+	{ id = 72,  slug = "attack_r2l",    label = "Attack R2L",          category = "combat" },
+	{ id = 41,  slug = "2h_attack_l2r", label = "2H Attack L2R",       category = "combat" },
+	{ id = 44,  slug = "2h_attack_r2l", label = "2H Attack R2L",       category = "combat" },
+	{ id = 85,  slug = "2h_ready",      label = "2H Ready",            category = "combat" },
+	{ id = 39,  slug = "2hgun_ready",   label = "2H Gun Ready",        category = "combat" },
+	{ id = 88,  slug = "aim",           label = "2H Gun Aim",          category = "combat" },
+	{ id = 54,  slug = "pistols_ready", label = "Pistols Ready",       category = "combat" },
+	{ id = 78,  slug = "pistols_aim",   label = "Pistols Aim",         category = "combat" },
+	{ id = 86,  slug = "claws_ready",   label = "Claws Ready",         category = "combat" },
+	{ id = 111, slug = "2hl_ready",     label = "2H Heavy Ready",      category = "combat" },
+	{ id = 47,  slug = "channel",       label = "Cast Channel",        category = "cast" },
+	{ id = 48,  slug = "cast",          label = "Cast Loop",           category = "cast" },
+	{ id = 55,  slug = "cast2",         label = "Cast Loop 2",         category = "cast" },
+	{ id = 61,  slug = "cast_forward",  label = "Cast Forward",        category = "cast" },
+	{ id = 95,  slug = "hover_use",     label = "Hover Use",           category = "cast" },
+	{ id = 49,  slug = "charge",        label = "Special Charge Loop", category = "cast" },
+	{ id = 20,  slug = "kneel",         label = "Emote Kneel",         category = "state" },
+	{ id = 42,  slug = "use_kneel",     label = "Use Kneeling",        category = "state" },
+	{ id = 102, slug = "prisoner",      label = "Prisoner Kneeling",   category = "state" },
+	{ id = 51,  slug = "cry_kneel",     label = "Cry Kneeling",        category = "state" },
+	{ id = 98,  slug = "wounded1",      label = "Wounded Ground 1",    category = "state" },
+	{ id = 99,  slug = "wounded2",      label = "Wounded Ground 2",    category = "state" },
+	{ id = 100, slug = "wounded3",      label = "Wounded Ground 3",    category = "state" },
+	{ id = 101, slug = "wounded",       label = "Stand Wounded",       category = "state" },
+	{ id = 40,  slug = "cower",         label = "Cower",               category = "state" },
+	{ id = 59,  slug = "stunned",       label = "Stunned",             category = "state" },
+	{ id = 46,  slug = "dead_emote",    label = "Dead (Emote)",        category = "state" },
+	{ id = 35,  slug = "work",          label = "Work (Default Use)",  category = "work" },
+	{ id = 225, slug = "work_vfx",      label = "Work (VFX)",          category = "work" },
+	{ id = 154, slug = "stir",          label = "Stir Cauldron",       category = "work" },
+	{ id = 183, slug = "carry",         label = "Stand Carry",         category = "work" },
+	{ id = 96,  slug = "lasersaw",      label = "Laser Saw",           category = "work" },
+	{ id = 104, slug = "interact",      label = "Interact",            category = "work" },
+	{ id = 248, slug = "shockpaddles",  label = "Shock Paddles",       category = "work" },
+	{ id = 5,   slug = "drink",         label = "Drink",               category = "social" },
+	{ id = 6,   slug = "eat",           label = "Eat",                 category = "social" },
+	{ id = 75,  slug = "talk",          label = "Talk",                category = "social" },
+	{ id = 74,  slug = "salute",        label = "Salute",              category = "social" },
+	{ id = 53,  slug = "cheer",         label = "Cheer",               category = "social" },
+	{ id = 52,  slug = "cry",           label = "Cry",                 category = "social" },
+	{ id = 113, slug = "laugh",         label = "Laugh",               category = "social" },
+	{ id = 122, slug = "point",         label = "Point",               category = "social" },
+	{ id = 124, slug = "wave",          label = "Wave",                category = "social" },
+	{ id = 125, slug = "applaud",       label = "Applaud",             category = "social" },
+	{ id = 17,  slug = "flex",          label = "Flex",                category = "social" },
+	{ id = 34,  slug = "dance",         label = "Dance",               category = "social" },
+}
+local ktPlaceEmoteLabels = {}
+for _, tPreset in ipairs(ktPlaceEmotePresets) do
+	ktPlaceEmoteLabels[tPreset.id] = tPreset.label
+end
+
+local function FormatPlaceEmote(nId)
+	local n = tonumber(nId)
+	if not n or n <= 0 then return "Stand" end
+	local strLabel = ktPlaceEmoteLabels[n]
+	if strLabel then return string.format("%s (#%d)", strLabel, n) end
+	return string.format("Emote #%d", n)
+end
 
 local ktPlaceEditBtnNames = {
 	"AlignToMeBtn", "AlignToMeFaceBtn", "AlignMatchYawBtn", "AlignFaceMeBtn", "AlignGroundBtn",
@@ -2366,12 +2532,44 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlaceSuggestionsBtn = self.wndPlacement:FindChild("PlaceSuggestionsBtn")
 	self.wndPlaceViewingBtn = self.wndPlacement:FindChild("PlaceViewingBtn")
 	self.wndPlaceQueueBtn = self.wndPlacement:FindChild("PlaceQueueBtn")
+	self.wndPlaceStageBtn = self.wndPlacement:FindChild("PlaceStageBtn")
+	self.wndPlaceMineBtn = self.wndPlacement:FindChild("PlaceMineBtn")
+	self.wndPlaceMine = self.wndPlacement:FindChild("PlaceMine")
+	self.wndPlaceMineList = self.wndPlaceMine:FindChild("PlaceMineList")
+	self.wndPlaceMineStatus = self.wndPlaceMine:FindChild("PlaceMineStatus")
+	self.wndPlaceMineVerify = self.wndPlaceMine:FindChild("PlaceMineVerifyActions")
+	self.wndPlaceVerifyNote = self.wndPlaceMineVerify:FindChild("PlaceMineVerifyNote")
+	self.wndPlaceVerifyNote:SetMaxTextLength(kPlaceVerifyNoteMaxChars)
 	self.wndPlaceSuggestions = self.wndPlacement:FindChild("PlaceSuggestions")
 	self.wndPlaceSuggestionsList = self.wndPlaceSuggestions:FindChild("SuggestionsList")
 	self.wndPlaceSuggestionsStatus = self.wndPlaceSuggestions:FindChild("SuggestionsStatus")
 	self.wndPlacePostureBtn = self.wndPlacement:FindChild("PlacePostureBtn")
 	self.wndPlacePostures = self.wndPlacement:FindChild("PlacePostures")
+	self.wndPlacePosturesTitle = self.wndPlacePostures:FindChild("PosturesTitle")
+	self.wndPlacePostureTabs = self.wndPlacePostures:FindChild("PlacePostureTabs")
+	self.wndPlacePosturesTabBtn = self.wndPlacePostureTabs:FindChild("PlacePosturesTabBtn")
+	self.wndPlaceEmotesTabBtn = self.wndPlacePostureTabs:FindChild("PlaceEmotesTabBtn")
+	self.wndPlaceEmoteFilters = self.wndPlacePostures:FindChild("PlaceEmoteFilters")
+	self.wndPlaceEmoteClearBtn = self.wndPlacePostures:FindChild("PlaceEmoteClearBtn")
 	self.wndPlacePosturesList = self.wndPlacePostures:FindChild("PosturesList")
+	self.wndPlaceScaleRow = self.wndPlacement:FindChild("PlaceScaleRow")
+	self.wndPlaceScaleValue = self.wndPlaceScaleRow:FindChild("PlaceScaleValue")
+	self.wndPlaceScaleResetBtn = self.wndPlaceScaleRow:FindChild("ScaleResetBtn")
+	self.tPlaceScaleBtns = {}
+	for strName, _ in pairs(ktPlaceScaleDeltas) do
+		self.tPlaceScaleBtns[strName] = self.wndPlaceScaleRow:FindChild(strName)
+	end
+	self.wndPlaceTiltRow = self.wndPlacement:FindChild("PlaceTiltRow")
+	self.wndPlaceTiltNotice = self.wndPlaceTiltRow:FindChild("PlaceTiltNotice")
+	self.wndPlaceTiltControls = self.wndPlaceTiltRow:FindChild("PlaceTiltControls")
+	self.wndPlaceTiltValue = self.wndPlaceTiltControls:FindChild("PlaceTiltValue")
+	self.wndPlaceTiltStepBtn = self.wndPlaceTiltControls:FindChild("TiltStepBtn")
+	self.wndPlaceTiltLevelBtn = self.wndPlaceTiltControls:FindChild("TiltLevelBtn")
+	self.tPlaceTiltBtns = {}
+	for strName, _ in pairs(ktPlaceTiltDirs) do
+		self.tPlaceTiltBtns[strName] = self.wndPlaceTiltControls:FindChild(strName)
+	end
+	self.wndPlaceBottomSection = self.wndPlacement:FindChild("PlaceBottomSection")
 	self.wndPlaceNote = self.wndPlacement:FindChild("PlaceNoteInput")
 	self.wndPlaceActionHint = self.wndPlacement:FindChild("PlaceActionHint")
 	self.wndPlaceResetBtn = self.wndPlacement:FindChild("PlaceResetBtn")
@@ -2415,7 +2613,22 @@ function NexusBugReport:ResetPlacementSessionState()
 	self.tPlaceNearbyItems = nil
 	self.bPlaceViews = false
 	self.bPlacePostures = false
+	self.bPlaceScale = false
+	self.bPlaceTilt = false
+	self.bPlaceEmotes = false
+	self.strPlacePostureTab = "postures"
+	self.strPlaceEmoteCategory = "all"
+	self.nPlaceTiltStep = 15
 	self.bPlaceScriptSpawns = false
+	self.bPlaceProposals = false
+	self.bPlaceVerify = false
+	self.nPlaceStageCount = nil
+	self.bPlaceBatchPending = false
+	self.strPlaceWithdrawing = nil
+	self.tPlaceVerifying = nil
+	self.strPlaceMineBefore = nil
+	self.strPlaceMineNext = nil
+	self:ClosePlaceMine()
 	self.tPlaceViews = nil
 	self.tPlaceQueue = nil
 	if self.timerPlaceHello then self.timerPlaceHello:Stop() self.timerPlaceHello = nil end
@@ -2432,6 +2645,7 @@ function NexusBugReport:UpdatePlacementGateUI()
 		self.wndPlacementBtn:Show(bAllowed)
 	end
 	if not bAllowed and self.wndPlacement then
+		self:ClosePlaceMine()
 		self:ClosePlaceNearby()
 		self:ClosePlaceSimilar()
 		self:ClosePlaceSuggestions()
@@ -2455,10 +2669,32 @@ function NexusBugReport:CanMovePlacementTarget()
 	return self:CanEditPlacementTarget() and not self.tPlaceTarget.swap and self.tPlaceTarget.moving ~= "patrol"
 end
 
+function NexusBugReport:CanScalePlacementTarget()
+	return self.bPlaceScale == true
+		and self:CanEditPlacementTarget()
+		and not self.bPlaceFlagDup
+		and not self.bPlaceSubmitPending
+end
+
+function NexusBugReport:CanTiltPlacementTarget()
+	return self.bPlaceTilt == true
+		and self:CanEditPlacementTarget()
+		and not self.bPlaceFlagDup
+		and not self.bPlaceSubmitPending
+		and TargetSupports3DTilt(self.tPlaceTarget)
+		and (self.tPlaceTarget.moving ~= "patrol" or self.tPlaceTarget.swap ~= nil)
+end
+
 function NexusBugReport:CanSetPlacePosture()
 	if not self.bPlacePostures or not self:CanEditPlacementTarget() or self.bPlaceFlagDup or self.bPlaceSubmitPending then return false end
 	local t = self.tPlaceTarget
 	return ktPlacePostureLabels[t.posture] ~= nil and t.moving ~= "patrol" and t.moving ~= "wander"
+end
+
+function NexusBugReport:CanSetPlaceEmote()
+	if not self.bPlaceEmotes or not self:CanEditPlacementTarget() or self.bPlaceFlagDup or self.bPlaceSubmitPending then return false end
+	local t = self.tPlaceTarget
+	return t.moving ~= "patrol" and t.moving ~= "wander"
 end
 
 function NexusBugReport:CheckPlaceDebounce()
@@ -2534,6 +2770,40 @@ function NexusBugReport:RefreshPlacementSource(tTarget)
 	wnd:Show(true)
 end
 
+function NexusBugReport:RefreshPlacementLayout()
+	if not self.wndPlacement then return end
+	local nY = 350
+	if self.wndPlaceScaleRow then
+		if self.bPlaceScale == true then
+			self.wndPlaceScaleRow:Show(true)
+			self.wndPlaceScaleRow:SetAnchorOffsets(12, nY, -12, nY + 28)
+			nY = nY + 32
+		else
+			self.wndPlaceScaleRow:Show(false)
+		end
+	end
+	if self.wndPlaceTiltRow then
+		if self.bPlaceTilt == true then
+			self.wndPlaceTiltRow:Show(true)
+			self.wndPlaceTiltRow:SetAnchorOffsets(12, nY, -12, nY + 28)
+			nY = nY + 32
+		else
+			self.wndPlaceTiltRow:Show(false)
+		end
+	end
+	local nBottomTop = nY + 2
+	if self.wndPlaceBottomSection then
+		self.wndPlaceBottomSection:SetAnchorOffsets(0, nBottomTop, 0, nBottomTop + 190)
+	end
+	local nExtra = nBottomTop - 352
+	if self.wndPlacement.GetAnchorOffsets then
+		local l, t, r, _ = self.wndPlacement:GetAnchorOffsets()
+		self.wndPlacement:SetAnchorOffsets(l, t, r, t + 550 + nExtra)
+	else
+		self.wndPlacement:SetAnchorOffsets(-460, -(275 + nExtra / 2), -20, 275 + nExtra / 2)
+	end
+end
+
 function NexusBugReport:RefreshPlacementReadout()
 	if not self.wndPlacement then return end
 	local t = self.tPlaceTarget
@@ -2549,6 +2819,14 @@ function NexusBugReport:RefreshPlacementReadout()
 		if self.wndPlaceCoordsText then self.wndPlaceCoordsText:SetText("X: -   Y: -   Z: -") end
 		if self.wndPlaceYawText then self.wndPlaceYawText:SetText("Yaw: -") end
 		if self.wndPlaceDeltaText then self.wndPlaceDeltaText:SetText("Delta: dDist - | dY - | dYaw -") end
+		if self.wndPlaceScaleValue then
+			self.wndPlaceScaleValue:SetText("1.00x")
+			self.wndPlaceScaleValue:SetTextColor(ApolloColor.new("UI_TextHoloTitle"))
+		end
+		if self.wndPlaceTiltValue then
+			self.wndPlaceTiltValue:SetText("P0° R0°")
+			self.wndPlaceTiltValue:SetTextColor(ApolloColor.new("UI_TextHoloTitle"))
+		end
 		if self.wndPlaceActionHint then self.wndPlaceActionHint:SetText("Mode: -") end
 		return
 	end
@@ -2566,6 +2844,18 @@ function NexusBugReport:RefreshPlacementReadout()
 	end
 	if self.wndPlaceYawText then
 		self.wndPlaceYawText:SetText(FormatPlaceYaw(t.yaw))
+	end
+
+	if self.wndPlaceScaleValue then
+		local fScale = tonumber(t.scale) or 1.0
+		self.wndPlaceScaleValue:SetText(string.format("%.2fx", fScale))
+		self.wndPlaceScaleValue:SetTextColor(ApolloColor.new(HasPlaceScaleChange(t) and "ff2fe0d4" or "UI_TextHoloTitle"))
+	end
+	if self.wndPlaceTiltValue then
+		local fPitchDeg = tonumber(t.pitch_deg) or 0
+		local fRollDeg = tonumber(t.roll_deg) or 0
+		self.wndPlaceTiltValue:SetText(string.format("P%.0f° R%.0f°", fPitchDeg, fRollDeg))
+		self.wndPlaceTiltValue:SetTextColor(ApolloColor.new(HasPlaceTiltChange(t) and "ff2fe0d4" or "UI_TextHoloTitle"))
 	end
 
 	if not self:CanEditPlacementTarget() then
@@ -2590,12 +2880,23 @@ function NexusBugReport:RefreshPlacementReadout()
 			self.wndPlaceRowText:SetTooltip(bPatrol and "Report problems with this patrol route in the Bug tab." or "")
 		end
 		if self.wndPlaceDeltaText then
-			self.wndPlaceDeltaText:SetText(string.format(
+			local strDelta = string.format(
 				"Delta: dDist %.3f m | dY %+.3f m | dYaw %+.1f°",
 				tonumber(t.dist) or 0,
 				tonumber(t.dy) or 0,
 				tonumber(t.dyaw_deg) or 0
-			))
+			)
+			if self.bPlaceScale and (HasPlaceScaleChange(t) or (type(t.scale) == "number" and math.abs(t.scale - 1.0) > 1e-3)) then
+				strDelta = strDelta .. string.format(" | %.2fx", tonumber(t.scale) or 1.0)
+			end
+			if self.bPlaceTilt and TargetSupports3DTilt(t)
+				and (HasPlaceTiltChange(t) or math.abs(tonumber(t.pitch_deg) or 0) > 0.05 or math.abs(tonumber(t.roll_deg) or 0) > 0.05) then
+				strDelta = strDelta .. string.format(" | P%+.0f° R%+.0f°", tonumber(t.pitch_deg) or 0, tonumber(t.roll_deg) or 0)
+			end
+			if self.bPlaceEmotes and type(t.emote) == "number" and t.emote > 0 then
+				strDelta = strDelta .. " | Emote: " .. (ktPlaceEmoteLabels[t.emote] or ("#" .. tostring(t.emote)))
+			end
+			self.wndPlaceDeltaText:SetText(strDelta)
 		end
 		if self.wndPlaceActionHint then
 			self.wndPlaceActionHint:SetText("Mode: " .. ResolvePlaceSubmitAction(self.bPlaceFlagDup, t))
@@ -2605,32 +2906,96 @@ end
 
 function NexusBugReport:RefreshPlacementControls()
 	if not self.wndPlacement then return end
+	self:RefreshPlacementLayout()
 	local bCanEdit = self:CanEditPlacementTarget()
 	local t = self.tPlaceTarget
 	local bSwap = bCanEdit and t.swap ~= nil
 	local bAdd = bCanEdit and t.add == true
 	local bCanMove = self:CanMovePlacementTarget()
+	local bScaleChanged = HasPlaceScaleChange(t)
+	local bTiltChanged = HasPlaceTiltChange(t)
+	local bEmoteChanged = HasPlaceEmoteChange(t)
 	local bPostureChanged = HasPlacePostureChange(t)
-	local bCanFlag = bCanEdit and not t.script_spawn and not bSwap and not bAdd and not bPostureChanged
+	local bAnyExtraChange = bPostureChanged or bScaleChanged or bTiltChanged
+	local bCanFlag = bCanEdit and not t.script_spawn and not bSwap and not bAdd and not bAnyExtraChange
 	local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, t)
 	for _, wndBtn in ipairs(self.tPlaceEditBtns or {}) do
 		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanMove) end
 	end
+
+	local bCanScale = self:CanScalePlacementTarget()
+	for _, wndBtn in pairs(self.tPlaceScaleBtns or {}) do
+		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanScale) end
+	end
+	if self.wndPlaceScaleResetBtn then
+		self.wndPlaceScaleResetBtn:Enable(bCanScale and type(t) == "table" and math.abs((tonumber(t.scale) or 1.0) - 1.0) > 1e-3)
+	end
+
+	local bSupports3d = bCanEdit and TargetSupports3DTilt(t)
+	local bCanTilt = self:CanTiltPlacementTarget()
+	local nTiltStep = self.nPlaceTiltStep or 15
+	if self.wndPlaceTiltControls then
+		self.wndPlaceTiltControls:Show(self.bPlaceTilt == true and bSupports3d)
+	end
+	if self.wndPlaceTiltNotice then
+		self.wndPlaceTiltNotice:Show(self.bPlaceTilt == true and not bSupports3d)
+		if bCanEdit and not bSupports3d then
+			self.wndPlaceTiltNotice:SetText("Yaw only (ground NPC)")
+		elseif type(t) == "table" and t.script_spawn then
+			self.wndPlaceTiltNotice:SetText("Read-only")
+		else
+			self.wndPlaceTiltNotice:SetText("Select a prop for 3D tilt")
+		end
+	end
+	for strName, wndBtn in pairs(self.tPlaceTiltBtns or {}) do
+		if wndBtn and wndBtn.Enable then
+			wndBtn:Enable(bCanTilt)
+			local tDir = ktPlaceTiltDirs[strName]
+			if tDir then
+				local strAxis = tDir[1] ~= 0 and "P" or "R"
+				local nDelta = (tDir[1] ~= 0 and tDir[1] or tDir[2]) * nTiltStep
+				wndBtn:SetText(string.format("%s%+d°", strAxis, nDelta))
+			end
+		end
+	end
+	if self.wndPlaceTiltStepBtn then
+		self.wndPlaceTiltStepBtn:Enable(bCanTilt)
+		self.wndPlaceTiltStepBtn:SetText(string.format("%d°", nTiltStep))
+	end
+	if self.wndPlaceTiltLevelBtn then
+		local bNonLevel = type(t) == "table" and (math.abs(tonumber(t.pitch_deg) or 0) > 0.05 or math.abs(tonumber(t.roll_deg) or 0) > 0.05)
+		self.wndPlaceTiltLevelBtn:Enable(bCanTilt and bNonLevel)
+	end
+
 	self.wndPlaceResetBtn:Enable(bCanEdit)
 	self.wndPlaceSimilarBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceOriginalBtn:Show(bSwap)
 	self.wndPlaceOriginalBtn:Enable(bSwap)
 	self.wndPlaceSimilarOriginal:Enable(bSwap)
 	self:RefreshPlaceSuggestionButtons()
-	self.wndPlacePostureBtn:Show(self.bPlacePostures == true)
-	self.wndPlacePostureBtn:Enable(self:CanSetPlacePosture())
-	self.wndPlacePostureBtn:SetText(bPostureChanged and "Posture edited" or "Posture")
-	local strPosture = t and ktPlacePostureLabels[t.posture]
-	self.wndPlacePostureBtn:SetTooltip(strPosture and ("Current preview: " .. strPosture) or "Select a stationary NPC or object to preview a posture.")
+	self.wndPlacePostureBtn:Show(self.bPlacePostures == true or self.bPlaceEmotes == true)
+	self.wndPlacePostureBtn:Enable(self:CanSetPlacePosture() or self:CanSetPlaceEmote())
+	if bEmoteChanged then
+		self.wndPlacePostureBtn:SetText("Emote edited")
+	elseif bPostureChanged then
+		self.wndPlacePostureBtn:SetText("Posture edited")
+	elseif self.bPlaceEmotes then
+		self.wndPlacePostureBtn:SetText("Posture / Emote")
+	else
+		self.wndPlacePostureBtn:SetText("Posture")
+	end
+	if t and type(t.emote) == "number" and t.emote > 0 then
+		self.wndPlacePostureBtn:SetTooltip("Current preview: Emote — " .. FormatPlaceEmote(t.emote))
+	else
+		local strPosture = t and ktPlacePostureLabels[t.posture]
+		self.wndPlacePostureBtn:SetTooltip(strPosture and ("Current preview: " .. strPosture) or "Select a stationary NPC or object to preview a posture.")
+	end
+	local bCanSubmit = (bCanMove or bSwap or bScaleChanged or (bCanFlag and self.bPlaceFlagDup)) and not self.bPlaceSubmitPending
 	if self.wndPlaceSubmitBtn and self.wndPlaceSubmitBtn.Enable then
-		self.wndPlaceSubmitBtn:Enable((bCanMove or bSwap or (bCanFlag and self.bPlaceFlagDup)) and not self.bPlaceSubmitPending)
+		self.wndPlaceSubmitBtn:Enable(bCanSubmit)
 		self.wndPlaceSubmitBtn:SetText(ktPlaceSubmitLabels[strAction] or "Submit Fix")
 	end
+	self.wndPlaceStageBtn:Enable(bCanSubmit)
 	if self.wndPlaceNote and self.wndPlaceNote.Enable then
 		self.wndPlaceNote:Enable(bCanEdit)
 	end
@@ -2652,7 +3017,7 @@ function NexusBugReport:RefreshPlacementControls()
 		end
 	end
 	if self.wndPlaceActionHint then
-		if bCanEdit and self.tPlaceTarget.moving == "patrol" and not bSwap and not self.bPlaceFlagDup then
+		if bCanEdit and self.tPlaceTarget.moving == "patrol" and not bSwap and not self.bPlaceFlagDup and not bScaleChanged then
 			self.wndPlaceActionHint:SetText("Patrol route")
 		elseif bCanEdit then
 			self.wndPlaceActionHint:SetText("Mode: " .. strAction)
@@ -2701,6 +3066,7 @@ function NexusBugReport:OnPlaceClose()
 end
 
 function NexusBugReport:OnPlacementClosed()
+	self:ClosePlaceMine()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
@@ -2748,6 +3114,7 @@ function NexusBugReport:OnPlaceSelect()
 	pcall(function()
 		if not self.bPlacementAllowed then return end
 		if self:SendPlaceCommand("/s !place select") then
+			self:ClosePlaceMine()
 			self:ClosePlaceNearby()
 			self:ClosePlaceSimilar()
 			self:ClosePlaceSuggestions()
@@ -2769,6 +3136,7 @@ function NexusBugReport:ScanPlaceNearby(nRadius)
 		self.wndPlaceNearby:FindChild(strName):SetCheck(nPreset == (self.nPlaceNearbyRadius or 25))
 	end
 	if not bSent then return end
+	self:ClosePlaceMine()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
@@ -2911,12 +3279,17 @@ function NexusBugReport:RefreshPlaceSuggestionButtons()
 	self.wndPlaceSuggestionsBtn:Show(bShow == true)
 	self.wndPlaceSuggestionsBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceViewingBtn:Show(bShow == true)
-	self.wndPlaceQueueBtn:Show(self.bPlaceScriptSpawns == true)
+	local bProposals = self.bPlacementAllowed and self.bPlaceProposals == true
+	self.wndPlaceQueueBtn:Show(bProposals or self.bPlaceScriptSpawns == true)
+	self.wndPlaceQueueBtn:SetText(bProposals and string.format("Staged (%d)", self.nPlaceStageCount or 0) or "Queue")
+	self.wndPlaceStageBtn:Show(bProposals)
+	self.wndPlaceMineBtn:Show(bProposals)
 	self.wndPlaceSuggestionsBtn:SetText(tPending and ("Suggestions (" .. #tPending .. ")") or "Suggestions")
 	self.wndPlaceViewingBtn:SetText("Viewing (" .. #(self.tPlaceViews or {}) .. ")")
 end
 
 function NexusBugReport:OpenPlaceSuggestions(bViewing, bQueue)
+	self:ClosePlaceMine()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlacePostures()
@@ -2939,7 +3312,7 @@ function NexusBugReport:OnPlaceShowViews()
 end
 
 function NexusBugReport:OnPlaceQueue()
-	if not self.bPlaceScriptSpawns or not self:SendPlaceCommand("/s !place batch") then return end
+	if (not self.bPlaceScriptSpawns and not self.bPlaceProposals) or not self:SendPlaceCommand("/s !place batch") then return end
 	self.tPlaceQueue = nil
 	self:OpenPlaceSuggestions(false, true)
 end
@@ -2949,8 +3322,228 @@ function NexusBugReport:ClosePlaceSuggestions()
 	self.bPlaceShowingQueue = false
 end
 
+function NexusBugReport:OnPlaceBatchAction(wndHandler)
+	if not self.bPlaceProposals or not self.bPlaceShowingQueue or not self.wndPlaceSuggestions:IsShown()
+		or self.bPlaceSubmitPending or #(self.tPlaceQueue or {}) == 0 then return end
+	local bSubmit = wndHandler:GetName() == "PlaceBatchSubmit"
+	if self:SendPlaceCommand(bSubmit and "/s !place batch submit" or "/s !place batch clear") then
+		self.bPlaceBatchPending = true
+		self.bPlaceSubmitPending = true
+		self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+		self:RenderPlaceSuggestions()
+		self.wndPlaceSuggestionsStatus:SetText(bSubmit and "Submitting batch..." or "Clearing staged edits...")
+	end
+end
+
+function NexusBugReport:OnPlaceStageRemove(wndHandler)
+	if not self.bPlaceProposals or not self.bPlaceShowingQueue or not self.wndPlaceSuggestions:IsShown()
+		or self.bPlaceSubmitPending then return end
+	local nIndex = wndHandler:GetData()
+	if type(nIndex) == "number" and self.tPlaceQueue and self.tPlaceQueue[nIndex]
+		and self:SendPlaceCommand(string.format("/s !place batch remove %d", nIndex)) then
+		self.bPlaceBatchPending = true
+		self.bPlaceSubmitPending = true
+		self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+		self:RenderPlaceSuggestions()
+	end
+end
+
 local function IsPositivePlaceId(id)
 	return type(id) == "number" and id >= 1 and id < 2^53 and id == math.floor(id)
+end
+
+local function IsPlaceProposalId(id)
+	return type(id) == "string" and #id <= 19 and id:match("^[1-9]%d*$") ~= nil
+end
+
+local ktPlaceReviewStatus = { pending = "Pending", approved = "Approved", applied = "Applied", rejected = "Rejected" }
+local ktPlaceVerdict = { fixed = "Confirmed fixed", unfixed = "Unfixed" }
+
+function NexusBugReport:ClosePlaceMine()
+	if self.timerPlaceMine then self.timerPlaceMine:Stop() self.timerPlaceMine = nil end
+	if self.wndPlaceMine then self.wndPlaceMine:Show(false) end
+	self.tPlaceMineLoad = nil
+	self.tPlaceMinePicked = nil
+	if self.wndPlaceVerifyNote then self.wndPlaceVerifyNote:SetText("") end
+end
+
+function NexusBugReport:RequestPlaceMine(strBefore)
+	if not self.bPlaceProposals or not self.wndPlaceMine:IsShown() or self.strPlaceWithdrawing or self.tPlaceVerifying then return false end
+	if strBefore ~= "0" and not IsPlaceProposalId(strBefore) then return false end
+	local strCommand = strBefore == "0" and "/s !place mine" or "/s !place mine " .. strBefore
+	if not self:SendPlaceCommand(strCommand) then return false end
+	self.strPlaceMineBefore = strBefore
+	self.tPlaceMineLoad = nil
+	return true
+end
+
+function NexusBugReport:OnPlaceMine()
+	if not self.bPlaceProposals or not self.bPlacementAllowed then return end
+	self:ClosePlaceNearby()
+	self:ClosePlaceSimilar()
+	self:ClosePlaceSuggestions()
+	self:ClosePlacePostures()
+	if not self.wndPlaceMine:IsShown() then
+		self.tPlaceMineRows = nil
+		self.strPlaceMineNext = nil
+		self.wndPlaceMine:Show(true)
+		self:RenderPlaceMine()
+		self.timerPlaceMine = ApolloTimer.Create(8, true, "OnPlaceMineRefresh", self)
+	end
+	self:RequestPlaceMine("0")
+end
+
+function NexusBugReport:OnPlaceMineOlder()
+	self:RequestPlaceMine(self.strPlaceMineNext)
+end
+
+function NexusBugReport:OnPlaceMineRefresh()
+	self:RequestPlaceMine(self.strPlaceMineBefore or "0")
+end
+
+function NexusBugReport:RenderPlaceMine()
+	if not self.wndPlaceMine:IsShown() then return end
+	local strPicked = self.tPlaceMinePicked and self.tPlaceMinePicked.id
+	self.tPlaceMinePicked = nil
+	for _, wnd in ipairs(self.tPlaceMineWindows or {}) do wnd:Destroy() end
+	self.tPlaceMineWindows = {}
+	for _, tItem in ipairs(self.tPlaceMineRows or {}) do
+		local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceMineRow", self.wndPlaceMineList, self)
+		local nTop = #self.tPlaceMineWindows * 66
+		wnd:SetAnchorOffsets(0, nTop, -18, nTop + 66)
+		wnd:SetData(tItem)
+		local strAction = ktPlaceSuggestionActions[tItem.action] or "Edit"
+		wnd:FindChild("PlaceMineRowTitle"):SetText(string.format("#%s  %s", tItem.id, strAction))
+		local strStatus = ktPlaceReviewStatus[tItem.status]
+		if self.bPlaceVerify and tItem.status == "applied" then
+			strStatus = ktPlaceVerdict[tItem.verification_status] or "Awaiting retest"
+		end
+		wnd:FindChild("PlaceMineRowStatus"):SetText(strStatus)
+		local strNote = type(tItem.reviewer_note) == "string" and tItem.reviewer_note ~= ""
+			and ("Reviewer: " .. tItem.reviewer_note) or "No reviewer note."
+		local strTarget = string.format("World %s  •  Creature #%s", tostring(tItem.world), tostring(tItem.creature or "?"))
+		if IsPositivePlaceId(tItem.row) then strTarget = strTarget .. string.format("  •  s%07d", tItem.row) end
+		local strBatch = IsPlaceProposalId(tItem.batch) and ("Batch #" .. tItem.batch .. "\n") or ""
+		wnd:FindChild("PlaceMineRowNote"):SetText(strTarget .. "\n" .. strNote)
+		local strVerdictNote = self.bPlaceVerify and type(tItem.verification_note) == "string" and tItem.verification_note ~= ""
+			and ("\nTester: " .. tItem.verification_note) or ""
+		wnd:SetTooltip(strBatch .. strTarget .. "\n" .. strNote .. strVerdictNote)
+		if tItem.id == strPicked then self.tPlaceMinePicked = tItem end
+		self.tPlaceMineWindows[#self.tPlaceMineWindows + 1] = wnd
+	end
+	self.wndPlaceMineList:ArrangeChildrenVert()
+	self.wndPlaceMine:FindChild("PlaceMineOlder"):Enable(IsPlaceProposalId(self.strPlaceMineNext))
+	self:RefreshPlaceMineActions()
+end
+
+function NexusBugReport:RefreshPlaceMineActions()
+	local tItem = self.tPlaceMinePicked
+	local bPending = tItem ~= nil and tItem.status == "pending"
+	local bVerify = self.bPlaceVerify and tItem ~= nil and tItem.status == "applied"
+	local bReady = not self.bPlaceSubmitPending
+	local wnd = self.wndPlaceMine:FindChild("PlaceMineWithdraw")
+	wnd:Show(not bVerify)
+	wnd:Enable(bPending and bReady)
+	wnd:SetText(bPending and ("Withdraw #" .. tItem.id) or "Withdraw Selected")
+	self.wndPlaceMineList:SetAnchorOffsets(10, 107, -10, bVerify and -82 or -49)
+	self.wndPlaceMineVerify:Show(bVerify)
+	self.wndPlaceMineVerify:FindChild("PlaceMineConfirmFixed"):Enable(bVerify and bReady)
+	self.wndPlaceMineVerify:FindChild("PlaceMineUnfixed"):Enable(bVerify and bReady)
+	self.wndPlaceVerifyNote:Enable(bVerify and bReady)
+	self.wndPlaceMineStatus:SetText(not self.tPlaceMineRows and "Loading proposals..."
+		or #self.tPlaceMineRows == 0 and "No proposals on this page."
+		or bVerify and (ktPlaceVerdict[tItem.verification_status]
+			and ("Retest recorded for #" .. tItem.id .. ".")
+			or ("Record the in-game result for #" .. tItem.id .. "."))
+		or self.bPlaceVerify and "Select a proposal to retest or withdraw."
+		or "Select a pending proposal to withdraw it.")
+end
+
+function NexusBugReport:OnPlaceMineRow(wndHandler)
+	if not self.bPlaceProposals or not self.wndPlaceMine:IsShown() then return end
+	local tItem = wndHandler:GetData()
+	if not self.tPlaceMinePicked or self.tPlaceMinePicked.id ~= tItem.id then
+		self.wndPlaceVerifyNote:SetText("")
+	end
+	self.tPlaceMinePicked = tItem
+	self:RefreshPlaceMineActions()
+end
+
+function NexusBugReport:OnPlaceMineWithdraw()
+	local tItem = self.tPlaceMinePicked
+	if not self.bPlaceProposals or not self.wndPlaceMine:IsShown() or self.bPlaceSubmitPending
+		or not tItem or tItem.status ~= "pending" or not IsPlaceProposalId(tItem.id) then return end
+	if self:SendPlaceCommand("/s !place withdraw " .. tItem.id) then
+		self.strPlaceWithdrawing = tItem.id
+		self.bPlaceSubmitPending = true
+		self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+		self:RefreshPlaceMineActions()
+		self.wndPlaceMineStatus:SetText("Withdrawing proposal #" .. tItem.id .. "...")
+	end
+end
+
+function NexusBugReport:OnPlaceMineVerify(wndHandler)
+	local tItem = self.tPlaceMinePicked
+	if not self.bPlaceVerify or not self.wndPlaceMine:IsShown() or self.bPlaceSubmitPending
+		or not tItem or tItem.status ~= "applied" or not IsPlaceProposalId(tItem.id) then return end
+	local strVerdict = wndHandler:GetName() == "PlaceMineConfirmFixed" and "fixed" or "unfixed"
+	local strNote = SanitizePlaceNote(self.wndPlaceVerifyNote:GetText(), kPlaceVerifyNoteMaxChars)
+	local strCommand = "/s !place verify " .. tItem.id .. " " .. strVerdict
+	if strNote ~= "" then strCommand = strCommand .. " " .. strNote end
+	if self:SendPlaceCommand(strCommand) then
+		self.tPlaceMineLoad = nil
+		self.tPlaceVerifying = { id = tItem.id, verdict = strVerdict }
+		self.bPlaceSubmitPending = true
+		self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+		self:RefreshPlaceMineActions()
+		self.wndPlaceMineStatus:SetText("Saving retest for #" .. tItem.id .. "...")
+	end
+end
+
+function NexusBugReport:HandlePlaceMinePayload(strKind, data)
+	if not self.bPlaceProposals then return end
+	if strKind == "withdrawn" then
+		if data.id ~= self.strPlaceWithdrawing then return end
+		self:ClearPlaceSubmitPending()
+		for i, tItem in ipairs(self.tPlaceMineRows or {}) do
+			if tItem.id == data.id then table.remove(self.tPlaceMineRows, i) break end
+		end
+		self:RenderPlaceMine()
+		self.wndPlaceMineStatus:SetText("Proposal #" .. data.id .. " withdrawn.")
+		return
+	end
+	if strKind == "verified" then
+		local tSent = self.tPlaceVerifying
+		if not self.bPlaceVerify or not tSent or data.id ~= tSent.id or data.verification_status ~= tSent.verdict then return end
+		self:ClearPlaceSubmitPending()
+		for _, tItem in ipairs(self.tPlaceMineRows or {}) do
+			if tItem.id == data.id then
+				tItem.verification_status = data.verification_status
+				tItem.verification_note = data.verification_note
+				break
+			end
+		end
+		if self.tPlaceMinePicked and self.tPlaceMinePicked.id == data.id then self.wndPlaceVerifyNote:SetText("") end
+		self:RenderPlaceMine()
+		self.wndPlaceMineStatus:SetText("Retest saved for #" .. data.id .. ".")
+		return
+	end
+	if self.tPlaceVerifying then return end
+	if not self.wndPlaceMine:IsShown() then return end
+	if strKind == "mine" then
+		if data.before ~= self.strPlaceMineBefore or type(data.n) ~= "number" or data.n < 0 or data.n > 10 then return end
+		self.tPlaceMineLoad = { count = data.n, next = data.next, items = {} }
+	elseif self.tPlaceMineLoad and IsPlaceProposalId(data.id) and ktPlaceReviewStatus[data.status] then
+		local items = self.tPlaceMineLoad.items
+		items[#items + 1] = data
+	end
+	local tPage = self.tPlaceMineLoad
+	if tPage and #tPage.items == tPage.count then
+		self.tPlaceMineRows = tPage.items
+		self.strPlaceMineNext = tPage.next
+		self.tPlaceMineLoad = nil
+		self:RenderPlaceMine()
+	end
 end
 
 function NexusBugReport:RenderPlaceSuggestions()
@@ -2970,17 +3563,22 @@ function NexusBugReport:RenderPlaceSuggestions()
 	for _, tView in ipairs(tActive) do
 		if type(tView) == "table" and IsPositivePlaceId(tView.id) then tViewed[tView.id] = true end
 	end
-	for _, tItem in ipairs(tItems or {}) do
+	for nIndex, tItem in ipairs(tItems or {}) do
 		if type(tItem) == "table" and (bQueue or IsPositivePlaceId(tItem.id)) then
 			local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceSuggestionRow", self.wndPlaceSuggestionsList, self)
 			local nTop = #self.tPlaceSuggestionRows * 50
 			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 50)
 			local bViewed = tViewed[tItem.id] == true
 			wnd:SetData(tItem.id)
-			wnd:Enable(not bQueue and not bViewed and not bViewing)
+			local bRemove = bQueue and self.bPlaceProposals == true
+			wnd:Enable(bRemove or (not bQueue and not bViewed and not bViewing))
 			local strAction = ktPlaceSuggestionActions[tItem.action] or "Suggestion"
 			wnd:FindChild("SuggestionTitle"):SetText(bQueue and strAction or string.format("#%.0f  %s", tItem.id, strAction))
-			wnd:FindChild("SuggestionState"):SetText(bQueue and "Queued" or bViewed and "Viewing" or "View")
+			wnd:FindChild("SuggestionState"):SetText(bRemove and "" or bQueue and "Queued" or bViewed and "Viewing" or "View")
+			local wndRemove = wnd:FindChild("PlaceStageRemove")
+			wndRemove:Show(bRemove)
+			wndRemove:Enable(bRemove and not self.bPlaceSubmitPending)
+			wndRemove:SetData(nIndex)
 			local bSelectedSuggestion = not bViewing and not bQueue
 			local bScript = self.bPlaceScriptSpawns and (tItem.script_spawn == true
 				or (bSelectedSuggestion and tTarget and tTarget.script_spawn))
@@ -3004,14 +3602,29 @@ function NexusBugReport:RenderPlaceSuggestions()
 				end
 			end
 			local strPosture = ktPlacePostureLabels[tItem.posture]
+			local nItemEmote = tonumber(tItem.emote)
+			local fItemScale = tonumber(tItem.scale)
+			local fItemPitch, fItemRoll = tonumber(tItem.pitch), tonumber(tItem.roll)
 			local tTooltip = {}
 			if bScript then
 				local strSource = PlaceScriptSource(tItem) or (bSelectedSuggestion and PlaceScriptSource(tTarget))
 				tTooltip[#tTooltip + 1] = strSource or "Script spawn. Suggestions are applied manually."
 			end
-			if tItem.action ~= "remove_dup" and strPosture then
+			if tItem.action ~= "remove_dup" and nItemEmote and nItemEmote > 0 then
+				local strEmote = FormatPlaceEmote(nItemEmote)
+				tTooltip[#tTooltip + 1] = "Emote: " .. strEmote
+				if tItem.action == "posture" then strDetail = strDetail .. "  •  " .. strEmote end
+			elseif tItem.action ~= "remove_dup" and strPosture then
 				tTooltip[#tTooltip + 1] = "Posture: " .. strPosture
 				if tItem.action == "posture" then strDetail = strDetail .. "  •  " .. strPosture end
+			end
+			if tItem.action ~= "remove_dup" and fItemScale and math.abs(fItemScale - 1.0) > 1e-3 then
+				local strScale = string.format("%.2fx", fItemScale)
+				tTooltip[#tTooltip + 1] = "Scale: " .. strScale
+				if tItem.action == "scale" then strDetail = strDetail .. "  •  " .. strScale end
+			end
+			if tItem.action ~= "remove_dup" and ((fItemPitch and math.abs(fItemPitch) > 1e-4) or (fItemRoll and math.abs(fItemRoll) > 1e-4)) then
+				tTooltip[#tTooltip + 1] = string.format("Tilt: P %+.1f°, R %+.1f°", RadToDeg(fItemPitch or 0), RadToDeg(fItemRoll or 0))
 			end
 			if type(tItem.note) == "string" and #tItem.note > 0 then
 				tTooltip[#tTooltip + 1] = Truncate(tItem.note, 160)
@@ -3023,15 +3636,21 @@ function NexusBugReport:RenderPlaceSuggestions()
 		end
 	end
 	self.wndPlaceSuggestionsList:ArrangeChildrenVert()
-	self.wndPlaceSuggestions:FindChild("SuggestionsTitle"):SetText(bQueue and "Queued Edits" or bViewing and "Active Previews" or "Suggestions for Selected Object")
+	self.wndPlaceSuggestions:FindChild("SuggestionsTitle"):SetText(bQueue and (self.bPlaceProposals and "Staged Edits" or "Queued Edits") or bViewing and "Active Previews" or "Suggestions for Selected Object")
 	self.wndPlaceSuggestions:FindChild("SuggestionsNearby"):Show(not bQueue)
 	self.wndPlaceSuggestions:FindChild("SuggestionsClear"):Show(not bQueue)
 	self.wndPlaceSuggestions:FindChild("SuggestionsClear"):Enable(#tActive > 0)
+	for _, name in ipairs({ "PlaceBatchSubmit", "PlaceBatchClear" }) do
+		local wnd = self.wndPlaceSuggestions:FindChild(name)
+		wnd:Show(bQueue and self.bPlaceProposals == true)
+		wnd:Enable(not self.bPlaceSubmitPending and #(self.tPlaceQueue or {}) > 0)
+	end
 
 	local strStatus
 	if bQueue then
-		if not self.tPlaceQueue then strStatus = "Loading queued edits..."
-		elseif #self.tPlaceQueue == 0 then strStatus = "No queued edits."
+		if not self.tPlaceQueue then strStatus = "Loading edits..."
+		elseif #self.tPlaceQueue == 0 then strStatus = "No staged edits."
+		elseif self.bPlaceProposals then strStatus = string.format("%d staged. Submit together as one batch.", #self.tPlaceQueue)
 		else strStatus = string.format("%d queued. Use !place batch submit to send.", #self.tPlaceQueue) end
 	elseif bViewing then
 		strStatus = #tActive == 0 and "No active previews." or string.format("%d active. Only you can see these previews.", #tActive)
@@ -3076,29 +3695,120 @@ function NexusBugReport:ClosePlacePostures()
 	if self.wndPlacePostures then self.wndPlacePostures:Show(false) end
 end
 
+function NexusBugReport:RenderPlacePosturePicker()
+	if not self.wndPlacePostures or not self.tPlaceTarget then return end
+	for _, wnd in ipairs(self.tPlacePostureOptions or {}) do wnd:Destroy() end
+	self.tPlacePostureOptions = {}
+	for _, wnd in ipairs(self.tPlaceEmoteOptions or {}) do wnd:Destroy() end
+	self.tPlaceEmoteOptions = {}
+
+	local t = self.tPlaceTarget
+	local bEmotesCap = (self.bPlaceEmotes == true)
+	local bPosturesCap = (self.bPlacePostures == true)
+	local bEmoteTab = bEmotesCap and (not bPosturesCap or self.strPlacePostureTab == "emotes")
+	self.strPlacePostureTab = bEmoteTab and "emotes" or "postures"
+
+	if self.wndPlacePosturesTitle then self.wndPlacePosturesTitle:Show(not bEmotesCap) end
+	if self.wndPlacePostureTabs then
+		self.wndPlacePostureTabs:Show(bEmotesCap)
+		if self.wndPlacePosturesTabBtn then
+			self.wndPlacePosturesTabBtn:Show(bPosturesCap)
+			self.wndPlacePosturesTabBtn:Enable(self:CanSetPlacePosture())
+			self.wndPlacePosturesTabBtn:SetCheck(not bEmoteTab)
+		end
+		if self.wndPlaceEmotesTabBtn then
+			self.wndPlaceEmotesTabBtn:Enable(self:CanSetPlaceEmote())
+			self.wndPlaceEmotesTabBtn:SetCheck(bEmoteTab)
+		end
+	end
+	if self.wndPlaceEmoteFilters then
+		self.wndPlaceEmoteFilters:Show(bEmoteTab)
+		local strCat = self.strPlaceEmoteCategory or "all"
+		for strName, strVal in pairs(ktPlaceEmoteCategories) do
+			local wndCat = self.wndPlaceEmoteFilters:FindChild(strName)
+			if wndCat and wndCat.SetCheck then wndCat:SetCheck(strVal == strCat) end
+		end
+	end
+	if self.wndPlaceEmoteClearBtn then
+		self.wndPlaceEmoteClearBtn:Show(bEmoteTab)
+		self.wndPlaceEmoteClearBtn:Enable(self:CanSetPlaceEmote() and (tonumber(t.emote) or 0) > 0)
+	end
+	if self.wndPlacePosturesList and self.wndPlacePosturesList.SetAnchorOffsets then
+		local nListTop = bEmoteTab and 116 or bEmotesCap and 34 or 30
+		self.wndPlacePosturesList:SetAnchorOffsets(4, nListTop, -4, -4)
+	end
+
+	if bEmoteTab then
+		local nCurrentEmote = tonumber(t.emote) or 0
+		local strCat = self.strPlaceEmoteCategory or "all"
+		for _, tPreset in ipairs(ktPlaceEmotePresets) do
+			if strCat == "all" or tPreset.category == strCat then
+				local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceEmoteOption", self.wndPlacePosturesList, self)
+				local nIndex = #self.tPlaceEmoteOptions + 1
+				local nTop = (nIndex - 1) * 24
+				wnd:SetAnchorOffsets(0, nTop, -10, nTop + 24)
+				wnd:SetData(tPreset.id)
+				wnd:SetText(string.format("%s (#%d)%s", tPreset.label, tPreset.id, tPreset.id == nCurrentEmote and "  •  Current" or ""))
+				wnd:Enable(tPreset.id ~= nCurrentEmote)
+				self.tPlaceEmoteOptions[nIndex] = wnd
+			end
+		end
+	else
+		local nCurrent = t.posture
+		for nIndex, nPosture in ipairs(ktPlacePostureChoices) do
+			local wnd = Apollo.LoadForm(self.xmlDoc, "PlacePostureOption", self.wndPlacePosturesList, self)
+			local nTop = (nIndex - 1) * 24
+			wnd:SetAnchorOffsets(0, nTop, -10, nTop + 24)
+			wnd:SetData(nPosture)
+			wnd:SetText(ktPlacePostureLabels[nPosture] .. (nPosture == nCurrent and "  •  Current" or ""))
+			wnd:Enable(nPosture ~= nCurrent)
+			self.tPlacePostureOptions[nIndex] = wnd
+		end
+	end
+	self.wndPlacePosturesList:ArrangeChildrenVert()
+end
+
 function NexusBugReport:OnPlacePostureMenu()
 	if self.wndPlacePostures:IsShown() then
 		self:ClosePlacePostures()
 		return
 	end
-	if not self:CanSetPlacePosture() then return end
+	if not self:CanSetPlacePosture() and not self:CanSetPlaceEmote() then return end
+	self:ClosePlaceMine()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
-	for _, wnd in ipairs(self.tPlacePostureOptions or {}) do wnd:Destroy() end
-	self.tPlacePostureOptions = {}
-	local nCurrent = self.tPlaceTarget.posture
-	for nIndex, nPosture in ipairs(ktPlacePostureChoices) do
-		local wnd = Apollo.LoadForm(self.xmlDoc, "PlacePostureOption", self.wndPlacePosturesList, self)
-		local nTop = (nIndex - 1) * 24
-		wnd:SetAnchorOffsets(0, nTop, -10, nTop + 24)
-		wnd:SetData(nPosture)
-		wnd:SetText(ktPlacePostureLabels[nPosture] .. (nPosture == nCurrent and "  •  Current" or ""))
-		wnd:Enable(nPosture ~= nCurrent)
-		self.tPlacePostureOptions[nIndex] = wnd
+	local nCurrentEmote = self.tPlaceTarget and tonumber(self.tPlaceTarget.emote) or 0
+	if not self.bPlacePostures then
+		self.strPlacePostureTab = "emotes"
+	elseif self.bPlaceEmotes and nCurrentEmote > 0 then
+		self.strPlacePostureTab = "emotes"
+	else
+		self.strPlacePostureTab = "postures"
 	end
-	self.wndPlacePosturesList:ArrangeChildrenVert()
+	self:RenderPlacePosturePicker()
 	self.wndPlacePostures:Show(true)
+end
+
+function NexusBugReport:OnPlacePostureTab(wndHandler)
+	if not self.bPlaceEmotes or not self.wndPlacePostures:IsShown() then return end
+	local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+	if strName == "PlaceEmotesTabBtn" then
+		self.strPlacePostureTab = "emotes"
+	elseif self.bPlacePostures then
+		self.strPlacePostureTab = "postures"
+	end
+	self:RenderPlacePosturePicker()
+end
+
+function NexusBugReport:OnPlaceEmoteCategory(wndHandler)
+	if not self.bPlaceEmotes or not self.wndPlacePostures:IsShown() then return end
+	local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+	local strCat = ktPlaceEmoteCategories[strName]
+	if strCat then
+		self.strPlaceEmoteCategory = strCat
+		self:RenderPlacePosturePicker()
+	end
 end
 
 function NexusBugReport:OnPlacePosturePick(wndHandler)
@@ -3113,6 +3823,85 @@ function NexusBugReport:OnPlacePosturePick(wndHandler)
 			return
 		end
 	end
+end
+
+function NexusBugReport:OnPlaceEmotePick(wndHandler)
+	if not self.wndPlacePostures:IsShown() or not self:CanSetPlaceEmote() then return end
+	local nEmote = wndHandler and wndHandler:GetData()
+	if type(nEmote) ~= "number" or nEmote < 1 or nEmote > 16383 or nEmote ~= math.floor(nEmote) then return end
+	if nEmote == (tonumber(self.tPlaceTarget.emote) or 0) then return end
+	if self:SendPlaceCommand(string.format("/s !place emote %d", nEmote)) then
+		self:ClosePlacePostures()
+		self:ShowPlacementStatus("Loading emote preview...", "info")
+	end
+end
+
+function NexusBugReport:OnPlaceEmoteClear()
+	if not self.wndPlacePostures:IsShown() or not self:CanSetPlaceEmote() then return end
+	if (tonumber(self.tPlaceTarget.emote) or 0) == 0 then return end
+	if self:SendPlaceCommand("/s !place emote 0") then
+		self:ClosePlacePostures()
+		self:ShowPlacementStatus("Clearing emote...", "info")
+	end
+end
+
+function NexusBugReport:OnPlaceScale(wndHandler)
+	pcall(function()
+		if not self:CanScalePlacementTarget() then return end
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		local fDelta = ktPlaceScaleDeltas[strName]
+		if not fDelta then return end
+		local fCur = tonumber(self.tPlaceTarget.scale) or 1.0
+		local strCmd = FormatPlaceScaleCommand(fCur + fDelta)
+		self:SendPlaceCommand(strCmd)
+	end)
+end
+
+function NexusBugReport:OnPlaceScaleReset()
+	pcall(function()
+		if not self:CanScalePlacementTarget() then return end
+		if math.abs((tonumber(self.tPlaceTarget.scale) or 1.0) - 1.0) <= 1e-3 then return end
+		self:SendPlaceCommand("/s !place scale 1")
+	end)
+end
+
+function NexusBugReport:OnPlaceTilt(wndHandler)
+	pcall(function()
+		if not self:CanTiltPlacementTarget() then return end
+		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
+		local tDir = ktPlaceTiltDirs[strName]
+		if not tDir then return end
+		local nStep = self.nPlaceTiltStep or 15
+		local fPitch = (tonumber(self.tPlaceTarget.pitch_deg) or 0) + tDir[1] * nStep
+		local fRoll = (tonumber(self.tPlaceTarget.roll_deg) or 0) + tDir[2] * nStep
+		self:SendPlaceCommand(FormatPlaceTiltCommand(fPitch, fRoll))
+	end)
+end
+
+function NexusBugReport:OnPlaceTiltStep()
+	pcall(function()
+		local nCur = self.nPlaceTiltStep or 15
+		local nNext = ktPlaceTiltSteps[1]
+		for i, nVal in ipairs(ktPlaceTiltSteps) do
+			if nVal == nCur then
+				nNext = ktPlaceTiltSteps[(i % #ktPlaceTiltSteps) + 1]
+				break
+			end
+		end
+		self.nPlaceTiltStep = nNext
+		self:RefreshPlacementControls()
+	end)
+end
+
+function NexusBugReport:OnPlaceTiltLevel()
+	pcall(function()
+		if not self:CanTiltPlacementTarget() then return end
+		if math.abs(tonumber(self.tPlaceTarget.pitch_deg) or 0) <= 0.05
+			and math.abs(tonumber(self.tPlaceTarget.roll_deg) or 0) <= 0.05 then
+			return
+		end
+		self:SendPlaceCommand("/s !place tilt 0 0")
+	end)
 end
 
 function NexusBugReport:OnPlaceAlign(wndHandler)
@@ -3164,7 +3953,8 @@ function NexusBugReport:OnPlaceAction(wndHandler)
 		local strName = wndHandler and wndHandler.GetName and wndHandler:GetName() or ""
 		if not self:CanEditPlacementTarget() or self.tPlaceTarget.swap then return end
 		if self.tPlaceTarget.add then return end
-		if strName == "ActionRemoveDupBtn" and (self.tPlaceTarget.script_spawn or HasPlacePostureChange(self.tPlaceTarget)) then return end
+		local bAnyExtra = HasPlacePostureChange(self.tPlaceTarget) or HasPlaceScaleChange(self.tPlaceTarget) or HasPlaceTiltChange(self.tPlaceTarget)
+		if strName == "ActionRemoveDupBtn" and (self.tPlaceTarget.script_spawn or bAnyExtra) then return end
 		if strName == "ActionMoveRotateBtn" and not self:CanMovePlacementTarget() then return end
 		self.bPlaceFlagDup = (strName == "ActionRemoveDupBtn")
 		self:RefreshPlacementControls()
@@ -3189,17 +3979,26 @@ end
 
 function NexusBugReport:OnPlaceSubmitTimeout()
 	if self.bPlaceSubmitPending then
-		self.bPlaceSubmitPending = false
-		self.timerPlaceSubmit = nil
+		local bReviewing = self.strPlaceWithdrawing ~= nil or self.tPlaceVerifying ~= nil
+		self:ClearPlaceSubmitPending()
 		self:RefreshPlacementControls()
+		if bReviewing and self.wndPlaceMine:IsShown() then
+			self:RefreshPlaceMineActions()
+			self.wndPlaceMineStatus:SetText("No confirmation received. Refresh to check the proposal.")
+		elseif self.bPlaceShowingQueue then
+			self:RenderPlaceSuggestions()
+			self.wndPlaceSuggestionsStatus:SetText("No confirmation received. Reopen Staged Edits to check.")
+		end
 		self:ShowPlacementStatus("No response from server yet. Check target and try again.", "warn")
 	end
 end
 
-function NexusBugReport:OnPlaceSubmit()
+function NexusBugReport:OnPlaceSubmit(wndHandler)
 	pcall(function()
 		if not self:CanEditPlacementTarget() then return end
 		if self.bPlaceSubmitPending then return end
+		local bStage = wndHandler and wndHandler:GetName() == "PlaceStageBtn"
+		if bStage and not self.bPlaceProposals then return end
 		local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, self.tPlaceTarget)
 		if self.tPlaceTarget.moving == "patrol" and (strAction == "move" or strAction == "rotate") then
 			self:ShowPlacementStatus("Report patrol route issues in the Bug tab.", "warn")
@@ -3207,9 +4006,8 @@ function NexusBugReport:OnPlaceSubmit()
 		end
 		if not self:CheckPlaceDebounce() then return end
 		local strNote = SanitizePlaceNote(self.wndPlaceNote and self.wndPlaceNote:GetText() or "")
-		local strCmd = strNote ~= ""
-			and string.format("/s !place submit %s %s", strAction, strNote)
-			or string.format("/s !place submit %s", strAction)
+		local strCmd = "/s !place " .. (bStage and "stage " or "submit ") .. strAction
+		if strNote ~= "" then strCmd = strCmd .. " " .. strNote end
 
 		self.bPlaceSubmitPending = true
 		self:ClosePlacePostures()
@@ -3219,13 +4017,16 @@ function NexusBugReport:OnPlaceSubmit()
 			pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
 		end
 		self:RefreshPlacementControls()
-		self:ShowPlacementStatus("Submitting proposal (" .. strAction .. ")...", "info")
+		self:ShowPlacementStatus(bStage and "Staging edit..." or ("Submitting proposal (" .. strAction .. ")..."), "info")
 		pcall(ChatSystemLib.Command, strCmd)
 	end)
 end
 
 function NexusBugReport:ClearPlaceSubmitPending()
 	self.bPlaceSubmitPending = false
+	self.bPlaceBatchPending = false
+	self.strPlaceWithdrawing = nil
+	self.tPlaceVerifying = nil
 	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() self.timerPlaceSubmit = nil end
 end
 
@@ -3252,9 +4053,21 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		self.bPlacementAllowed = bAllowed
 		self.bPlaceViews = bAllowed and vData.views == true
 		self.bPlacePostures = bAllowed and vData.postures == true
+		self.bPlaceScale = bAllowed and vData.scale == true
+		self.bPlaceTilt = bAllowed and vData.tilt == true
+		self.bPlaceEmotes = bAllowed and vData.emotes == true
 		self.bPlaceScriptSpawns = bAllowed and vData.script_spawns == true
+		self.bPlaceProposals = bAllowed and vData.proposals == true
+		self.bPlaceVerify = self.bPlaceProposals and vData.verify == true
+		if self.bPlaceProposals then self.nPlaceStageCount = tonumber(vData.queued) or 0 end
+		if not self.bPlaceProposals then
+			self:ClosePlaceMine()
+		elseif self.wndPlaceMine:IsShown() then
+			self:RenderPlaceMine()
+		end
 		if not self.bPlaceViews then self.tPlaceViews = nil end
-		if not self.bPlacePostures then self:ClosePlacePostures() end
+		if not self.bPlaceEmotes then self.strPlacePostureTab = "postures" end
+		if not self.bPlacePostures and not self.bPlaceEmotes then self:ClosePlacePostures() end
 		if not self.bPlaceScriptSpawns then
 			self.tPlaceQueue = nil
 			if self.bPlaceShowingQueue then self:ClosePlaceSuggestions() end
@@ -3278,6 +4091,20 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			elseif not bWasNotified then
 				self:PrintPlaceNotice("Placement Studio is only available to trusted placement testers.")
 			end
+		end
+		return
+	end
+
+	if strKind == "mine" or strKind == "mine_item" or strKind == "withdrawn" or strKind == "verified" then
+		self:HandlePlaceMinePayload(strKind, vData)
+		return
+	end
+
+	if strKind == "staged" then
+		if self.bPlaceProposals then
+			self:ClearPlaceSubmitPending()
+			self.nPlaceStageCount = tonumber(vData.n) or 0
+			self:FinishPlacementSubmission("Edit staged. Select another object or open Staged Edits.", "ok")
 		end
 		return
 	end
@@ -3315,11 +4142,16 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 	end
 
 	if strKind == "queued" or strKind == "batch" then
-		if not self.bPlaceScriptSpawns then return end
+		if not self.bPlaceScriptSpawns and not self.bPlaceProposals then return end
 		if strKind == "batch" and type(vData.items) == "table" then
+			if self.bPlaceBatchPending then self:ClearPlaceSubmitPending() end
 			self.tPlaceQueue = vData.items
+			self.nPlaceStageCount = #vData.items
+			self:RefreshPlaceSuggestionButtons()
 			if self.bPlaceShowingQueue then self:RenderPlaceSuggestions() end
 		elseif strKind == "queued" and vData.ok == true and type(vData.item) == "table" then
+			self.nPlaceStageCount = tonumber(vData.n) or 0
+			self:RefreshPlaceSuggestionButtons()
 			local strLabel = vData.item.script_spawn == true and "Script spawn queued" or "Edit queued"
 			self:ShowPlacementStatus(string.format("%s (%s/%s).", strLabel, tostring(vData.n or "?"), tostring(vData.max or "?")), "ok")
 			if self.bPlaceShowingQueue then self:SendPlaceCommand("/s !place batch") end
@@ -3357,6 +4189,13 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			t.swap = nil
 		end
 		if self.bPlacePostures and ktPlacePostureLabels[vData.posture] then t.posture = vData.posture end
+		if self.bPlaceScale and tonumber(vData.scale) then t.scale = tonumber(vData.scale) end
+		if self.bPlaceTilt then
+			if tonumber(vData.pitch) then t.pitch = tonumber(vData.pitch) t.pitch_deg = tonumber(vData.pitch_deg) or RadToDeg(t.pitch) end
+			if tonumber(vData.roll) then t.roll = tonumber(vData.roll) t.roll_deg = tonumber(vData.roll_deg) or RadToDeg(t.roll) end
+			if vData.supports_3d ~= nil or vData.yaw_only ~= nil then t.supports_3d = TargetSupports3DTilt(vData) end
+		end
+		if self.bPlaceEmotes and tonumber(vData.emote) then t.emote = tonumber(vData.emote) end
 		self:RefreshPlacementReadout()
 		self:RefreshPlacementControls()
 		if self.wndPlaceSimilar:IsShown() then self:RenderPlaceSimilar() end
@@ -3376,12 +4215,88 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		if not strLabel then return end
 		t.posture = vData.posture
 		if ktPlacePostureLabels[vData.old] then t.oldPosture = vData.old end
+		if self.bPlaceEmotes then t.emote = tonumber(vData.emote) or 0 end
+		self:RefreshPlacementReadout()
 		self:RefreshPlacementControls()
 		self:ShowPlacementStatus("Previewing posture: " .. strLabel .. ".", "info")
 		return
 	end
 
-	if strKind == "select" or (strKind == "new" and self.bPlacePostures) then
+	if strKind == "scale" then
+		local t = self.tPlaceTarget
+		if not self.bPlaceScale or not self:CanEditPlacementTarget() or vData.row ~= t.row then return end
+		if t.add and vData.unit ~= nil and vData.unit ~= t.unit then return end
+		if vData.ok ~= true then
+			self:ShowPlacementStatus(tostring(vData.msg or "Scale preview failed."), "err")
+			return
+		end
+		local fScale = tonumber(vData.scale)
+		if not fScale or fScale < 0.1 or fScale > 10.0 then return end
+		t.scale = fScale
+		local fOld = tonumber(vData.old)
+		if fOld and fOld >= 0.1 and fOld <= 10.0 then t.oldScale = fOld end
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus(string.format("Previewing scale: %.2fx.", fScale), "info")
+		return
+	end
+
+	if strKind == "tilt" then
+		local t = self.tPlaceTarget
+		if not self.bPlaceTilt or not self:CanEditPlacementTarget() or vData.row ~= t.row then return end
+		if t.add and vData.unit ~= nil and vData.unit ~= t.unit then return end
+		if vData.ok ~= true then
+			self:ShowPlacementStatus(tostring(vData.msg or "Tilt preview failed."), "err")
+			return
+		end
+		local fPitch = tonumber(vData.pitch)
+		local fRoll = tonumber(vData.roll)
+		if not fPitch or not fRoll then return end
+		t.pitch = fPitch
+		t.roll = fRoll
+		t.pitch_deg = tonumber(vData.pitch_deg) or RadToDeg(fPitch)
+		t.roll_deg = tonumber(vData.roll_deg) or RadToDeg(fRoll)
+		if vData.supports_3d ~= nil or vData.yaw_only ~= nil then
+			t.supports_3d = TargetSupports3DTilt(vData)
+		end
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus(string.format("Previewing tilt: Pitch %+.1f°, Roll %+.1f°.", t.pitch_deg, t.roll_deg), "info")
+		return
+	end
+
+	if strKind == "emote" then
+		local t = self.tPlaceTarget
+		if not self.bPlaceEmotes or not self:CanEditPlacementTarget() or vData.row ~= t.row then return end
+		if t.add and vData.unit ~= nil and vData.unit ~= t.unit then return end
+		if vData.ok ~= true then
+			self:ShowPlacementStatus(tostring(vData.msg or "Emote preview failed."), "err")
+			return
+		end
+		local nEmote = tonumber(vData.emote)
+		if nEmote == nil or nEmote < 0 or nEmote > 16383 or nEmote ~= math.floor(nEmote) then return end
+		t.emote = nEmote
+		local nOldEmote = tonumber(vData.old_emote)
+		if nOldEmote ~= nil and nOldEmote >= 0 and nOldEmote <= 16383 and nOldEmote == math.floor(nOldEmote) then
+			t.oldEmote = nOldEmote
+		end
+		if ktPlacePostureLabels[vData.posture] then
+			t.posture = vData.posture
+		elseif self.bPlacePostures then
+			t.posture = nEmote ~= 0 and 7 or 0
+		end
+		self:RefreshPlacementReadout()
+		self:RefreshPlacementControls()
+		if nEmote == 0 then
+			self:ShowPlacementStatus("Cleared emote (Stand).", "info")
+		else
+			local strLabel = type(vData.label) == "string" and vData.label ~= "" and vData.label or FormatPlaceEmote(nEmote)
+			self:ShowPlacementStatus("Previewing emote: " .. strLabel .. ".", "info")
+		end
+		return
+	end
+
+	if strKind == "select" or (strKind == "new" and (self.bPlacePostures or self.bPlaceScale or self.bPlaceTilt or self.bPlaceEmotes)) then
 		if not self.bPlacementAllowed then return end
 		self:ClearPlaceSubmitPending()
 		self:ClosePlaceSimilar()
@@ -3395,6 +4310,13 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			local t = self.tPlaceTarget
 			if bAdd and t and t.add and vData.unit ~= nil and t.unit == vData.unit then
 				if ktPlacePostureLabels[vData.posture] then t.posture = vData.posture end
+				if self.bPlaceScale and tonumber(vData.scale) then t.scale = tonumber(vData.scale) end
+				if self.bPlaceTilt then
+					if tonumber(vData.pitch) then t.pitch = tonumber(vData.pitch) t.pitch_deg = tonumber(vData.pitch_deg) or RadToDeg(t.pitch) end
+					if tonumber(vData.roll) then t.roll = tonumber(vData.roll) t.roll_deg = tonumber(vData.roll_deg) or RadToDeg(t.roll) end
+					if vData.supports_3d ~= nil or vData.yaw_only ~= nil then t.supports_3d = TargetSupports3DTilt(vData) end
+				end
+				if self.bPlaceEmotes and tonumber(vData.emote) then t.emote = tonumber(vData.emote) end
 				self:RefreshPlacementReadout()
 				self:RefreshPlacementControls()
 				return
@@ -3405,6 +4327,11 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			local fZ = tonumber(vData.z) or 0
 			local fYaw = tonumber(vData.yaw) or 0
 			local nPosture = self.bPlacePostures and ktPlacePostureLabels[vData.posture] and vData.posture or nil
+			local fScale = self.bPlaceScale and (tonumber(vData.scale) or 1.0) or nil
+			local fPitch = self.bPlaceTilt and (tonumber(vData.pitch) or 0) or nil
+			local fRoll = self.bPlaceTilt and (tonumber(vData.roll) or 0) or nil
+			local nEmote = self.bPlaceEmotes and (tonumber(vData.emote) or 0) or nil
+			local bSupports3d = TargetSupports3DTilt(vData)
 			self.tPlaceTarget = {
 				editable = true,
 				script_spawn = bScript == true,
@@ -3416,8 +4343,20 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 				source = vData.src,
 				pending = type(vData.pending) == "table" and vData.pending or nil,
 				moving = vData.moving,
+				supports_3d = bSupports3d,
+				yaw_only = not bSupports3d,
 				oldPosture = bAdd and 0 or nPosture,
 				posture = nPosture,
+				oldScale = bAdd and (self.bPlaceScale and 1.0 or nil) or fScale,
+				scale = fScale,
+				oldPitch = bAdd and (self.bPlaceTilt and 0 or nil) or fPitch,
+				pitch = fPitch,
+				oldRoll = bAdd and (self.bPlaceTilt and 0 or nil) or fRoll,
+				roll = fRoll,
+				pitch_deg = self.bPlaceTilt and (tonumber(vData.pitch_deg) or RadToDeg(fPitch or 0)) or nil,
+				roll_deg = self.bPlaceTilt and (tonumber(vData.roll_deg) or RadToDeg(fRoll or 0)) or nil,
+				oldEmote = bAdd and (self.bPlaceEmotes and 0 or nil) or nEmote,
+				emote = nEmote,
 				creature = tonumber(vData.creature),
 				name = tostring(vData.name or "Unknown"),
 				world = tonumber(vData.world),
@@ -3493,6 +4432,13 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		if vData.z ~= nil then t.z = tonumber(vData.z) or t.z end
 		if vData.yaw ~= nil then t.yaw = tonumber(vData.yaw) or t.yaw end
 		if self.bPlacePostures and ktPlacePostureLabels[vData.posture] then t.posture = vData.posture end
+		if self.bPlaceScale and tonumber(vData.scale) then t.scale = tonumber(vData.scale) end
+		if self.bPlaceTilt then
+			if tonumber(vData.pitch) then t.pitch = tonumber(vData.pitch) t.pitch_deg = tonumber(vData.pitch_deg) or RadToDeg(t.pitch) end
+			if tonumber(vData.roll) then t.roll = tonumber(vData.roll) t.roll_deg = tonumber(vData.roll_deg) or RadToDeg(t.roll) end
+			if vData.supports_3d ~= nil or vData.yaw_only ~= nil then t.supports_3d = TargetSupports3DTilt(vData) end
+		end
+		if self.bPlaceEmotes and tonumber(vData.emote) then t.emote = tonumber(vData.emote) end
 		t.dx = tonumber(vData.dx) or 0
 		t.dy = tonumber(vData.dy) or 0
 		t.dz = tonumber(vData.dz) or 0
@@ -3520,6 +4466,20 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		if type(t) == "table" then
 			t.swap = nil
 			t.posture = ktPlacePostureLabels[vData.posture] and vData.posture or t.oldPosture
+			if self.bPlaceScale then
+				local fResetScale = tonumber(vData.scale)
+				t.scale = (fResetScale and fResetScale >= 0.1 and fResetScale <= 10.0) and fResetScale or t.oldScale
+			end
+			if self.bPlaceTilt then
+				t.pitch = tonumber(vData.pitch) or t.oldPitch
+				t.roll = tonumber(vData.roll) or t.oldRoll
+				t.pitch_deg = tonumber(vData.pitch_deg) or RadToDeg(t.pitch or 0)
+				t.roll_deg = tonumber(vData.roll_deg) or RadToDeg(t.roll or 0)
+			end
+			if self.bPlaceEmotes then
+				local nResetEmote = tonumber(vData.emote)
+				t.emote = (nResetEmote and nResetEmote >= 0 and nResetEmote <= 16383) and nResetEmote or t.oldEmote
+			end
 			if t.ox ~= nil then t.x = t.ox end
 			if t.oy ~= nil then t.y = t.oy end
 			if t.oz ~= nil then t.z = t.oz end
@@ -3548,7 +4508,10 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		local strMessage = strKind == "batch_submitted"
 			and string.format("Submitted batch #%s.", tostring(vData.batch or "?"))
 			or string.format("Submitted proposal #%s.", tostring(vData.id or "?"))
-		if strKind == "batch_submitted" then self.tPlaceQueue = nil end
+		if strKind == "batch_submitted" then
+			self.tPlaceQueue = nil
+			self.nPlaceStageCount = 0
+		end
 		self:FinishPlacementSubmission(strMessage, "ok")
 		return
 	end
@@ -3580,7 +4543,15 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self.wndPlaceSimilarStatus:SetText(strMsg)
 		end
 		if self.wndPlaceSuggestions and self.wndPlaceSuggestions:IsShown() then
+			self:RenderPlaceSuggestions()
 			self.wndPlaceSuggestionsStatus:SetText(strMsg)
+			if self.bPlaceShowingQueue and strCode == "duplicate_batch" then
+				self:SendPlaceCommand("/s !place batch")
+			end
+		end
+		if self.wndPlaceMine and self.wndPlaceMine:IsShown() then
+			self:RefreshPlaceMineActions()
+			self.wndPlaceMineStatus:SetText(strMsg)
 		end
 	end
 end

@@ -33,6 +33,25 @@ public sealed record BugScreenshotAttachResult(
     string Message,
     bool Skipped = false);
 
+/// <summary>A screenshot file the launcher's picker offers, newest first.</summary>
+public sealed record ScreenshotFileInfo(string Path, string FileName, DateTimeOffset TakenUtc, long Size);
+
+/// <summary>Progress of a multi-screenshot upload: <paramref name="Index"/> is 1-based.</summary>
+public sealed record BugScreenshotBatchProgress(int Index, int Total, string FileName);
+
+/// <summary>Outcome of attaching several screenshots to one bug report.</summary>
+public sealed record BugScreenshotBatchResult(
+    int Attached,
+    int AlreadyAttached,
+    int OverLimit,
+    int Failed,
+    string? BugRef,
+    string Message,
+    IReadOnlyList<BugScreenshotAttachResult> Items)
+{
+    public bool AnyAttached => Attached > 0;
+}
+
 /// <summary>
 /// Locates WildStar screenshots (Windows and Linux/Wine), converts BMP screenshots to PNG within the server's
 /// size cap, watches for screenshots captured around an in-game <c>/bugreport</c>, and exposes a one-click
@@ -215,6 +234,174 @@ public sealed class BugScreenshotService : IDisposable
         {
             _uploadGate.Release();
         }
+    }
+
+    /// <summary>Most screenshots the picker lists (the newest across every candidate folder).</summary>
+    public const int DefaultPickerLimit = 48;
+
+    /// <summary>The newest supported screenshots across all existing candidate directories, newest first, one entry per file.</summary>
+    public IReadOnlyList<ScreenshotFileInfo> ListRecentScreenshots(int max = DefaultPickerLimit)
+    {
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var found = new List<ScreenshotFileInfo>();
+        foreach (string dir in FindScreenshotDirectories())
+        {
+            if (!Directory.Exists(dir))
+                continue;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir))
+                {
+                    if (!IsSupportedScreenshotPath(file))
+                        continue;
+                    if (DescribeFile(file) is { } info && seen.Add(info.Path))
+                        found.Add(info);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Ignore inaccessible candidate folders and list the remaining ones.
+            }
+        }
+        return found.OrderByDescending(f => f.TakenUtc).ThenBy(f => f.FileName, StringComparer.Ordinal).Take(Math.Max(0, max)).ToList();
+    }
+
+    /// <summary>Describes one supported, non-empty screenshot file (for "Browse…" picks too); null when it is missing or unsupported.</summary>
+    public static ScreenshotFileInfo? DescribeFile(string path)
+    {
+        if (!IsSupportedScreenshotPath(path))
+            return null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length == 0)
+                return null;
+            return new(Path.GetFullPath(path), info.Name, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero), info.Length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The signed-in account's recent bug reports (up to the server's 20) and attachment limits, for the picker.</summary>
+    public Task<AscensionResult<LauncherBugList>> GetRecentReportsAsync(CancellationToken ct = default) =>
+        _api.IsSignedIn
+            ? _api.GetLatestBugsAsync(limit: 20, ct)
+            : Task.FromResult(new AscensionResult<LauncherBugList>(null, "Sign in to attach screenshots to your bug reports."));
+
+    /// <summary>Screenshots a report can still take: the server's per-report cap less what it already holds.</summary>
+    public static int RemainingSlots(LauncherBugReport report, LauncherBugList list) =>
+        !report.CanAttach || list.AttachmentMaxPerReport is not { } max ? 0 : Math.Max(0, max - report.Attachments);
+
+    /// <summary>
+    /// Attaches the chosen screenshots, in order, to bug report <paramref name="bugRef"/>: one at a time (BMP converted
+    /// to PNG within the server's size cap), never more than the report's remaining slots, skipping files already
+    /// attached. A failed file does not stop the rest; a sign-out or cancellation does, and the result says how far it got.
+    /// </summary>
+    public async Task<BugScreenshotBatchResult> AttachScreenshotsAsync(
+        string bugRef,
+        IReadOnlyList<string> files,
+        IProgress<BugScreenshotBatchProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!_api.IsSignedIn)
+            return new(0, 0, 0, 0, null, "Sign in to attach screenshots to your bug reports.", []);
+
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var unique = new HashSet<string>(comparer);
+        var chosen = new List<string>();
+        int missing = 0;
+        foreach (string f in files)
+        {
+            if (DescribeFile(f) is not { } info)
+                missing++;
+            else if (unique.Add(info.Path))
+                chosen.Add(info.Path); // the same file picked twice goes once
+        }
+        if (chosen.Count == 0)
+            return new(0, 0, 0, missing, bugRef, missing > 0 ? "The selected screenshots couldn't be read." : "No screenshots selected.", []);
+
+        await _uploadGate.WaitAsync(ct);
+        try
+        {
+            AscensionResult<LauncherBugList> latest = await _api.GetLatestBugsAsync(limit: 20, ct);
+            if (latest.Value is not { } list)
+                return new(0, 0, 0, 0, bugRef, latest.Error ?? "Couldn't check your bug reports.", []);
+            if (list.AttachmentMaxBytes is null || list.AttachmentMaxPerReport is null)
+                return new(0, 0, 0, 0, bugRef, "Screenshot attachments aren't enabled on this server yet.", []);
+            LauncherBugReport? report = list.Reports.FirstOrDefault(r => r.Ref == bugRef);
+            if (report is null)
+                return new(0, 0, 0, 0, bugRef, $"Bug #{bugRef} isn't one of your recent reports.", []);
+            if (!report.CanAttach)
+                return new(0, 0, 0, 0, bugRef, $"Bug #{bugRef} can't take more screenshots (closed, too old, or at the attachment limit).", []);
+
+            int slots = RemainingSlots(report, list);
+            List<string> batch = chosen.Take(slots).ToList();
+            int overLimit = chosen.Count - batch.Count;
+
+            var items = new List<BugScreenshotAttachResult>();
+            int attached = 0, already = 0, failed = missing;
+            string? firstError = null;
+            bool stopped = false;
+            for (int i = 0; i < batch.Count; i++)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    stopped = true;
+                    break;
+                }
+                progress?.Report(new(i + 1, batch.Count, Path.GetFileName(batch[i])));
+                BugScreenshotAttachResult r;
+                try
+                {
+                    r = await PrepareAndUploadLockedAsync(batch[i], bugRef, list.AttachmentMaxBytes.Value, isAuto: false, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    stopped = true;
+                    break;
+                }
+                items.Add(r);
+                if (r.Success)
+                    attached++;
+                else if (r.Skipped)
+                    already++;
+                else
+                {
+                    failed++;
+                    firstError ??= r.Message;
+                    if (!_api.IsSignedIn)
+                    {
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
+            int notTried = batch.Count - items.Count;
+            return new(attached, already, overLimit, failed + notTried, bugRef,
+                BatchMessage(bugRef, attached, already, overLimit, failed, notTried, stopped, list.AttachmentMaxPerReport.Value, firstError), items);
+        }
+        finally
+        {
+            _uploadGate.Release();
+        }
+    }
+
+    static string BatchMessage(string bugRef, int attached, int already, int overLimit, int failed, int notTried, bool stopped, int maxPerReport, string? firstError)
+    {
+        static string N(int n) => n == 1 ? "1 screenshot" : $"{n} screenshots";
+        var parts = new List<string>();
+        parts.Add(attached > 0 ? $"Attached {N(attached)} to bug #{bugRef}." : $"No new screenshots attached to bug #{bugRef}.");
+        if (already > 0)
+            parts.Add($"{(already == 1 ? "1 was" : $"{already} were")} already attached.");
+        if (overLimit > 0)
+            parts.Add($"{N(overLimit)} left out: a report holds at most {maxPerReport}.");
+        if (failed > 0)
+            parts.Add(firstError is { } e && failed == 1 ? e : $"{N(failed)} failed{(firstError is { } e2 ? $" ({e2})" : "")}.");
+        if (stopped && notTried > 0)
+            parts.Add($"Stopped before the last {N(notTried)}.");
+        return string.Join(" ", parts);
     }
 
     /// <summary>

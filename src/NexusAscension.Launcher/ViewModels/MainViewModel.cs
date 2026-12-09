@@ -44,7 +44,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     bool attachingScreenshot;
 
-    public string AttachScreenshotLabel => AttachingScreenshot ? "ATTACHING…" : "ATTACH SCREENSHOT";
+    public string AttachScreenshotLabel => AttachingScreenshot ? "ATTACHING…" : "ATTACH SCREENSHOTS";
 
     partial void OnAttachingScreenshotChanged(bool value) => OnPropertyChanged(nameof(AttachScreenshotLabel));
 
@@ -300,8 +300,15 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Asks the window to show the multi-screenshot picker for this service.</summary>
+    public event Action<ScreenshotPickerViewModel>? RequestScreenshotPicker;
+
+    /// <summary>
+    /// ATTACH SCREENSHOTS: opens the picker (the newest screenshot starts ticked, so one click still attaches it), where
+    /// the player chooses a ticket and any number of screenshots up to that ticket's free slots.
+    /// </summary>
     [RelayCommand]
-    public async Task AttachLatestScreenshot()
+    public void OpenScreenshotPicker()
     {
         if (AttachingScreenshot)
             return;
@@ -310,28 +317,21 @@ public partial class MainViewModel : ObservableObject
             PlayStatus = "Sign in to attach screenshots to your bug reports.";
             return;
         }
-        AttachingScreenshot = true;
-        PlayStatus = "Attaching latest screenshot…";
-        try
+        BugScreenshotService svc = _bugScreenshots ?? new BugScreenshotService(_config, new AccountBugScreenshotApi(() => _account));
+        var picker = new ScreenshotPickerViewModel(svc);
+        picker.Completed += message => PlayStatus = message;
+        RequestScreenshotPicker?.Invoke(picker);
+    }
+
+    /// <summary>The window calls this while the picker is open (true) and once it has closed (false).</summary>
+    public void SetScreenshotPickerOpen(bool open)
+    {
+        AttachingScreenshot = open;
+        if (!open && !_account.IsSignedIn && IsLoggedIn)
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            BugScreenshotService svc = _bugScreenshots ?? new BugScreenshotService(_config, new AccountBugScreenshotApi(() => _account));
-            BugScreenshotAttachResult result = await svc.AttachLatestScreenshotAsync(cts.Token);
-            if (!_account.IsSignedIn && IsLoggedIn)
-            {
-                AccountName = null;
-                IsLoggedIn = false;
-                SyncBugScreenshotWatcher();
-            }
-            PlayStatus = result.Message;
-        }
-        catch (OperationCanceledException)
-        {
-            PlayStatus = "Screenshot upload timed out. Try again shortly.";
-        }
-        finally
-        {
-            AttachingScreenshot = false;
+            AccountName = null;
+            IsLoggedIn = false;
+            SyncBugScreenshotWatcher();
         }
     }
 

@@ -496,6 +496,145 @@ public class BugScreenshotTests
         Assert.Contains("signed out", revokedRes.Message);
     }
 
+    // ── Multi-screenshot picker (launcher ATTACH SCREENSHOTS) ────────────────────────────
+
+    sealed class SyncProgress<T> : IProgress<T>
+    {
+        public List<T> Reports { get; } = [];
+        public void Report(T value) => Reports.Add(value);
+    }
+
+    static string WriteShot(string dir, string name, byte[] bytes, DateTime mtimeUtc)
+    {
+        string path = Path.Combine(dir, name);
+        File.WriteAllBytes(path, bytes);
+        File.SetLastWriteTimeUtc(path, mtimeUtc);
+        return path;
+    }
+
+    static LauncherBugList ListWith(int attachments, bool canAttach = true, int maxPer = 5, string bugRef = "7-1") =>
+        new([new LauncherBugReport(bugRef, DateTimeOffset.UtcNow.AddMinutes(-3), 180, "quest", "door stuck", "door stuck",
+            "received", canAttach, attachments, [])], 8 * 1024 * 1024, maxPer);
+
+    [Fact]
+    public void Picker_Lists_Newest_Screenshots_Across_Folders_Once_Each_And_Capped()
+    {
+        using var dir = new TempDir();
+        string a = dir.Sub("docs"), b = dir.Sub("appdata");
+        DateTime t0 = new(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
+        WriteShot(a, "old.png", MakeValidPng(), t0);
+        WriteShot(b, "newest.bmp", MakeBmp(4, 4), t0.AddMinutes(9));
+        WriteShot(a, "mid.jpg", MakeValidJpeg(), t0.AddMinutes(5));
+        WriteShot(b, "notes.txt", [1, 2, 3], t0.AddMinutes(10));
+        WriteShot(a, "empty.png", [], t0.AddMinutes(11));
+        var svc = new BugScreenshotService(new MockBugApi(), () => [a, b, a, dir.Sub("missing-is-fine")]);
+
+        IReadOnlyList<ScreenshotFileInfo> all = svc.ListRecentScreenshots();
+        Assert.Equal(["newest.bmp", "mid.jpg", "old.png"], all.Select(f => f.FileName));
+        Assert.Equal(t0.AddMinutes(9), all[0].TakenUtc.UtcDateTime);
+        Assert.Equal(["newest.bmp", "mid.jpg"], svc.ListRecentScreenshots(max: 2).Select(f => f.FileName));
+        Assert.Null(BugScreenshotService.DescribeFile(Path.Combine(b, "notes.txt")));
+        Assert.Null(BugScreenshotService.DescribeFile(Path.Combine(a, "empty.png")));
+        Assert.Null(BugScreenshotService.DescribeFile(Path.Combine(a, "gone.png")));
+    }
+
+    [Fact]
+    public async Task Picker_Attaches_Several_In_Order_Converts_Bmp_And_Skips_A_Repeat()
+    {
+        using var dir = new TempDir();
+        string shots = dir.Sub("shots");
+        DateTime t0 = DateTime.UtcNow.AddMinutes(-2);
+        byte[] png = MakeValidPng(3, 3);
+        string first = WriteShot(shots, "a.png", png, t0);
+        string twin = WriteShot(shots, "a-copy.png", png, t0.AddSeconds(1));
+        string bmp = WriteShot(shots, "b.bmp", MakeBmp(6, 4), t0.AddSeconds(2));
+        string jpg = WriteShot(shots, "c.jpg", MakeValidJpeg(), t0.AddSeconds(3));
+        var api = new MockBugApi { ListResponses = new([new(ListWith(attachments: 1), null)]) };
+        var svc = new BugScreenshotService(api, () => [shots]);
+        var progress = new SyncProgress<BugScreenshotBatchProgress>();
+
+        BugScreenshotBatchResult r = await svc.AttachScreenshotsAsync("7-1", [first, twin, bmp, jpg, first], progress);
+
+        Assert.Equal((3, 1, 0, 0), (r.Attached, r.AlreadyAttached, r.OverLimit, r.Failed));
+        Assert.Equal(3, api.Uploads.Count);
+        Assert.All(api.Uploads, u => Assert.Equal("7-1", u.BugRef));
+        Assert.Equal(["image/png", "image/png", "image/jpeg"], api.Uploads.Select(u => u.ContentType));
+        Assert.Equal([1, 2, 3, 4], progress.Reports.Select(p => p.Index));
+        Assert.All(progress.Reports, p => Assert.Equal(4, p.Total));
+        Assert.Equal("Attached 3 screenshots to bug #7-1. 1 was already attached.", r.Message);
+        Assert.Equal(1, api.GetLatestCalls);
+    }
+
+    [Fact]
+    public async Task Picker_Never_Sends_More_Than_The_Tickets_Free_Slots()
+    {
+        using var dir = new TempDir();
+        string shots = dir.Sub("shots");
+        DateTime t0 = DateTime.UtcNow.AddMinutes(-2);
+        var files = Enumerable.Range(0, 4).Select(i => WriteShot(shots, $"s{i}.png", MakeValidPng(2 + i, 2), t0.AddSeconds(i))).ToList();
+        var api = new MockBugApi { ListResponses = new([new(ListWith(attachments: 3), null)]) };
+        var svc = new BugScreenshotService(api, () => [shots]);
+
+        BugScreenshotBatchResult r = await svc.AttachScreenshotsAsync("7-1", files);
+
+        Assert.Equal((2, 2), (r.Attached, r.OverLimit));
+        Assert.Equal(2, api.UploadCalls);
+        Assert.Equal("Attached 2 screenshots to bug #7-1. 2 screenshots left out: a report holds at most 5.", r.Message);
+        Assert.Equal(2, BugScreenshotService.RemainingSlots(ListWith(3).Reports[0], ListWith(3)));
+        Assert.Equal(0, BugScreenshotService.RemainingSlots(ListWith(7).Reports[0], ListWith(7)));
+        Assert.Equal(0, BugScreenshotService.RemainingSlots(ListWith(0, canAttach: false).Reports[0], ListWith(0, canAttach: false)));
+    }
+
+    [Fact]
+    public async Task Picker_Keeps_Going_Past_A_Failed_Upload_But_Stops_When_Signed_Out()
+    {
+        using var dir = new TempDir();
+        string shots = dir.Sub("shots");
+        DateTime t0 = DateTime.UtcNow.AddMinutes(-2);
+        var files = Enumerable.Range(0, 3).Select(i => WriteShot(shots, $"s{i}.png", MakeValidPng(2 + i, 3), t0.AddSeconds(i))).ToList();
+
+        var flaky = new MockBugApi { ListResponses = new([new(ListWith(0), null)]), FailCalls = [2] };
+        BugScreenshotBatchResult r = await new BugScreenshotService(flaky, () => [shots]).AttachScreenshotsAsync("7-1", files);
+        Assert.Equal((2, 1), (r.Attached, r.Failed));
+        Assert.Equal(3, flaky.UploadCalls);
+        Assert.Contains("server busy", r.Message);
+
+        var revoked = new MockBugApi { ListResponses = new([new(ListWith(0), null)]), FailCalls = [2], SignOutOnFail = true, FailError = "signed out" };
+        BugScreenshotBatchResult stopped = await new BugScreenshotService(revoked, () => [shots]).AttachScreenshotsAsync("7-1", files);
+        Assert.Equal((1, 2), (stopped.Attached, stopped.Failed));
+        Assert.Equal(2, revoked.UploadCalls);
+        Assert.Contains("Stopped before the last 1 screenshot.", stopped.Message);
+    }
+
+    [Fact]
+    public async Task Picker_Refuses_Unknown_Closed_Full_Or_Disabled_Tickets_Without_Uploading()
+    {
+        using var dir = new TempDir();
+        string shots = dir.Sub("shots");
+        string file = WriteShot(shots, "s.png", MakeValidPng(), DateTime.UtcNow.AddMinutes(-1));
+
+        async Task<(BugScreenshotBatchResult R, MockBugApi Api)> Run(LauncherBugList list, string bugRef = "7-1", bool signedIn = true)
+        {
+            var api = new MockBugApi { IsSignedIn = signedIn, ListResponses = new([new(list, null)]) };
+            return (await new BugScreenshotService(api, () => [shots]).AttachScreenshotsAsync(bugRef, [file]), api);
+        }
+
+        var (unknown, a1) = await Run(ListWith(0), bugRef: "9-9");
+        Assert.Equal("Bug #9-9 isn't one of your recent reports.", unknown.Message);
+        var (closed, a2) = await Run(ListWith(0, canAttach: false));
+        Assert.Contains("can't take more screenshots", closed.Message);
+        var (full, a3) = await Run(ListWith(5));
+        Assert.Equal(1, full.OverLimit);
+        var (disabled, a4) = await Run(new LauncherBugList(ListWith(0).Reports, null, null));
+        Assert.Equal("Screenshot attachments aren't enabled on this server yet.", disabled.Message);
+        var (signedOut, a5) = await Run(ListWith(0), signedIn: false);
+        Assert.Equal("Sign in to attach screenshots to your bug reports.", signedOut.Message);
+        BugScreenshotBatchResult none = await new BugScreenshotService(new MockBugApi(), () => [shots]).AttachScreenshotsAsync("7-1", [Path.Combine(shots, "missing.png")]);
+        Assert.Equal("The selected screenshots couldn't be read.", none.Message);
+        Assert.All(new[] { a1, a2, a3, a4, a5 }, a => Assert.Empty(a.Uploads));
+        Assert.Equal(0, a5.GetLatestCalls);
+    }
+
     sealed class MockBugApi : IBugScreenshotApi
     {
         public bool IsSignedIn { get; set; } = true;
@@ -511,8 +650,22 @@ public class BugScreenshotTests
                 : new AscensionResult<LauncherBugList>(new LauncherBugList([], 8 * 1024 * 1024, 5), null));
         }
 
+        /// <summary>1-based upload calls that fail with <see cref="FailError"/> (nothing is recorded for them).</summary>
+        public HashSet<int> FailCalls { get; init; } = [];
+        public string FailError { get; init; } = "server busy";
+        /// <summary>Signs the account out when a failing call happens (as a revoked device would).</summary>
+        public bool SignOutOnFail { get; init; }
+        public int UploadCalls { get; private set; }
+
         public Task<AscensionResult<BugAttachmentUploaded>> UploadBugAttachmentAsync(string bugRef, byte[] imageBytes, string contentType, CancellationToken ct = default)
         {
+            UploadCalls++;
+            if (FailCalls.Contains(UploadCalls))
+            {
+                if (SignOutOnFail)
+                    IsSignedIn = false;
+                return Task.FromResult(new AscensionResult<BugAttachmentUploaded>(null, FailError));
+            }
             Uploads.Add((bugRef, imageBytes, contentType));
             return Task.FromResult(new AscensionResult<BugAttachmentUploaded>(
                 new BugAttachmentUploaded(Uploads.Count, contentType, imageBytes.Length, 4, 4), null));

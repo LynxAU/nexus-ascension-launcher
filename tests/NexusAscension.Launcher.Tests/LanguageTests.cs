@@ -217,12 +217,14 @@ public class AddonTests
             Assert.True(res.Files > 0);
             Assert.Contains("AutoEnter", res.Addons);
             Assert.Contains("NexusBugReport", res.Addons);
+            Assert.Contains("NexusUIFixes", res.Addons);   // #620: the AbilityVendor close guard ships with the others
 
             string appDataAddons = Path.Combine(roaming, "NCSOFT", "WildStar", "Addons");
             foreach (string root in new[] { svc.GameAddonsDir, appDataAddons })
             {
                 Assert.True(File.Exists(Path.Combine(root, "AutoEnter", "toc.xml")), root);
                 Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "toc.xml")), root);
+                Assert.True(File.Exists(Path.Combine(root, "NexusUIFixes", "NexusUIFixes.lua")), root);
                 Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.lua")), root);
                 Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.xml")), root);
             }
