@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.14","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.15","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -25,7 +25,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.14"
+local kAddonVersion  = "0.8.15"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -549,6 +549,18 @@ local function SanitizePlaceNote(strText, nMaxChars)
 	return TrimText(s)
 end
 
+local function FormatPlacePatrolAddCommand(strDwell)
+	local s = TrimText(tostring(strDwell or ""))
+	if s == "" then return "/s !place patrol add" end
+	local v = tonumber(s)
+	if not v or v ~= v or v == math.huge or v == -math.huge or v < 0 or v > 300 then
+		return nil, "Dwell must be 0..=300 seconds."
+	end
+	if v == 0 then return "/s !place patrol add" end
+	local strFmt = string.format("%.2f", v):gsub("0+$", ""):gsub("%.$", "")
+	return "/s !place patrol add " .. strFmt
+end
+
 -- Exposed for tests run outside the client.
 NexusBugReport.JsonEncode = JsonEncode
 NexusBugReport.JsonDecode = JsonDecode
@@ -571,6 +583,7 @@ NexusBugReport.HasPlaceTiltChange = HasPlaceTiltChange
 NexusBugReport.HasPlaceEmoteChange = HasPlaceEmoteChange
 NexusBugReport.ResolvePlaceSubmitAction = ResolvePlaceSubmitAction
 NexusBugReport.SanitizePlaceNote = SanitizePlaceNote
+NexusBugReport.FormatPlacePatrolAddCommand = FormatPlacePatrolAddCommand
 
 -----------------------------------------------------------------------------------------------
 -- Addon
@@ -2368,7 +2381,7 @@ local ktPlaceTurns = {
 local ktPlaceNearbyRadii = { PlaceNearby10 = 10, PlaceNearby25 = 25, PlaceNearby50 = 50 }
 local ktPlaceNearbyFilters = { PlaceNearbyAll = "all", PlaceNearbyProps = "props", PlaceNearbyEditable = "editable" }
 local ktPlaceSuggestionActions = {
-	move = "Move", rotate = "Rotate", remove_dup = "Flag duplicate", add = "New spawn", swap = "Swap", posture = "Posture", scale = "Scale",
+	move = "Move", rotate = "Rotate", remove_dup = "Flag duplicate", add = "New spawn", swap = "Swap", posture = "Posture", scale = "Scale", patrol = "Patrol",
 }
 
 local ktPlacePostureLabels = {
@@ -2377,7 +2390,7 @@ local ktPlacePostureLabels = {
 	"Emote", "Still Pose", "Death Pose", "Burrowed", "State 3 (AP_State3)", "Chair", "Mannequin",
 }
 local ktPlacePostureChoices = { 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11 }
-local ktPlaceSubmitLabels = { add = "Submit New Spawn", swap = "Submit Swap", posture = "Submit Posture", scale = "Submit Scale" }
+local ktPlaceSubmitLabels = { add = "Submit New Spawn", swap = "Submit Swap", posture = "Submit Posture", scale = "Submit Scale", patrol = "Submit Patrol" }
 
 local ktPlaceScaleDeltas = {
 	ScaleM25Btn = -0.25,
@@ -2569,6 +2582,8 @@ function NexusBugReport:InitPlacementForm()
 	for strName, _ in pairs(ktPlaceTiltDirs) do
 		self.tPlaceTiltBtns[strName] = self.wndPlaceTiltControls:FindChild(strName)
 	end
+	self:InitPlaceDupRow()
+	self:InitPlacementPatrolControls()
 	self.wndPlaceBottomSection = self.wndPlacement:FindChild("PlaceBottomSection")
 	self.wndPlaceNote = self.wndPlacement:FindChild("PlaceNoteInput")
 	self.wndPlaceActionHint = self.wndPlacement:FindChild("PlaceActionHint")
@@ -2616,12 +2631,17 @@ function NexusBugReport:ResetPlacementSessionState()
 	self.bPlaceScale = false
 	self.bPlaceTilt = false
 	self.bPlaceEmotes = false
+	self:ResetPlaceDupState()
 	self.strPlacePostureTab = "postures"
 	self.strPlaceEmoteCategory = "all"
 	self.nPlaceTiltStep = 15
 	self.bPlaceScriptSpawns = false
 	self.bPlaceProposals = false
 	self.bPlaceVerify = false
+	self.bPlacePatrols = false
+	self.tPlacePatrol = nil
+	self.bPlacePatrolPickingStaged = false
+	self:ClosePlacePatrol()
 	self.nPlaceStageCount = nil
 	self.bPlaceBatchPending = false
 	self.strPlaceWithdrawing = nil
@@ -2650,6 +2670,7 @@ function NexusBugReport:UpdatePlacementGateUI()
 		self:ClosePlaceSimilar()
 		self:ClosePlaceSuggestions()
 		self:ClosePlacePostures()
+		self:ClosePlacePatrol()
 		self.wndPlacement:Show(false)
 	end
 end
@@ -2791,11 +2812,21 @@ function NexusBugReport:RefreshPlacementLayout()
 			self.wndPlaceTiltRow:Show(false)
 		end
 	end
+	nY = self:LayoutPlaceDupRow(nY)
 	local nBottomTop = nY + 2
 	if self.wndPlaceBottomSection then
 		self.wndPlaceBottomSection:SetAnchorOffsets(0, nBottomTop, 0, nBottomTop + 190)
 	end
 	local nExtra = nBottomTop - 352
+	if self.wndPlacePatrolRow then
+		if self.bPlacePatrols == true then
+			self.wndPlacePatrolRow:Show(true)
+			self.wndPlacePatrolRow:SetAnchorOffsets(12, nBottomTop + 190, -12, nBottomTop + 218)
+			nExtra = nExtra + 32
+		else
+			self.wndPlacePatrolRow:Show(false)
+		end
+	end
 	if self.wndPlacement.GetAnchorOffsets then
 		local l, t, r, _ = self.wndPlacement:GetAnchorOffsets()
 		self.wndPlacement:SetAnchorOffsets(l, t, r, t + 550 + nExtra)
@@ -2996,6 +3027,7 @@ function NexusBugReport:RefreshPlacementControls()
 		self.wndPlaceSubmitBtn:SetText(ktPlaceSubmitLabels[strAction] or "Submit Fix")
 	end
 	self.wndPlaceStageBtn:Enable(bCanSubmit)
+	self:RefreshPlaceDupControls(bCanSubmit, strAction)
 	if self.wndPlaceNote and self.wndPlaceNote.Enable then
 		self.wndPlaceNote:Enable(bCanEdit)
 	end
@@ -3027,6 +3059,7 @@ function NexusBugReport:RefreshPlacementControls()
 			self.wndPlaceActionHint:SetText("Mode: -")
 		end
 	end
+	self:RefreshPlacePatrolSummary()
 end
 
 function NexusBugReport:OpenPlacementWindow()
@@ -3071,6 +3104,7 @@ function NexusBugReport:OnPlacementClosed()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
+	self:ClosePlacePatrol()
 	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
 		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
 	end
@@ -3140,6 +3174,7 @@ function NexusBugReport:ScanPlaceNearby(nRadius)
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
+	self:ClosePlacePatrol()
 	self.tPlaceNearbyItems = nil
 	self.wndPlaceNearby:Show(true)
 	self:RenderPlaceNearby()
@@ -3214,6 +3249,7 @@ function NexusBugReport:OnPlaceSimilar()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
+	self:ClosePlacePatrol()
 	self.tPlaceSimilar = nil
 	self.wndPlaceSimilar:Show(true)
 	self:RenderPlaceSimilar()
@@ -3293,6 +3329,7 @@ function NexusBugReport:OpenPlaceSuggestions(bViewing, bQueue)
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlacePostures()
+	self:ClosePlacePatrol()
 	self.bPlaceShowingViews = bViewing
 	self.bPlaceShowingQueue = bQueue
 	self.wndPlaceSuggestions:Show(true)
@@ -3383,6 +3420,7 @@ function NexusBugReport:OnPlaceMine()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
+	self:ClosePlacePatrol()
 	if not self.wndPlaceMine:IsShown() then
 		self.tPlaceMineRows = nil
 		self.strPlaceMineNext = nil
@@ -3626,6 +3664,13 @@ function NexusBugReport:RenderPlaceSuggestions()
 			if tItem.action ~= "remove_dup" and ((fItemPitch and math.abs(fItemPitch) > 1e-4) or (fItemRoll and math.abs(fItemRoll) > 1e-4)) then
 				tTooltip[#tTooltip + 1] = string.format("Tilt: P %+.1f°, R %+.1f°", RadToDeg(fItemPitch or 0), RadToDeg(fItemRoll or 0))
 			end
+			local nPatrolWps = tonumber(tItem.patrol_n)
+			if nPatrolWps and nPatrolWps > 0 then
+				local strMode = tItem.patrol_mode == "ping_pong" and "Ping-Pong" or "Loop"
+				local strPatrol = string.format("Patrol: %d WPs (%s)", nPatrolWps, strMode)
+				tTooltip[#tTooltip + 1] = strPatrol
+				strDetail = strDetail .. "  •  " .. strPatrol
+			end
 			if type(tItem.note) == "string" and #tItem.note > 0 then
 				tTooltip[#tTooltip + 1] = Truncate(tItem.note, 160)
 				if tItem.action ~= "posture" then strDetail = strDetail .. "  •  " .. Truncate(tItem.note, 52) end
@@ -3778,6 +3823,7 @@ function NexusBugReport:OnPlacePostureMenu()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
+	self:ClosePlacePatrol()
 	local nCurrentEmote = self.tPlaceTarget and tonumber(self.tPlaceTarget.emote) or 0
 	if not self.bPlacePostures then
 		self.strPlacePostureTab = "emotes"
@@ -3997,16 +4043,21 @@ function NexusBugReport:OnPlaceSubmit(wndHandler)
 	pcall(function()
 		if not self:CanEditPlacementTarget() then return end
 		if self.bPlaceSubmitPending then return end
-		local bStage = wndHandler and wndHandler:GetName() == "PlaceStageBtn"
+		local strBtn = wndHandler and wndHandler:GetName() or ""
+		local bThenDup = strBtn == "PlaceStageDupBtn"
+		local bStage = strBtn == "PlaceStageBtn" or bThenDup
 		if bStage and not self.bPlaceProposals then return end
+		if bThenDup and not self.bPlaceDuplicate then return end
 		local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, self.tPlaceTarget)
+		if bThenDup and strAction == "remove_dup" then return end
 		if self.tPlaceTarget.moving == "patrol" and (strAction == "move" or strAction == "rotate") then
 			self:ShowPlacementStatus("Report patrol route issues in the Bug tab.", "warn")
 			return
 		end
 		if not self:CheckPlaceDebounce() then return end
 		local strNote = SanitizePlaceNote(self.wndPlaceNote and self.wndPlaceNote:GetText() or "")
-		local strCmd = "/s !place " .. (bStage and "stage " or "submit ") .. strAction
+		local strCmd = "/s !place " .. (bThenDup and "stagedup " or bStage and "stage " or "submit ") .. strAction
+		self.strPlaceDupNote = bThenDup and strNote or nil
 		if strNote ~= "" then strCmd = strCmd .. " " .. strNote end
 
 		self.bPlaceSubmitPending = true
@@ -4017,9 +4068,187 @@ function NexusBugReport:OnPlaceSubmit(wndHandler)
 			pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
 		end
 		self:RefreshPlacementControls()
-		self:ShowPlacementStatus(bStage and "Staging edit..." or ("Submitting proposal (" .. strAction .. ")..."), "info")
+		self:ShowPlacementStatus(bThenDup and "Staging edit and copying it..." or bStage and "Staging edit..." or ("Submitting proposal (" .. strAction .. ")..."), "info")
 		pcall(ChatSystemLib.Command, strCmd)
 	end)
+end
+
+-----------------------------------------------------------------------------------------------
+-- Placement Studio: Duplicate / Multiply (Batch 47)
+--   Duplicate      `!place dup`: an unedited selection becomes a new-spawn preview 2 m to its right
+--   Stage & Dup    `!place stagedup <action> [note]`: stage the edit, then preview a copy beside it
+--   Multiply       `!place multiply <n> <spacing>`: stage n copies in a row (the batch caps it at 25)
+-- Shown only when the server's hello says {"duplicate":true}.
+-----------------------------------------------------------------------------------------------
+local ktPlaceMultiplyCounts = { 2, 3, 5, 10 }
+local ktPlaceMultiplySpacings = { 1, 2, 3, 5 }
+local kPlaceBatchMax = 25
+
+local function CycleNext(tList, vCur)
+	for i, v in ipairs(tList) do
+		if v == vCur then return tList[(i % #tList) + 1] end
+	end
+	return tList[1]
+end
+
+-- Whether the selection shows an edit the server would lose on a plain Duplicate.
+local function IsPlaceTargetEdited(t)
+	if type(t) ~= "table" then return false end
+	return t.add == true or t.swap ~= nil or t.moved == true
+		or math.abs(tonumber(t.dist) or 0) > 1e-3 or math.abs(tonumber(t.dyaw_deg) or 0) > 0.05
+		or HasPlaceScaleChange(t) or HasPlaceTiltChange(t) or HasPlacePostureChange(t)
+end
+
+function NexusBugReport:ResetPlaceDupState()
+	self.bPlaceDuplicate = false
+	self.bPlaceDupPending = false
+	self.strPlaceDupNote = nil
+	self.nPlaceMultiplyCount = self.nPlaceMultiplyCount or 3
+	self.nPlaceMultiplySpacing = self.nPlaceMultiplySpacing or 2
+end
+
+function NexusBugReport:InitPlaceDupRow()
+	self.wndPlaceDupRow = self.wndPlacement:FindChild("PlaceDupRow")
+	if not self.wndPlaceDupRow then return end
+	self.wndPlaceDupBtn = self.wndPlaceDupRow:FindChild("PlaceDupBtn")
+	self.wndPlaceStageDupBtn = self.wndPlaceDupRow:FindChild("PlaceStageDupBtn")
+	self.wndPlaceMultiplyCountBtn = self.wndPlaceDupRow:FindChild("PlaceMultiplyCountBtn")
+	self.wndPlaceMultiplySpacingBtn = self.wndPlaceDupRow:FindChild("PlaceMultiplySpacingBtn")
+	self.wndPlaceMultiplyBtn = self.wndPlaceDupRow:FindChild("PlaceMultiplyBtn")
+	self.nPlaceMultiplyCount = self.nPlaceMultiplyCount or 3
+	self.nPlaceMultiplySpacing = self.nPlaceMultiplySpacing or 2
+end
+
+-- The Copy row sits under Scale / Tilt; returns the next free y.
+function NexusBugReport:LayoutPlaceDupRow(nY)
+	if not self.wndPlaceDupRow then return nY end
+	if self.bPlaceDuplicate == true then
+		self.wndPlaceDupRow:Show(true)
+		self.wndPlaceDupRow:SetAnchorOffsets(12, nY, -12, nY + 28)
+		return nY + 32
+	end
+	self.wndPlaceDupRow:Show(false)
+	return nY
+end
+
+function NexusBugReport:CanDuplicatePlacementTarget()
+	return self.bPlaceDuplicate == true
+		and self:CanEditPlacementTarget()
+		and not self.bPlaceSubmitPending
+		and not IsPlaceTargetEdited(self.tPlaceTarget)
+end
+
+function NexusBugReport:CanMultiplyPlacementTarget()
+	return self.bPlaceDuplicate == true
+		and self.bPlaceProposals == true
+		and self:CanEditPlacementTarget()
+		and not self.tPlaceTarget.swap
+		and not self.bPlaceFlagDup
+		and not self.bPlaceSubmitPending
+		and (self.nPlaceStageCount or 0) < kPlaceBatchMax
+end
+
+function NexusBugReport:RefreshPlaceDupControls(bCanSubmit, strAction)
+	if not self.wndPlaceDupRow then return end
+	local bCanDup = self:CanDuplicatePlacementTarget()
+	local bEdited = self:CanEditPlacementTarget() and IsPlaceTargetEdited(self.tPlaceTarget)
+	if self.wndPlaceDupBtn then
+		self.wndPlaceDupBtn:Enable(bCanDup)
+		self.wndPlaceDupBtn:SetTooltip(bEdited
+			and "This edit is not staged yet: Stage & Dup keeps it and copies it."
+			or "Preview a copy 2 m to its right, ready to nudge.")
+	end
+	if self.wndPlaceStageDupBtn then
+		self.wndPlaceStageDupBtn:Enable(self.bPlaceDuplicate == true and self.bPlaceProposals == true
+			and bCanSubmit == true and strAction ~= "remove_dup")
+	end
+	local bCanMultiply = self:CanMultiplyPlacementTarget()
+	local nFree = math.max(0, kPlaceBatchMax - (self.nPlaceStageCount or 0))
+	if self.wndPlaceMultiplyCountBtn then
+		self.wndPlaceMultiplyCountBtn:Enable(bCanMultiply)
+		self.wndPlaceMultiplyCountBtn:SetText(string.format("x%d", self.nPlaceMultiplyCount or 3))
+	end
+	if self.wndPlaceMultiplySpacingBtn then
+		self.wndPlaceMultiplySpacingBtn:Enable(bCanMultiply)
+		self.wndPlaceMultiplySpacingBtn:SetText(string.format("%d m", self.nPlaceMultiplySpacing or 2))
+	end
+	if self.wndPlaceMultiplyBtn then
+		self.wndPlaceMultiplyBtn:Enable(bCanMultiply)
+		self.wndPlaceMultiplyBtn:SetTooltip(string.format("Stage %d copies %d m apart to its right (%d batch slots free).",
+			self.nPlaceMultiplyCount or 3, self.nPlaceMultiplySpacing or 2, nFree))
+	end
+end
+
+function NexusBugReport:OnPlaceDuplicate()
+	pcall(function()
+		if not self:CanDuplicatePlacementTarget() then return end
+		if self:SendPlaceCommand("/s !place dup") then
+			self:ClosePlacePostures()
+			self.bPlaceDupPending = true
+			self.strPlaceDupNote = nil
+			self:ShowPlacementStatus("Placing a copy...", "info")
+		end
+	end)
+end
+
+function NexusBugReport:OnPlaceMultiplyCount()
+	self.nPlaceMultiplyCount = CycleNext(ktPlaceMultiplyCounts, self.nPlaceMultiplyCount)
+	self:RefreshPlacementControls()
+end
+
+function NexusBugReport:OnPlaceMultiplySpacing()
+	self.nPlaceMultiplySpacing = CycleNext(ktPlaceMultiplySpacings, self.nPlaceMultiplySpacing)
+	self:RefreshPlacementControls()
+end
+
+function NexusBugReport:OnPlaceMultiply()
+	pcall(function()
+		if not self:CanMultiplyPlacementTarget() then return end
+		if not self:CheckPlaceDebounce() then return end
+		local nCount = self.nPlaceMultiplyCount or 3
+		local nSpacing = self.nPlaceMultiplySpacing or 2
+		self.bPlaceSubmitPending = true
+		self:ClosePlacePostures()
+		if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() end
+		self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus(string.format("Staging %d copies...", nCount), "info")
+		pcall(ChatSystemLib.Command, string.format("/s !place multiply %d %d", nCount, nSpacing))
+	end)
+end
+
+-- `[NA-PLACE] multiplied {"made":k,"asked":n,"n":staged,...}`: the copies are staged; the selection stays.
+function NexusBugReport:HandlePlaceMultiplied(vData)
+	self:ClearPlaceSubmitPending()
+	if vData.ok ~= true then
+		self:RefreshPlacementControls()
+		self:ShowPlacementStatus(tostring(vData.msg or "Multiply failed."), "err")
+		return
+	end
+	local nMade = tonumber(vData.made) or 0
+	local nAsked = tonumber(vData.asked) or nMade
+	self.nPlaceStageCount = tonumber(vData.n) or self.nPlaceStageCount
+	self:RefreshPlacementControls()
+	if self.bPlaceShowingQueue and self.wndPlaceSuggestions and self.wndPlaceSuggestions:IsShown() then
+		self:SendPlaceCommand("/s !place batch")
+	end
+	local nStaged = self.nPlaceStageCount or 0
+	if nMade < nAsked then
+		self:ShowPlacementStatus(string.format("Staged %d of %d copies: the batch is full (%d/%d).", nMade, nAsked, nStaged, kPlaceBatchMax), "warn")
+	else
+		self:ShowPlacementStatus(string.format("Staged %d copies (%d/%d staged).", nMade, nStaged, kPlaceBatchMax), "ok")
+	end
+end
+
+-- A `new` reply that answers Duplicate / Stage & Dup: carries the note over and says what to do next.
+function NexusBugReport:FinishPlaceDupCopy()
+	if not self.bPlaceDupPending then return false end
+	self.bPlaceDupPending = false
+	local strNote = self.strPlaceDupNote
+	self.strPlaceDupNote = nil
+	if strNote and strNote ~= "" and self.wndPlaceNote then self.wndPlaceNote:SetText(strNote) end
+	self:ShowPlacementStatus("Copy ready: nudge it into place, then Stage & Dup again.", "ok")
+	return true
 end
 
 function NexusBugReport:ClearPlaceSubmitPending()
@@ -4033,10 +4262,14 @@ end
 function NexusBugReport:FinishPlacementSubmission(strMessage, strTone)
 	self.tPlaceTarget = nil
 	self.bPlaceFlagDup = false
+	if self.tPlacePatrol and self.tPlacePatrol.target == "selected" then
+		self.tPlacePatrol = nil
+	end
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
+	self:ClosePlacePatrol()
 	if self.wndPlaceNote then self.wndPlaceNote:SetText("") end
 	self:RefreshPlacementReadout()
 	self:RefreshPlacementControls()
@@ -4056,10 +4289,17 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		self.bPlaceScale = bAllowed and vData.scale == true
 		self.bPlaceTilt = bAllowed and vData.tilt == true
 		self.bPlaceEmotes = bAllowed and vData.emotes == true
+		self.bPlaceDuplicate = bAllowed and vData.duplicate == true
 		self.bPlaceScriptSpawns = bAllowed and vData.script_spawns == true
 		self.bPlaceProposals = bAllowed and vData.proposals == true
 		self.bPlaceVerify = self.bPlaceProposals and vData.verify == true
+		self.bPlacePatrols = bAllowed and vData.patrols == true
 		if self.bPlaceProposals then self.nPlaceStageCount = tonumber(vData.queued) or 0 end
+		if not self.bPlacePatrols then
+			self.tPlacePatrol = nil
+			self.bPlacePatrolPickingStaged = false
+			self:ClosePlacePatrol()
+		end
 		if not self.bPlaceProposals then
 			self:ClosePlaceMine()
 		elseif self.wndPlaceMine:IsShown() then
@@ -4078,6 +4318,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self:ClosePlaceSimilar()
 			self:ClosePlaceSuggestions()
 			self:ClosePlacePostures()
+			self:ClosePlacePatrol()
 		end
 		self:UpdatePlacementGateUI()
 		self:RefreshPlacementReadout()
@@ -4100,22 +4341,37 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		return
 	end
 
+	if strKind == "multiplied" then
+		self:HandlePlaceMultiplied(vData)
+		return
+	end
+
+	if strKind == "patrol" or strKind == "patrol_attached" then
+		self:HandlePlacePatrolPayload(strKind, vData)
+		return
+	end
+
 	if strKind == "staged" then
 		if self.bPlaceProposals then
 			self:ClearPlaceSubmitPending()
 			self.nPlaceStageCount = tonumber(vData.n) or 0
-			self:FinishPlacementSubmission("Edit staged. Select another object or open Staged Edits.", "ok")
+			local strDupNote = self.strPlaceDupNote
+			self:FinishPlacementSubmission(strDupNote and "Edit staged. Placing a copy beside it..." or "Edit staged. Select another object or open Staged Edits.", "ok")
+			self.strPlaceDupNote = strDupNote
+			self.bPlaceDupPending = strDupNote ~= nil
 		end
 		return
 	end
 
 	if strKind == "view" or strKind == "views" then
 		if not self.bPlacementAllowed or not self.bPlaceViews then return end
-		if vData.ok ~= true then
+		-- Older realms sent the list without an ok flag, including after a clear.
+		local bList = strKind == "views" and type(vData.items) == "table" and vData.ok ~= false
+		if not bList and vData.ok ~= true then
 			self.wndPlaceSuggestionsStatus:SetText(tostring(vData.msg or "Preview unavailable."))
 			return
 		end
-		if strKind == "views" and type(vData.items) == "table" then
+		if bList then
 			self.tPlaceViews = vData.items
 		elseif strKind == "view" and IsPositivePlaceId(vData.id) then
 			local tActive = {}
@@ -4149,6 +4405,9 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self.nPlaceStageCount = #vData.items
 			self:RefreshPlaceSuggestionButtons()
 			if self.bPlaceShowingQueue then self:RenderPlaceSuggestions() end
+			if self.bPlacePatrolPickingStaged and self.wndPlacePatrol and self.wndPlacePatrol:IsShown() then
+				self:RenderPlacePatrol()
+			end
 		elseif strKind == "queued" and vData.ok == true and type(vData.item) == "table" then
 			self.nPlaceStageCount = tonumber(vData.n) or 0
 			self:RefreshPlaceSuggestionButtons()
@@ -4377,7 +4636,9 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			}
 			self:RefreshPlacementReadout()
 			self:RefreshPlacementControls()
-			if bAdd then
+			if bAdd and self:FinishPlaceDupCopy() then
+				-- Duplicate / Stage & Dup: the copy is the new selection
+			elseif bAdd then
 				self:ShowPlacementStatus("Previewing new spawn.", "info")
 			elseif vData.moving == "patrol" then
 				self:ShowPlacementStatus("Patrolling NPC. Report route issues in the Bug tab.", "warn")
@@ -4518,6 +4779,8 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 
 	if strKind == "err" then
 		self:ClearPlaceSubmitPending()
+		self.bPlaceDupPending = false
+		self.strPlaceDupNote = nil
 		local strCode = tostring(vData.code or "")
 		local strMsg = tostring(vData.msg or "Placement command failed.")
 		if strCode == "denied" then
@@ -4530,6 +4793,9 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			return
 		elseif strCode == "no_target" then
 			self.tPlaceTarget = nil
+			if self.tPlacePatrol and self.tPlacePatrol.target == "selected" then
+				self.tPlacePatrol = nil
+			end
 			self:ClosePlaceSimilar()
 			self:ClosePlacePostures()
 			self:RefreshPlacementReadout()
@@ -4553,6 +4819,318 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self:RefreshPlaceMineActions()
 			self.wndPlaceMineStatus:SetText(strMsg)
 		end
+		if self.wndPlacePatrol and self.wndPlacePatrol:IsShown() and self.wndPlacePatrolStatus then
+			self.wndPlacePatrolStatus:SetText(strMsg)
+		end
+	end
+end
+
+-- === Placement Studio: Patrol Route Authoring ===
+
+local ktPatrolDwellCycle = { 0, 2, 5, 10 }
+
+function NexusBugReport:InitPlacementPatrolControls()
+	self.wndPlacePatrolRow = self.wndPlacement:FindChild("PlacePatrolRow")
+	self.wndPlacePatrolSummary = self.wndPlacement:FindChild("PlacePatrolSummary")
+	self.wndPlacePatrolOpenBtn = self.wndPlacement:FindChild("PlacePatrolOpenBtn")
+	self.wndPlacePatrol = self.wndPlacement:FindChild("PlacePatrol")
+	self.wndPlacePatrolTargetText = self.wndPlacePatrol:FindChild("PlacePatrolTargetText")
+	self.wndPlacePatrolTargetSelBtn = self.wndPlacePatrol:FindChild("PlacePatrolTargetSelBtn")
+	self.wndPlacePatrolTargetStagedBtn = self.wndPlacePatrol:FindChild("PlacePatrolTargetStagedBtn")
+	self.wndPlacePatrolModeLoopBtn = self.wndPlacePatrol:FindChild("PlacePatrolModeLoopBtn")
+	self.wndPlacePatrolModePingPongBtn = self.wndPlacePatrol:FindChild("PlacePatrolModePingPongBtn")
+	self.wndPlacePatrolDwellEdit = self.wndPlacePatrol:FindChild("PlacePatrolDwellEdit")
+	self.wndPlacePatrolAddBtn = self.wndPlacePatrol:FindChild("PlacePatrolAddBtn")
+	self.wndPlacePatrolUndoBtn = self.wndPlacePatrol:FindChild("PlacePatrolUndoBtn")
+	self.wndPlacePatrolClearBtn = self.wndPlacePatrol:FindChild("PlacePatrolClearBtn")
+	self.wndPlacePatrolList = self.wndPlacePatrol:FindChild("PlacePatrolList")
+	self.wndPlacePatrolStatus = self.wndPlacePatrol:FindChild("PlacePatrolStatus")
+	self.wndPlacePatrolStageBtn = self.wndPlacePatrol:FindChild("PlacePatrolStageBtn")
+	self.wndPlacePatrolSubmitBtn = self.wndPlacePatrol:FindChild("PlacePatrolSubmitBtn")
+	self.tPlacePatrolRows = {}
+	if self.wndPlacePatrolDwellEdit then
+		self.wndPlacePatrolDwellEdit:SetMaxTextLength(6)
+		self.wndPlacePatrolDwellEdit:SetText("0")
+	end
+end
+
+function NexusBugReport:ClosePlacePatrol()
+	if self.wndPlacePatrol then self.wndPlacePatrol:Show(false) end
+	self.bPlacePatrolPickingStaged = false
+end
+
+function NexusBugReport:RefreshPlacePatrolSummary()
+	if not self.wndPlacePatrolRow then return end
+	if not self.bPlacePatrols then
+		self.wndPlacePatrolRow:Show(false)
+		return
+	end
+	local tPatrol = type(self.tPlacePatrol) == "table" and self.tPlacePatrol or nil
+	local nWps = tPatrol and #(tPatrol.waypoints or {}) or 0
+	if self.wndPlacePatrolOpenBtn then
+		self.wndPlacePatrolOpenBtn:Enable(self.bPlacementAllowed == true)
+	end
+	if self.wndPlacePatrolSummary then
+		if tPatrol and (nWps > 0 or tPatrol.target ~= nil) then
+			local strMode = tPatrol.mode == "ping_pong" and "Ping-Pong" or "Loop"
+			local strWho = tPatrol.target == "staged"
+				and ("Staged #" .. tostring(tPatrol.staged or "?"))
+				or tostring(tPatrol.row or "target")
+			self.wndPlacePatrolSummary:SetText(string.format("Patrol (%s): %d WPs (%s)", strWho, nWps, strMode))
+		else
+			self.wndPlacePatrolSummary:SetText("Patrol: none")
+		end
+	end
+	if self.wndPlacePatrol and self.wndPlacePatrol:IsShown() then
+		self:RenderPlacePatrol()
+	end
+end
+
+function NexusBugReport:OnPlacePatrolOpen()
+	if not self.bPlacementAllowed or not self.bPlacePatrols or not self.wndPlacePatrol then return end
+	self:ClosePlaceMine()
+	self:ClosePlaceNearby()
+	self:ClosePlaceSimilar()
+	self:ClosePlaceSuggestions()
+	self:ClosePlacePostures()
+	self.bPlacePatrolPickingStaged = false
+	self.wndPlacePatrol:Show(true)
+	if self.wndPlacePatrolStatus then self.wndPlacePatrolStatus:SetText("") end
+	if (not self.tPlacePatrol or self.tPlacePatrol.target == nil) and self.tPlaceTarget ~= nil then
+		self:SendPlaceCommand("/s !place patrol target")
+	else
+		self:SendPlaceCommand("/s !place patrol status")
+	end
+	self:RenderPlacePatrol()
+end
+
+function NexusBugReport:OnPlacePatrolClose()
+	self:ClosePlacePatrol()
+	self:RefreshPlacePatrolSummary()
+end
+
+function NexusBugReport:OnPlacePatrolTargetSelected()
+	if not self.bPlacePatrols then return end
+	self.bPlacePatrolPickingStaged = false
+	self:SendPlaceCommand("/s !place patrol target")
+end
+
+function NexusBugReport:OnPlacePatrolPickStaged()
+	if not self.bPlacePatrols or (not self.bPlaceProposals and not self.bPlaceScriptSpawns) then return end
+	self.bPlacePatrolPickingStaged = true
+	if self.wndPlacePatrolStatus then self.wndPlacePatrolStatus:SetText("Select a staged edit to attach patrol...") end
+	self:SendPlaceCommand("/s !place batch")
+	self:RenderPlacePatrol()
+end
+
+function NexusBugReport:OnPlacePatrolStagedChoose(wndHandler)
+	if not self.bPlacePatrols then return end
+	local nIdx = wndHandler and wndHandler:GetData()
+	if type(nIdx) ~= "number" or nIdx < 1 then return end
+	self.bPlacePatrolPickingStaged = false
+	self:SendPlaceCommand(string.format("/s !place patrol target staged %d", nIdx))
+end
+
+function NexusBugReport:OnPlacePatrolMode(wndHandler)
+	if not self.bPlacePatrols or not wndHandler then return end
+	local strMode = wndHandler:GetName() == "PlacePatrolModePingPongBtn" and "ping_pong" or "loop"
+	self:SendPlaceCommand("/s !place patrol mode " .. strMode)
+end
+
+function NexusBugReport:OnPlacePatrolAddWp()
+	if not self.bPlacePatrols then return end
+	local strDwell = self.wndPlacePatrolDwellEdit and self.wndPlacePatrolDwellEdit:GetText() or "0"
+	local strCmd, strErr = FormatPlacePatrolAddCommand(strDwell)
+	if not strCmd then
+		if self.wndPlacePatrolStatus then self.wndPlacePatrolStatus:SetText(strErr) end
+		return
+	end
+	if self.wndPlacePatrolStatus then self.wndPlacePatrolStatus:SetText("") end
+	self:SendPlaceCommand(strCmd)
+end
+
+function NexusBugReport:OnPlacePatrolUndo()
+	if not self.bPlacePatrols then return end
+	self:SendPlaceCommand("/s !place patrol undo")
+end
+
+function NexusBugReport:OnPlacePatrolClear()
+	if not self.bPlacePatrols then return end
+	self:SendPlaceCommand("/s !place patrol clear")
+end
+
+function NexusBugReport:OnPlacePatrolWpDwellCycle(wndHandler)
+	if not self.bPlacePatrols or not wndHandler then return end
+	local nWp = wndHandler:GetData()
+	local tWps = self.tPlacePatrol and self.tPlacePatrol.waypoints
+	if type(nWp) ~= "number" or not tWps or not tWps[nWp] then return end
+	local fCur = tonumber(tWps[nWp].dwell_s) or 0
+	local fNext = ktPatrolDwellCycle[1]
+	for i, fPreset in ipairs(ktPatrolDwellCycle) do
+		if fCur < fPreset - 0.05 then
+			fNext = fPreset
+			break
+		elseif math.abs(fCur - fPreset) <= 0.05 then
+			fNext = ktPatrolDwellCycle[(i % #ktPatrolDwellCycle) + 1]
+			break
+		end
+	end
+	self:SendPlaceCommand(string.format("/s !place patrol dwell %d %s", nWp, tostring(fNext)))
+end
+
+function NexusBugReport:SubmitPlacePatrolCommand(bStage)
+	if not self.bPlacePatrols or self.bPlaceSubmitPending then return end
+	local tPatrol = type(self.tPlacePatrol) == "table" and self.tPlacePatrol or nil
+	if not tPatrol or not tPatrol.target or #(tPatrol.waypoints or {}) < 2 then return end
+	if bStage and (tPatrol.target == "staged" or not self.bPlaceProposals) then return end
+	local strNote = SanitizePlaceNote(self.wndPlaceNote and self.wndPlaceNote:GetText() or "")
+	local strVerb = bStage and "stage" or "submit"
+	local strCmd = "/s !place patrol " .. strVerb .. (strNote ~= "" and (" " .. strNote) or "")
+	if not self:SendPlaceCommand(strCmd) then return end
+	self.bPlaceSubmitPending = true
+	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() end
+	self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+	if self.wndPlacePatrolStatus then
+		self.wndPlacePatrolStatus:SetText(
+			tPatrol.target == "staged" and "Attaching patrol to staged edit..."
+			or (bStage and "Staging patrol route..." or "Submitting patrol route...")
+		)
+	end
+	self:RenderPlacePatrol()
+end
+
+function NexusBugReport:OnPlacePatrolStage()
+	self:SubmitPlacePatrolCommand(true)
+end
+
+function NexusBugReport:OnPlacePatrolSubmit()
+	self:SubmitPlacePatrolCommand(false)
+end
+
+function NexusBugReport:HandlePlacePatrolPayload(strKind, vData)
+	if not self.bPlacePatrols then return end
+	if strKind == "patrol_attached" then
+		self:ClearPlaceSubmitPending()
+		self.tPlacePatrol = nil
+		self.bPlacePatrolPickingStaged = false
+		self:ClosePlacePatrol()
+		self:RefreshPlacementControls()
+		local strMode = vData.mode == "ping_pong" and "Ping-Pong" or "Loop"
+		self:ShowPlacementStatus(
+			string.format("Attached %d-waypoint patrol (%s) to staged #%s.", tonumber(vData.n) or 0, strMode, tostring(vData.staged or "?")),
+			"ok"
+		)
+		return
+	end
+	if vData.ok ~= true then return end
+	self.tPlacePatrol = {
+		target = vData.target,
+		staged = tonumber(vData.staged),
+		row = vData.row,
+		creature = tonumber(vData.creature) or 0,
+		mode = vData.mode == "ping_pong" and "ping_pong" or "loop",
+		n = tonumber(vData.n) or #(type(vData.waypoints) == "table" and vData.waypoints or {}),
+		max = tonumber(vData.max) or 32,
+		length_m = tonumber(vData.length_m) or 0,
+		waypoints = type(vData.waypoints) == "table" and vData.waypoints or {},
+	}
+	if self.wndPlacePatrolStatus and self.wndPlacePatrol and self.wndPlacePatrol:IsShown() then
+		self.wndPlacePatrolStatus:SetText("")
+	end
+	self:RefreshPlacePatrolSummary()
+end
+
+function NexusBugReport:RenderPlacePatrol()
+	if not self.wndPlacePatrol then return end
+	for _, wnd in ipairs(self.tPlacePatrolRows or {}) do wnd:Destroy() end
+	self.tPlacePatrolRows = {}
+	local tPatrol = type(self.tPlacePatrol) == "table" and self.tPlacePatrol or {}
+	local tWps = type(tPatrol.waypoints) == "table" and tPatrol.waypoints or {}
+	local nWps = #tWps
+	local nMax = tonumber(tPatrol.max) or 32
+	local strMode = tPatrol.mode == "ping_pong" and "ping_pong" or "loop"
+	local bHasTarget = tPatrol.target ~= nil
+	local bStaged = tPatrol.target == "staged"
+
+	if self.wndPlacePatrolTargetText then
+		if bStaged then
+			self.wndPlacePatrolTargetText:SetText(string.format(
+				"Target: Staged #%s (%s)  •  %d/%d WPs  •  %.1fm",
+				tostring(tPatrol.staged or "?"), tostring(tPatrol.row or "new"), nWps, nMax, tonumber(tPatrol.length_m) or 0
+			))
+		elseif tPatrol.target == "selected" then
+			self.wndPlacePatrolTargetText:SetText(string.format(
+				"Target: %s (#%d)  •  %d/%d WPs  •  %.1fm",
+				tostring(tPatrol.row or "new"), tonumber(tPatrol.creature) or 0, nWps, nMax, tonumber(tPatrol.length_m) or 0
+			))
+		else
+			self.wndPlacePatrolTargetText:SetText("Target: None — click Use Target or Attach Staged")
+		end
+	end
+	if self.wndPlacePatrolTargetSelBtn then self.wndPlacePatrolTargetSelBtn:Enable(self.tPlaceTarget ~= nil and not self.bPlaceSubmitPending) end
+	if self.wndPlacePatrolTargetStagedBtn then
+		local bCanStaged = (self.bPlaceProposals == true or self.bPlaceScriptSpawns == true)
+		self.wndPlacePatrolTargetStagedBtn:Show(bCanStaged)
+		self.wndPlacePatrolTargetStagedBtn:Enable(bCanStaged and not self.bPlaceSubmitPending)
+	end
+	if self.wndPlacePatrolModeLoopBtn then
+		self.wndPlacePatrolModeLoopBtn:SetCheck(strMode == "loop")
+		self.wndPlacePatrolModeLoopBtn:Enable(not self.bPlaceSubmitPending)
+	end
+	if self.wndPlacePatrolModePingPongBtn then
+		self.wndPlacePatrolModePingPongBtn:SetCheck(strMode == "ping_pong")
+		self.wndPlacePatrolModePingPongBtn:Enable(not self.bPlaceSubmitPending)
+	end
+	if self.wndPlacePatrolAddBtn then self.wndPlacePatrolAddBtn:Enable(bHasTarget and nWps < nMax and not self.bPlaceSubmitPending) end
+	if self.wndPlacePatrolUndoBtn then self.wndPlacePatrolUndoBtn:Enable(nWps > 0 and not self.bPlaceSubmitPending) end
+	if self.wndPlacePatrolClearBtn then self.wndPlacePatrolClearBtn:Enable(nWps > 0 and not self.bPlaceSubmitPending) end
+
+	if self.bPlacePatrolPickingStaged then
+		local tQueue = self.tPlaceQueue or {}
+		if #tQueue == 0 and self.wndPlacePatrolStatus then
+			self.wndPlacePatrolStatus:SetText("No staged edits available.")
+		end
+		for nIdx, tItem in ipairs(tQueue) do
+			local strAct = tostring(tItem.action or "")
+			if strAct == "add" or strAct == "move" or strAct == "rotate" or strAct == "swap" or strAct == "scale" or strAct == "patrol" then
+				local wnd = Apollo.LoadForm(self.xmlDoc, "PlacePatrolStagedRow", self.wndPlacePatrolList, self)
+				local strRow = (type(tItem.row) == "string" and tItem.row ~= "") and tItem.row or "new"
+				local strLabel = string.format("#%d  %s  (%s  #%s)", nIdx, ktPlaceSuggestionActions[strAct] or strAct, strRow, tostring(tItem.creature or "?"))
+				if tonumber(tItem.patrol_n) and tonumber(tItem.patrol_n) > 0 then
+					strLabel = strLabel .. string.format(" [%d WPs]", tonumber(tItem.patrol_n))
+				end
+				wnd:FindChild("PlacePatrolStagedText"):SetText(strLabel)
+				wnd:SetData(nIdx)
+				self.tPlacePatrolRows[#self.tPlacePatrolRows + 1] = wnd
+			end
+		end
+	else
+		for nIdx, tWp in ipairs(tWps) do
+			local wnd = Apollo.LoadForm(self.xmlDoc, "PlacePatrolWpRow", self.wndPlacePatrolList, self)
+			local fDwell = tonumber(tWp.dwell_s) or 0
+			wnd:FindChild("PlacePatrolWpText"):SetText(string.format(
+				"#%d  (%.1f, %.1f, %.1f)  •  dwell %.1fs",
+				tonumber(tWp.i) or nIdx, tonumber(tWp.x) or 0, tonumber(tWp.y) or 0, tonumber(tWp.z) or 0, fDwell
+			))
+			local wndDwell = wnd:FindChild("PlacePatrolWpDwellBtn")
+			wndDwell:SetText(string.format("%.0fs Dwell", fDwell))
+			wndDwell:SetData(nIdx)
+			wndDwell:Enable(not self.bPlaceSubmitPending)
+			self.tPlacePatrolRows[#self.tPlacePatrolRows + 1] = wnd
+		end
+	end
+	if self.wndPlacePatrolList then
+		self.wndPlacePatrolList:ArrangeChildrenVert()
+	end
+	local bCanSave = bHasTarget and nWps >= 2 and not self.bPlaceSubmitPending
+	if self.wndPlacePatrolStageBtn then
+		local bShowStage = self.bPlaceProposals == true and not bStaged
+		self.wndPlacePatrolStageBtn:Show(bShowStage)
+		self.wndPlacePatrolStageBtn:Enable(bShowStage and bCanSave)
+	end
+	if self.wndPlacePatrolSubmitBtn then
+		self.wndPlacePatrolSubmitBtn:SetText(bStaged and "Attach to Staged" or "Submit Patrol")
+		self.wndPlacePatrolSubmitBtn:Enable(bCanSave)
 	end
 end
 

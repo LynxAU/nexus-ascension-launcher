@@ -1358,13 +1358,15 @@ do
 	assert_eq(A.tPlaceSuggestionRows[2]:FindChild("SuggestionDetail"):GetText(), "s0000011  •  Original hidden")
 	click(A.OnPlaceViewNearby)
 	assert_eq(sent_commands[4], "/s !place view nearby 40")
-	placeChat([[views {"ok":true,"n":4,"items":[{"id":102,"row":10,"action":"swap","creature":22,"hidden":true},{"id":103,"row":11,"action":"remove_dup","hidden":true},{"id":104,"row":0,"action":"add","creature":23},{"id":105,"row":0,"action":"add","creature":24}]}]])
+	placeChat([[views {"n":4,"items":[{"id":102,"row":10,"action":"swap","creature":22,"hidden":true},{"id":103,"row":11,"action":"remove_dup","hidden":true},{"id":104,"row":0,"action":"add","creature":23},{"id":105,"row":0,"action":"add","creature":24}]}]])
 	assert_eq(A.wndPlaceViewingBtn:GetText(), "Viewing (4)")
 	assert_eq(A.tPlaceSuggestionRows[3]:FindChild("SuggestionDetail"):GetText(), "New spawn  •  Creature #23")
 	assert_eq(A.tPlaceSuggestionRows[4]:FindChild("SuggestionDetail"):GetText(), "New spawn  •  Creature #24")
 	click(A.OnPlaceClearViews)
 	assert_eq(sent_commands[5], "/s !place view clear")
-	placeChat([[views {"ok":true,"n":0,"items":[]}]])
+	placeChat([[views {"ok":false,"n":0,"items":[]}]])
+	assert_eq(#A.tPlaceViews, 4, "failed responses keep the active list")
+	placeChat([[views {"n":0,"items":[]}]])
 	assert_eq(A.wndPlaceSuggestionsStatus:GetText(), "No active previews.")
 	assert_true(not A.wndPlaceSuggestions:FindChild("SuggestionsClear")._enabled)
 
@@ -2076,6 +2078,314 @@ do
 	placeChat([[posture {"ok":true,"row":"s0000701","unit":4,"posture":1,"label":"Sit","old":0}]])
 	assert_eq(A.tPlaceTarget.posture, 1)
 	assert_eq(A.tPlaceTarget.emote, 0, "standalone posture clears active emote")
+end
+
+-- 14. Placement Studio Duplicate / Stage & Dup / Multiply (Batch 47)
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+	local function status() return A.wndPlaceStatusText:GetText() end
+
+	-- XML: the Copy row and its buttons, wired to their handlers
+	local dup_row = find_control_tag("PlaceDupRow")
+	assert_true(dup_row:find('Visible="0"', 1, true) ~= nil, "Copy row hidden until hello says duplicate")
+	for name, fn in pairs({
+		PlaceDupBtn = "OnPlaceDuplicate", PlaceStageDupBtn = "OnPlaceSubmit", PlaceMultiplyCountBtn = "OnPlaceMultiplyCount",
+		PlaceMultiplySpacingBtn = "OnPlaceMultiplySpacing", PlaceMultiplyBtn = "OnPlaceMultiply",
+	}) do
+		local _, _, e = find_control_tag(name)
+		local strEvent = xml_src:sub(e + 1, e + 120)
+		assert_true(strEvent:find('Function="' .. fn .. '"', 1, true) ~= nil, name .. " calls " .. fn)
+		assert_true(type(A[fn]) == "function", fn .. " exists")
+	end
+
+	-- a realm without the capability keeps the row hidden and the layout as before
+	A:ResetPlacementSessionState()
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true}]])
+	assert_true(not A.wndPlaceDupRow:IsShown(), "no duplicate capability: Copy row hidden")
+	assert_eq(A.wndPlaceBottomSection._offsets[2], 416)
+
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true,"verify":false,"duplicate":true}]])
+	assert_true(A.bPlaceDuplicate)
+	assert_true(A.wndPlaceDupRow:IsShown())
+	assert_eq(A.wndPlaceDupRow._offsets[2], 414, "Copy row sits under Tilt")
+	assert_eq(A.wndPlaceBottomSection._offsets[2], 448)
+	assert_eq(A.wndPlacement._offsets[4], 323)
+	assert_true(not A.wndPlaceDupBtn._enabled, "nothing selected")
+	assert_true(not A.wndPlaceMultiplyBtn._enabled)
+
+	-- an unedited prop duplicates in one click; the copy arrives as the new add selection
+	sent_commands = {}
+	placeChat([[select {"ok":true,"row":"s0000800","row_id":800,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
+	assert_true(A.wndPlaceDupBtn._enabled)
+	assert_true(A.wndPlaceMultiplyBtn._enabled)
+	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "x3")
+	assert_eq(A.wndPlaceMultiplySpacingBtn:GetText(), "2 m")
+	click(A.OnPlaceDuplicate)
+	assert_eq(sent_commands[#sent_commands], "/s !place dup")
+	assert_eq(status(), "Placing a copy...")
+	placeChat([[new {"ok":true,"unit":9001,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":11.755,"y":20,"z":29.04,"yaw":0.5,"posture":0,"scale":1.000,"pitch":0.0000,"roll":0.0000,"emote":0}]])
+	assert_true(A.tPlaceTarget.add, "the copy is a new spawn")
+	assert_eq(A.tPlaceTarget.unit, 9001)
+	assert_eq(status(), "Copy ready: nudge it into place, then Stage & Dup again.")
+	assert_true(not A.wndPlaceDupBtn._enabled, "a copy not staged yet cannot be duplicated directly")
+	assert_true(A.wndPlaceStageDupBtn._enabled)
+
+	-- Stage & Dup: stages the copy as add with the note, then the next copy arrives and keeps the note
+	A.wndPlaceNote:SetText("crate row")
+	click(A.OnPlaceSubmit, A.wndPlaceStageDupBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place stagedup add crate row")
+	assert_true(A.bPlaceSubmitPending)
+	assert_true(not A.wndPlaceStageDupBtn._enabled, "pending")
+	placeChat([[staged {"n":1}]])
+	assert_eq(A.nPlaceStageCount, 1)
+	assert_eq(status(), "Edit staged. Placing a copy beside it...")
+	assert_true(A.tPlaceTarget == nil)
+	placeChat([[new {"ok":true,"unit":9002,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":13.5,"y":20,"z":28.1,"yaw":0.5,"posture":0,"scale":1.000,"pitch":0.0000,"roll":0.0000,"emote":0}]])
+	assert_eq(A.tPlaceTarget.unit, 9002)
+	assert_eq(A.wndPlaceNote:GetText(), "crate row", "the note carries over to the next stamp")
+	assert_eq(status(), "Copy ready: nudge it into place, then Stage & Dup again.")
+	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (1)")
+
+	-- an edited live object: Duplicate is off (Stage & Dup keeps the edit); a remove flag cannot be stage-duplicated
+	placeChat([[select {"ok":true,"row":"s0000801","row_id":801,"creature":11063,"unit_kind":0,"supports_3d":false,"name":"Guard","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":1.0,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
+	assert_true(A.wndPlaceDupBtn._enabled)
+	placeChat([[scale {"ok":true,"row":"s0000801","unit":5,"scale":1.25,"old":1.0}]])
+	assert_true(not A.wndPlaceDupBtn._enabled, "scaled: not staged yet")
+	assert_true(A.wndPlaceDupBtn._tooltip:find("Stage & Dup", 1, true) ~= nil)
+	local nSent = #sent_commands
+	click(A.OnPlaceDuplicate)
+	assert_eq(#sent_commands, nSent, "disabled Duplicate sends nothing")
+	placeChat([[scale {"ok":true,"row":"s0000801","unit":5,"scale":1.0,"old":1.0}]])
+	click(A.OnPlaceAction, A.wndActionRemoveDup)
+	assert_true(A.bPlaceFlagDup)
+	assert_true(not A.wndPlaceStageDupBtn._enabled, "remove_dup cannot be duplicated")
+	assert_true(not A.wndPlaceMultiplyBtn._enabled)
+	click(A.OnPlaceSubmit, A.wndPlaceStageDupBtn)
+	assert_eq(#sent_commands, nSent)
+	click(A.OnPlaceAction, A.wndActionMoveRotate)
+
+	-- Multiply: the count and spacing cycle; the reply updates the staged count and keeps the selection
+	click(A.OnPlaceMultiplyCount)
+	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "x5")
+	click(A.OnPlaceMultiplySpacing)
+	assert_eq(A.wndPlaceMultiplySpacingBtn:GetText(), "3 m")
+	click(A.OnPlaceMultiply)
+	assert_eq(sent_commands[#sent_commands], "/s !place multiply 5 3")
+	assert_true(A.bPlaceSubmitPending)
+	placeChat([[multiplied {"ok":true,"made":5,"asked":5,"spacing":3.000,"n":6,"max":25}]])
+	assert_true(not A.bPlaceSubmitPending)
+	assert_eq(A.nPlaceStageCount, 6)
+	assert_eq(A.tPlaceTarget.row, "s0000801", "the source stays selected")
+	assert_eq(status(), "Staged 5 copies (6/25 staged).")
+	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (6)")
+	for _ = 1, 3 do click(A.OnPlaceMultiplyCount) end
+	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "x3", "x5 -> x10 -> x2 -> x3")
+	click(A.OnPlaceMultiply)
+	placeChat([[multiplied {"ok":true,"made":2,"asked":3,"spacing":3.000,"n":25,"max":25}]])
+	assert_eq(status(), "Staged 2 of 3 copies: the batch is full (25/25).")
+	assert_true(not A.wndPlaceMultiplyBtn._enabled, "batch full")
+	nSent = #sent_commands
+	click(A.OnPlaceMultiply)
+	assert_eq(#sent_commands, nSent)
+
+	-- a server refusal clears the pending copy
+	A.nPlaceStageCount = 0
+	click(A.OnPlaceDuplicate)
+	assert_true(A.bPlaceDupPending)
+	placeChat([[err {"code":"unstaged","msg":"This edit is not staged yet: use Stage & Dup."}]])
+	assert_true(not A.bPlaceDupPending)
+	assert_eq(status(), "This edit is not staged yet: use Stage & Dup.")
+	placeChat([[new {"ok":true,"unit":9003,"creature":500,"name":"Crate","world":426,"zone":595,"x":1,"y":2,"z":3,"yaw":0,"posture":0,"scale":1,"pitch":0,"roll":0,"emote":0}]])
+	assert_eq(status(), "Previewing new spawn.", "a plain !place new is not taken for a copy")
+
+	-- a session reset drops the capability
+	A:ResetPlacementSessionState()
+	assert_true(not A.bPlaceDuplicate)
+	assert_true(not A.wndPlaceDupRow:IsShown())
+end
+
+-- 15. Placement Studio NPC Patrol Route / Waypoint Authoring (Batch 47)
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+
+	-- XML structural checks for Patrol UI & Templates
+	find_control_tag("PlacePatrolRow")
+	find_control_tag("PlacePatrolSummary")
+	find_control_tag("PlacePatrolOpenBtn")
+	find_control_tag("PlacePatrol")
+	find_control_tag("PlacePatrolTargetText")
+	find_control_tag("PlacePatrolTargetSelBtn")
+	find_control_tag("PlacePatrolTargetStagedBtn")
+	find_control_tag("PlacePatrolModeLoopBtn")
+	find_control_tag("PlacePatrolModePingPongBtn")
+	find_control_tag("PlacePatrolDwellEdit")
+	find_control_tag("PlacePatrolAddBtn")
+	find_control_tag("PlacePatrolUndoBtn")
+	find_control_tag("PlacePatrolClearBtn")
+	find_control_tag("PlacePatrolList")
+	find_control_tag("PlacePatrolStatus")
+	find_control_tag("PlacePatrolStageBtn")
+	find_control_tag("PlacePatrolSubmitBtn")
+	assert_true(xml_src:find('<Form%s+Name="PlacePatrolWpRow"') ~= nil, "missing PlacePatrolWpRow form")
+	assert_true(xml_src:find('<Form%s+Name="PlacePatrolStagedRow"') ~= nil, "missing PlacePatrolStagedRow form")
+
+	-- Pure dwell helper validation
+	assert_eq(A.FormatPlacePatrolAddCommand(""), "/s !place patrol add")
+	assert_eq(A.FormatPlacePatrolAddCommand("0"), "/s !place patrol add")
+	assert_eq(A.FormatPlacePatrolAddCommand("2.50"), "/s !place patrol add 2.5")
+	assert_eq(A.FormatPlacePatrolAddCommand("-1"), nil)
+	assert_eq(A.FormatPlacePatrolAddCommand("301"), nil)
+	assert_eq(A.FormatPlacePatrolAddCommand("abc"), nil)
+
+	-- Capability gating: older realm hides PlacePatrolRow; patrols:true shows it below PlaceBottomSection
+	A:ResetPlacementSessionState()
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true}]])
+	assert_true(not A.wndPlacePatrolRow:IsShown(), "older realm hides PlacePatrolRow")
+	assert_eq(A.wndPlaceBottomSection._offsets[2], 416)
+	assert_eq(A.wndPlacement._offsets[4], 307)
+
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true,"patrols":true}]])
+	assert_true(A.wndPlacePatrolRow:IsShown(), "patrols=true shows PlacePatrolRow")
+	assert_eq(A.wndPlaceBottomSection._offsets[2], 416, "PlaceBottomSection offset stays invariant")
+	assert_eq(A.wndPlacePatrolRow._offsets[2], 606)
+	assert_eq(A.wndPlacement._offsets[4], 323)
+	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol: none")
+
+	-- Existing NPC patrol workflow: Open -> Add WP + Dwell validation -> Mode -> Dwell cycle -> Undo -> Clear -> Submit
+	sent_commands = {}
+	placeChat([[select {"ok":true,"row":"s0000800","row_id":800,"creature":11063,"name":"Guard","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":1.0,"moving":"none","posture":0}]])
+	click(A.OnPlacePatrolOpen)
+	assert_true(A.wndPlacePatrol:IsShown())
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol target")
+	placeChat([[patrol {"ok":true,"target":"selected","staged":null,"row":"s0000800","creature":11063,"mode":"loop","n":0,"max":32,"length_m":0.0,"waypoints":[]}]])
+	assert_true(not A.wndPlacePatrolSubmitBtn._enabled, "cannot submit 0 waypoints")
+	assert_true(not A.wndPlacePatrolStageBtn._enabled, "cannot stage 0 waypoints")
+
+	local nBeforeInvalid = #sent_commands
+	A.wndPlacePatrolDwellEdit:SetText("500")
+	click(A.OnPlacePatrolAddWp)
+	assert_eq(#sent_commands, nBeforeInvalid, "invalid dwell does not send chat command")
+	assert_true(A.wndPlacePatrolStatus:GetText():find("0..=300", 1, true) ~= nil)
+
+	A.wndPlacePatrolDwellEdit:SetText("0")
+	click(A.OnPlacePatrolAddWp)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol add")
+	placeChat([[patrol {"ok":true,"target":"selected","staged":null,"row":"s0000800","creature":11063,"mode":"loop","n":1,"max":32,"length_m":0.0,"waypoints":[{"i":1,"x":10,"y":20,"z":30,"dwell_s":0}]}]])
+	assert_true(not A.wndPlacePatrolSubmitBtn._enabled, "cannot submit fewer than 2 waypoints")
+
+	A.wndPlacePatrolDwellEdit:SetText("2.5")
+	click(A.OnPlacePatrolAddWp)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol add 2.5")
+	placeChat([[patrol {"ok":true,"target":"selected","staged":null,"row":"s0000800","creature":11063,"mode":"loop","n":2,"max":32,"length_m":6.0,"waypoints":[{"i":1,"x":10,"y":20,"z":30,"dwell_s":0},{"i":2,"x":16,"y":20,"z":30,"dwell_s":2.5}]}]])
+	assert_true(A.wndPlacePatrolSubmitBtn._enabled, "2 waypoints enable Submit Patrol")
+	assert_true(A.wndPlacePatrolStageBtn._enabled, "2 waypoints enable Stage Patrol")
+	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol (s0000800): 2 WPs (Loop)")
+	assert_eq(#A.tPlacePatrolRows, 2)
+
+	-- Cycle WP1 dwell (0 -> 2), switch mode, undo, clear
+	click(A.OnPlacePatrolWpDwellCycle, A.tPlacePatrolRows[1]:FindChild("PlacePatrolWpDwellBtn"))
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol dwell 1 2")
+	click(A.OnPlacePatrolMode, A.wndPlacePatrolModePingPongBtn)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol mode ping_pong")
+	placeChat([[patrol {"ok":true,"target":"selected","staged":null,"row":"s0000800","creature":11063,"mode":"ping_pong","n":2,"max":32,"length_m":6.0,"waypoints":[{"i":1,"x":10,"y":20,"z":30,"dwell_s":2.0},{"i":2,"x":16,"y":20,"z":30,"dwell_s":2.5}]}]])
+	assert_true(A.wndPlacePatrolModePingPongBtn:IsChecked())
+	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol (s0000800): 2 WPs (Ping-Pong)")
+
+	click(A.OnPlacePatrolUndo)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol undo")
+	click(A.OnPlacePatrolClear)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol clear")
+
+	-- Re-populate 2 waypoints and Submit Patrol with note
+	placeChat([[patrol {"ok":true,"target":"selected","staged":null,"row":"s0000800","creature":11063,"mode":"ping_pong","n":2,"max":32,"length_m":6.0,"waypoints":[{"i":1,"x":10,"y":20,"z":30,"dwell_s":2.0},{"i":2,"x":16,"y":20,"z":30,"dwell_s":2.5}]}]])
+	A.wndPlaceNote:SetText("Guard perimeter")
+	click(A.OnPlacePatrolSubmit)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol submit Guard perimeter")
+	placeChat([[submitted {"ok":true,"id":910,"row":"s0000800","action":"patrol"}]])
+	assert_true(not A.wndPlacePatrol:IsShown(), "submitted patrol closes overlay")
+	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol: none")
+	assert_eq(A.wndPlaceNote:GetText(), "")
+
+	-- Attach patrol to a staged edit
+	click(A.OnPlacePatrolOpen)
+	assert_true(A.wndPlacePatrol:IsShown())
+	click(A.OnPlacePatrolPickStaged)
+	assert_eq(sent_commands[#sent_commands], "/s !place batch")
+	placeChat([[batch {"n":1,"max":25,"items":[{"row":"","creature":11064,"action":"add","x":10,"y":20,"z":30,"patrol_n":0,"patrol_mode":null}]}]])
+	assert_eq(#A.tPlacePatrolRows, 1)
+	click(A.OnPlacePatrolStagedChoose, A.tPlacePatrolRows[1])
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol target staged 1")
+	placeChat([[patrol {"ok":true,"target":"staged","staged":1,"row":"new","creature":11064,"mode":"loop","n":2,"max":32,"length_m":5.0,"waypoints":[{"i":1,"x":10,"y":20,"z":30,"dwell_s":0},{"i":2,"x":15,"y":20,"z":30,"dwell_s":1.5}]}]])
+	assert_true(not A.wndPlacePatrolStageBtn:IsShown(), "staged target hides Stage Patrol button")
+	assert_eq(A.wndPlacePatrolSubmitBtn:GetText(), "Attach to Staged")
+	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol (Staged #1): 2 WPs (Loop)")
+
+	click(A.OnPlacePatrolSubmit)
+	assert_eq(sent_commands[#sent_commands], "/s !place patrol submit")
+	placeChat([[patrol_attached {"ok":true,"staged":1,"mode":"loop","n":2}]])
+	assert_true(not A.wndPlacePatrol:IsShown())
+	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol: none")
+	assert_true(A.wndPlaceStatusText:GetText():find("Attached 2-waypoint patrol (Loop) to staged #1.", 1, true) ~= nil)
+end
+
+-- 16. Placement Studio Combined Capabilities Layout (duplicate:true + patrols:true)
+do
+	local function placeChat(str)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. str } } })
+	end
+	A:ResetPlacementSessionState()
+	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true,"verify":true,"duplicate":true,"patrols":true}]])
+	assert_true(A.bPlaceDuplicate, "duplicate capability active")
+	assert_true(A.bPlacePatrols, "patrols capability active")
+	assert_true(A.wndPlaceScaleRow:IsShown(), "Scale row shown")
+	assert_true(A.wndPlaceTiltRow:IsShown(), "Tilt row shown")
+	assert_true(A.wndPlaceDupRow:IsShown(), "Copy/Dup row shown")
+	assert_true(A.wndPlacePatrolRow:IsShown(), "Patrol row shown")
+
+	local scaleT, scaleB = A.wndPlaceScaleRow._offsets[2], A.wndPlaceScaleRow._offsets[4]
+	local tiltT, tiltB = A.wndPlaceTiltRow._offsets[2], A.wndPlaceTiltRow._offsets[4]
+	local dupT, dupB = A.wndPlaceDupRow._offsets[2], A.wndPlaceDupRow._offsets[4]
+	local botT, botB = A.wndPlaceBottomSection._offsets[2], A.wndPlaceBottomSection._offsets[4]
+	local patT, patB = A.wndPlacePatrolRow._offsets[2], A.wndPlacePatrolRow._offsets[4]
+	local winH = A.wndPlacement._offsets[4] - A.wndPlacement._offsets[2]
+
+	assert_eq(scaleT, 350)
+	assert_eq(scaleB, 378)
+	assert_eq(tiltT, 382)
+	assert_eq(tiltB, 410)
+	assert_eq(dupT, 414)
+	assert_eq(dupB, 442)
+	assert_eq(botT, 448)
+	assert_eq(botB, 638)
+	assert_eq(patT, 638)
+	assert_eq(patB, 666)
+	assert_eq(winH, 678)
+
+	-- Strict non-overlap and zero clipping inside PlacementForm
+	assert_true(344 < scaleT, "Scale row below Turn row (344)")
+	assert_true(scaleB < tiltT, "Scale row does not overlap Tilt row")
+	assert_true(tiltB < dupT, "Tilt row does not overlap Copy/Dup row")
+	assert_true(dupB < botT, "Copy/Dup row does not overlap BottomSection")
+	assert_true(botB <= patT, "BottomSection does not overlap Patrol row")
+	assert_true(patB < winH, "Patrol row fits inside PlacementForm without clipping")
+
+	-- Selecting an object enables both Copy/Dup controls and Patrol Route button together
+	placeChat([[select {"ok":true,"row":"s0000802","row_id":802,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
+	assert_true(A.wndPlaceDupRow:IsShown() and A.wndPlaceDupBtn._enabled, "Duplicate enabled with both flags")
+	assert_true(A.wndPlaceMultiplyBtn._enabled, "Multiply enabled with both flags")
+	assert_true(A.wndPlacePatrolRow:IsShown() and A.wndPlacePatrolOpenBtn._enabled, "Patrol Route enabled with both flags")
 end
 
 Apollo.RegisterSlashCommand = orig_reg_slash
