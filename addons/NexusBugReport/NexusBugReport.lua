@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.16","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.17","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -25,7 +25,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.16"
+local kAddonVersion  = "0.8.17"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -2534,6 +2534,7 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlaceDeltaText = self.wndPlacement:FindChild("PlaceDeltaText")
 	self.wndPlaceStatusText = self.wndPlacement:FindChild("PlaceStatusText")
 	self.wndPlaceSelectBtn = self.wndPlacement:FindChild("PlaceSelectBtn")
+	self.wndPlaceNearbyBtn = self.wndPlacement:FindChild("PlaceNearbyBtn")
 	self.wndPlaceNearby = self.wndPlacement:FindChild("PlaceNearby")
 	self.wndPlaceNearbyList = self.wndPlaceNearby:FindChild("PlaceNearbyList")
 	self.wndPlaceNearbyStatus = self.wndPlaceNearby:FindChild("PlaceNearbyStatus")
@@ -2625,6 +2626,7 @@ function NexusBugReport:ResetPlacementSessionState()
 	self.bPlaceSlashPending = false
 	self.bPlaceSlashNotified = false
 	self.bPlaceSubmitPending = false
+	self.bPlaceCancelStagedPending = false
 	self.tPlaceTarget = nil
 	self.fPlaceLastCmdAt = nil
 	self.nPlaceNearbyRadius = nil
@@ -2687,7 +2689,11 @@ function NexusBugReport:CanEditPlacementTarget()
 end
 
 function NexusBugReport:CanComparePlacementTarget()
-	return self:CanEditPlacementTarget() and not self.tPlaceTarget.add
+	return self:CanEditPlacementTarget() and not self.tPlaceTarget.add and not self:IsEditingStaged()
+end
+
+function NexusBugReport:IsEditingStaged()
+	return self.tPlaceTarget ~= nil and self.tPlaceTarget.editing_staged == true
 end
 
 function NexusBugReport:CanMovePlacementTarget()
@@ -2944,6 +2950,7 @@ function NexusBugReport:RefreshPlacementControls()
 	if not self.wndPlacement then return end
 	self:RefreshPlacementLayout()
 	local bCanEdit = self:CanEditPlacementTarget()
+	local bEditingStaged = self:IsEditingStaged()
 	local t = self.tPlaceTarget
 	local bSwap = bCanEdit and t.swap ~= nil
 	local bAdd = bCanEdit and t.add == true
@@ -2953,7 +2960,7 @@ function NexusBugReport:RefreshPlacementControls()
 	local bEmoteChanged = HasPlaceEmoteChange(t)
 	local bPostureChanged = HasPlacePostureChange(t)
 	local bAnyExtraChange = bPostureChanged or bScaleChanged or bTiltChanged
-	local bCanFlag = bCanEdit and not t.script_spawn and not bSwap and not bAdd and not bAnyExtraChange
+	local bCanFlag = bCanEdit and not bEditingStaged and not t.script_spawn and not bSwap and not bAdd and not bAnyExtraChange
 	local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, t)
 	for _, wndBtn in ipairs(self.tPlaceEditBtns or {}) do
 		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanMove) end
@@ -3004,6 +3011,9 @@ function NexusBugReport:RefreshPlacementControls()
 	end
 
 	self.wndPlaceResetBtn:Enable(bCanEdit)
+	self.wndPlaceResetBtn:SetTooltip(bEditingStaged and "Restore the last staged pose." or "Reset the preview.")
+	self.wndPlaceSelectBtn:Enable(not bEditingStaged)
+	self.wndPlaceNearbyBtn:Enable(not bEditingStaged)
 	self.wndPlaceSimilarBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceOriginalBtn:Show(bSwap)
 	self.wndPlaceOriginalBtn:Enable(bSwap)
@@ -3026,12 +3036,13 @@ function NexusBugReport:RefreshPlacementControls()
 		local strPosture = t and ktPlacePostureLabels[t.posture]
 		self.wndPlacePostureBtn:SetTooltip(strPosture and ("Current preview: " .. strPosture) or "Select a stationary NPC or object to preview a posture.")
 	end
-	local bCanSubmit = (bCanMove or bSwap or bScaleChanged or (bCanFlag and self.bPlaceFlagDup)) and not self.bPlaceSubmitPending
+	local bCanSubmit = (bEditingStaged or bCanMove or bSwap or bScaleChanged or (bCanFlag and self.bPlaceFlagDup)) and not self.bPlaceSubmitPending
 	if self.wndPlaceSubmitBtn and self.wndPlaceSubmitBtn.Enable then
 		self.wndPlaceSubmitBtn:Enable(bCanSubmit)
-		self.wndPlaceSubmitBtn:SetText(ktPlaceSubmitLabels[strAction] or "Submit Fix")
+		self.wndPlaceSubmitBtn:SetText(bEditingStaged and "Cancel Edit" or ktPlaceSubmitLabels[strAction] or "Submit Fix")
 	end
 	self.wndPlaceStageBtn:Enable(bCanSubmit)
+	self.wndPlaceStageBtn:SetText(bEditingStaged and "Update Staged Edit" or "Stage Edit")
 	self:RefreshPlaceDupControls(bCanSubmit, strAction)
 	if self.wndPlaceNote and self.wndPlaceNote.Enable then
 		self.wndPlaceNote:Enable(bCanEdit)
@@ -3104,7 +3115,12 @@ function NexusBugReport:OnPlaceClose()
 end
 
 function NexusBugReport:OnPlacementClosed()
-	self:OnPlaceDragCancel()
+	if self:IsEditingStaged() then
+		self:StopPlaceDrag()
+		self:CancelStagedPlacement()
+	else
+		self:OnPlaceDragCancel()
+	end
 	self:ClosePlaceMine()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
@@ -3480,6 +3496,7 @@ function NexusBugReport:RefreshPlaceSuggestionButtons()
 	self.wndPlaceSuggestionsBtn:Show(bShow == true)
 	self.wndPlaceSuggestionsBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceViewingBtn:Show(bShow == true)
+	self.wndPlaceViewingBtn:Enable(not self:IsEditingStaged())
 	local bProposals = self.bPlacementAllowed and self.bPlaceProposals == true
 	self.wndPlaceQueueBtn:Show(bProposals or self.bPlaceScriptSpawns == true)
 	self.wndPlaceQueueBtn:SetText(bProposals and string.format("Staged (%d)", self.nPlaceStageCount or 0) or "Queue")
@@ -3526,7 +3543,7 @@ end
 
 function NexusBugReport:OnPlaceBatchAction(wndHandler)
 	if not self.bPlaceProposals or not self.bPlaceShowingQueue or not self.wndPlaceSuggestions:IsShown()
-		or self.bPlaceSubmitPending or #(self.tPlaceQueue or {}) == 0 then return end
+		or self:IsEditingStaged() or self.bPlaceSubmitPending or #(self.tPlaceQueue or {}) == 0 then return end
 	local bSubmit = wndHandler:GetName() == "PlaceBatchSubmit"
 	if self:SendPlaceCommand(bSubmit and "/s !place batch submit" or "/s !place batch clear") then
 		self.bPlaceBatchPending = true
@@ -3539,7 +3556,7 @@ end
 
 function NexusBugReport:OnPlaceStageRemove(wndHandler)
 	if not self.bPlaceProposals or not self.bPlaceShowingQueue or not self.wndPlaceSuggestions:IsShown()
-		or self.bPlaceSubmitPending then return end
+		or self:IsEditingStaged() or self.bPlaceSubmitPending then return end
 	local nIndex = wndHandler:GetData()
 	if type(nIndex) == "number" and self.tPlaceQueue and self.tPlaceQueue[nIndex]
 		and self:SendPlaceCommand(string.format("/s !place batch remove %d", nIndex)) then
@@ -3772,15 +3789,16 @@ function NexusBugReport:RenderPlaceSuggestions()
 			local nTop = #self.tPlaceSuggestionRows * 50
 			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 50)
 			local bViewed = tViewed[tItem.id] == true
-			wnd:SetData(tItem.id)
+			if bQueue then wnd:SetData(tItem.edit_key) else wnd:SetData(tItem.id) end
 			local bRemove = bQueue and self.bPlaceProposals == true
+			local bReopen = bRemove and IsPositivePlaceId(tItem.edit_key)
 			wnd:Enable(bRemove or (not bQueue and not bViewed and not bViewing))
 			local strAction = ktPlaceSuggestionActions[tItem.action] or "Suggestion"
 			wnd:FindChild("SuggestionTitle"):SetText(bQueue and strAction or string.format("#%.0f  %s", tItem.id, strAction))
 			wnd:FindChild("SuggestionState"):SetText(bRemove and "" or bQueue and "Queued" or bViewed and "Viewing" or "View")
 			local wndRemove = wnd:FindChild("PlaceStageRemove")
 			wndRemove:Show(bRemove)
-			wndRemove:Enable(bRemove and not self.bPlaceSubmitPending)
+			wndRemove:Enable(bRemove and not self:IsEditingStaged() and not self.bPlaceSubmitPending)
 			wndRemove:SetData(nIndex)
 			local bSelectedSuggestion = not bViewing and not bQueue
 			local bScript = self.bPlaceScriptSpawns and (tItem.script_spawn == true
@@ -3809,6 +3827,7 @@ function NexusBugReport:RenderPlaceSuggestions()
 			local fItemScale = tonumber(tItem.scale)
 			local fItemPitch, fItemRoll = tonumber(tItem.pitch), tonumber(tItem.roll)
 			local tTooltip = {}
+			if bReopen then tTooltip[#tTooltip + 1] = "Click to reopen this staged preview." end
 			if bScript then
 				local strSource = PlaceScriptSource(tItem) or (bSelectedSuggestion and PlaceScriptSource(tTarget))
 				tTooltip[#tTooltip + 1] = strSource or "Script spawn. Suggestions are applied manually."
@@ -3853,14 +3872,15 @@ function NexusBugReport:RenderPlaceSuggestions()
 	for _, name in ipairs({ "PlaceBatchSubmit", "PlaceBatchClear" }) do
 		local wnd = self.wndPlaceSuggestions:FindChild(name)
 		wnd:Show(bQueue and self.bPlaceProposals == true)
-		wnd:Enable(not self.bPlaceSubmitPending and #(self.tPlaceQueue or {}) > 0)
+		wnd:Enable(not self:IsEditingStaged() and not self.bPlaceSubmitPending and #(self.tPlaceQueue or {}) > 0)
 	end
 
 	local strStatus
 	if bQueue then
 		if not self.tPlaceQueue then strStatus = "Loading edits..."
 		elseif #self.tPlaceQueue == 0 then strStatus = "No staged edits."
-		elseif self.bPlaceProposals then strStatus = string.format("%d staged. Submit together as one batch.", #self.tPlaceQueue)
+		elseif self:IsEditingStaged() then strStatus = "Update or cancel the current draft before submitting the batch."
+		elseif self.bPlaceProposals then strStatus = string.format("%d staged. Click an editable draft to reopen it.", #self.tPlaceQueue)
 		else strStatus = string.format("%d queued. Use !place batch submit to send.", #self.tPlaceQueue) end
 	elseif bViewing then
 		strStatus = #tActive == 0 and "No active previews." or string.format("%d active. Only you can see these previews.", #tActive)
@@ -3877,6 +3897,16 @@ function NexusBugReport:RenderPlaceSuggestions()
 end
 
 function NexusBugReport:OnPlaceViewSuggestion(wndHandler)
+	if self.bPlaceShowingQueue and self.wndPlaceSuggestions:IsShown() then
+		local key = wndHandler:GetData()
+		if self.bPlaceProposals and not self.bPlaceSubmitPending and IsPositivePlaceId(key)
+			and self:SendPlaceCommand(string.format("/s !place batch edit %.0f", key)) then
+			self.bPlaceSubmitPending = true
+			self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+			self.wndPlaceSuggestionsStatus:SetText("Opening staged preview...")
+		end
+		return
+	end
 	if not self.bPlaceViews or not self:CanComparePlacementTarget() or not self.wndPlaceSuggestions:IsShown()
 		or self.bPlaceShowingViews or self.bPlaceShowingQueue then return end
 	local nId = wndHandler:GetData()
@@ -4188,6 +4218,17 @@ function NexusBugReport:OnPlaceReset()
 	end)
 end
 
+function NexusBugReport:CancelStagedPlacement()
+	if not self:IsEditingStaged() or self.bPlaceCancelStagedPending then return end
+	self.bPlaceCancelStagedPending = true
+	self.bPlaceSubmitPending = true
+	if self.timerPlaceSubmit then self.timerPlaceSubmit:Stop() end
+	self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
+	self:RefreshPlacementControls()
+	self:ShowPlacementStatus("Restoring staged preview...", "info")
+	pcall(ChatSystemLib.Command, "/s !place batch cancel")
+end
+
 function NexusBugReport:OnPlaceSubmitTimeout()
 	if self.bPlaceSubmitPending then
 		local bReviewing = self.strPlaceWithdrawing ~= nil or self.tPlaceVerifying ~= nil
@@ -4211,6 +4252,10 @@ function NexusBugReport:OnPlaceSubmit(wndHandler)
 		local strBtn = wndHandler and wndHandler:GetName() or ""
 		local bThenDup = strBtn == "PlaceStageDupBtn"
 		local bStage = strBtn == "PlaceStageBtn" or bThenDup
+		if self:IsEditingStaged() then
+			if bThenDup then return end
+			if not bStage then self:CancelStagedPlacement() return end
+		end
 		if bStage and not self.bPlaceProposals then return end
 		if bThenDup and not self.bPlaceDuplicate then return end
 		local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, self.tPlaceTarget)
@@ -4299,6 +4344,7 @@ end
 function NexusBugReport:CanDuplicatePlacementTarget()
 	return self.bPlaceDuplicate == true
 		and self:CanEditPlacementTarget()
+		and not self:IsEditingStaged()
 		and not self.bPlaceSubmitPending
 		and not IsPlaceTargetEdited(self.tPlaceTarget)
 end
@@ -4307,6 +4353,7 @@ function NexusBugReport:CanMultiplyPlacementTarget()
 	return self.bPlaceDuplicate == true
 		and self.bPlaceProposals == true
 		and self:CanEditPlacementTarget()
+		and not self:IsEditingStaged()
 		and not self.tPlaceTarget.swap
 		and not self.bPlaceFlagDup
 		and not self.bPlaceSubmitPending
@@ -4325,7 +4372,7 @@ function NexusBugReport:RefreshPlaceDupControls(bCanSubmit, strAction)
 	end
 	if self.wndPlaceStageDupBtn then
 		self.wndPlaceStageDupBtn:Enable(self.bPlaceDuplicate == true and self.bPlaceProposals == true
-			and bCanSubmit == true and strAction ~= "remove_dup")
+			and not self:IsEditingStaged() and bCanSubmit == true and strAction ~= "remove_dup")
 	end
 	local bCanMultiply = self:CanMultiplyPlacementTarget()
 	local nFree = math.max(0, kPlaceBatchMax - (self.nPlaceStageCount or 0))
@@ -4418,6 +4465,7 @@ end
 
 function NexusBugReport:ClearPlaceSubmitPending()
 	self.bPlaceSubmitPending = false
+	self.bPlaceCancelStagedPending = false
 	self.bPlaceBatchPending = false
 	self.strPlaceWithdrawing = nil
 	self.tPlaceVerifying = nil
@@ -4516,12 +4564,22 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		return
 	end
 
+	if strKind == "edit_cancelled" then
+		if self:IsEditingStaged() then
+			self:ClearPlaceSubmitPending()
+			self:FinishPlacementSubmission("Staged edit left unchanged.", "info")
+		end
+		return
+	end
+
 	if strKind == "staged" then
 		if self.bPlaceProposals then
 			self:ClearPlaceSubmitPending()
 			self.nPlaceStageCount = tonumber(vData.n) or 0
 			local strDupNote = self.strPlaceDupNote
-			self:FinishPlacementSubmission(strDupNote and "Edit staged. Placing a copy beside it..." or "Edit staged. Select another object or open Staged Edits.", "ok")
+			local strMsg = vData.replaced and "Staged edit updated." or strDupNote and "Edit staged. Placing a copy beside it..."
+				or "Edit staged. Select another object or open Staged Edits."
+			self:FinishPlacementSubmission(strMsg, "ok")
 			self.strPlaceDupNote = strDupNote
 			self.bPlaceDupPending = strDupNote ~= nil
 		end
@@ -4732,7 +4790,8 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		local bScript = bRowless and self.bPlaceScriptSpawns and vData.script_spawn == true and vData.row_id == 0
 		if vData.ok == true and (not bRowless or bScript) then
 			local t = self.tPlaceTarget
-			if bAdd and t and t.add and vData.unit ~= nil and t.unit == vData.unit then
+			local bEditingStaged = vData.editing_staged == true
+			if bAdd and not bEditingStaged and t and t.add and vData.unit ~= nil and t.unit == vData.unit then
 				if ktPlacePostureLabels[vData.posture] then t.posture = vData.posture end
 				if self.bPlaceScale and tonumber(vData.scale) then t.scale = tonumber(vData.scale) end
 				if self.bPlaceTilt then
@@ -4758,6 +4817,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			local bSupports3d = TargetSupports3DTilt(vData)
 			self.tPlaceTarget = {
 				editable = true,
+				editing_staged = bEditingStaged,
 				script_spawn = bScript == true,
 				script_source = bScript and vData.script_source or nil,
 				add = bAdd,
@@ -4769,17 +4829,17 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 				moving = vData.moving,
 				supports_3d = bSupports3d,
 				yaw_only = not bSupports3d,
-				oldPosture = bAdd and 0 or nPosture,
+				oldPosture = bAdd and not bEditingStaged and 0 or nPosture,
 				posture = nPosture,
-				oldScale = bAdd and (self.bPlaceScale and 1.0 or nil) or fScale,
+				oldScale = bAdd and not bEditingStaged and (self.bPlaceScale and 1.0 or nil) or fScale,
 				scale = fScale,
-				oldPitch = bAdd and (self.bPlaceTilt and 0 or nil) or fPitch,
+				oldPitch = bAdd and not bEditingStaged and (self.bPlaceTilt and 0 or nil) or fPitch,
 				pitch = fPitch,
-				oldRoll = bAdd and (self.bPlaceTilt and 0 or nil) or fRoll,
+				oldRoll = bAdd and not bEditingStaged and (self.bPlaceTilt and 0 or nil) or fRoll,
 				roll = fRoll,
 				pitch_deg = self.bPlaceTilt and (tonumber(vData.pitch_deg) or RadToDeg(fPitch or 0)) or nil,
 				roll_deg = self.bPlaceTilt and (tonumber(vData.roll_deg) or RadToDeg(fRoll or 0)) or nil,
-				oldEmote = bAdd and (self.bPlaceEmotes and 0 or nil) or nEmote,
+				oldEmote = bAdd and not bEditingStaged and (self.bPlaceEmotes and 0 or nil) or nEmote,
 				emote = nEmote,
 				creature = tonumber(vData.creature),
 				name = tostring(vData.name or "Unknown"),
@@ -4801,7 +4861,10 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			}
 			self:RefreshPlacementReadout()
 			self:RefreshPlacementControls()
-			if bAdd and self:FinishPlaceDupCopy() then
+			if bEditingStaged then
+				self.wndPlaceNote:SetText(type(vData.note) == "string" and vData.note or "")
+				self:ShowPlacementStatus("Editing staged preview. Update it to save your changes.", "info")
+			elseif bAdd and self:FinishPlaceDupCopy() then
 				-- Duplicate / Stage & Dup: the copy is the new selection
 			elseif bAdd then
 				self:ShowPlacementStatus("Previewing new spawn.", "info")
@@ -5033,7 +5096,7 @@ function NexusBugReport:RefreshPlacePatrolSummary()
 	local tPatrol = type(self.tPlacePatrol) == "table" and self.tPlacePatrol or nil
 	local nWps = tPatrol and #(tPatrol.waypoints or {}) or 0
 	if self.wndPlacePatrolOpenBtn then
-		self.wndPlacePatrolOpenBtn:Enable(self.bPlacementAllowed == true)
+		self.wndPlacePatrolOpenBtn:Enable(self.bPlacementAllowed == true and not self:IsEditingStaged())
 	end
 	if self.wndPlacePatrolSummary then
 		if tPatrol and (nWps > 0 or tPatrol.target ~= nil) then

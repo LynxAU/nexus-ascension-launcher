@@ -2529,6 +2529,78 @@ do
 	GameLib.GetCurrentZoneId = orig_zone
 end
 
+-- 18. Reopening a staged draft keeps the staged list until the server accepts an update.
+do
+	local function reply(kind, data)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. kind .. " " .. A.JsonEncode(data) } } })
+	end
+	local function click(fn, ...)
+		fake_time = fake_time + 0.2
+		fn(A, ...)
+	end
+	local function stagedList(key)
+		reply("batch", { n = 1, items = {{ row = "s0001428", edit_key = key, action = "move", x = 104 }} })
+	end
+	local function reopened(x)
+		reply("select", { ok = true, editing_staged = true, row = "s0001428", row_id = 1428,
+			creature = 27031, name = "Crates", x = x, y = 20, z = 30, yaw = 0.25, note = "move it over" })
+	end
+	local function last()
+		return sent_commands[#sent_commands]
+	end
+
+	local hint = find_control_tag("PlacePreviewHint")
+	assert_true(hint:find("Previews are live; only you see them.", 1, true) ~= nil)
+	A:ResetPlacementSessionState()
+	reply("hello", { allowed = true, proposals = true, scale = true })
+	click(A.OnPlaceQueue)
+	stagedList(41)
+	for _, code in ipairs({ "stage_missing", "out_of_range" }) do
+		click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[1])
+		assert_eq(last(), "/s !place batch edit 41")
+		assert_true(A.bPlaceSubmitPending, "wait for the server before changing selection")
+		reply("err", { code = code, msg = "This draft is still staged." })
+		assert_true(not A.bPlaceSubmitPending)
+		assert_eq(A.nPlaceStageCount, 1)
+		assert_eq(A.tPlaceQueue[1].edit_key, 41)
+		assert_true(A.wndPlaceSuggestions:IsShown(), "the staged list remains available on failure")
+		assert_eq(A.wndPlaceSuggestionsStatus:GetText(), "This draft is still staged.")
+	end
+	click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[1])
+	reopened(104)
+	assert_true(A:IsEditingStaged())
+	assert_true(not A.wndPlaceSuggestions:IsShown())
+	assert_eq(A.wndPlaceNote:GetText(), "move it over")
+	assert_eq(A.wndPlaceStageBtn:GetText(), "Update Staged Edit")
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Cancel Edit")
+	assert_true(A.wndPlaceDragOpen._enabled)
+	reply("state", { ok = true, row = "s0001428", x = 106, moved = true })
+	assert_eq(A.tPlaceQueue[1].x, 104, "live adjustment does not update the staged list")
+	click(A.OnPlaceReset)
+	assert_eq(last(), "/s !place reset")
+	reopened(104)
+	assert_eq(A.tPlaceTarget.x, 104)
+	assert_eq(A.nPlaceStageCount, 1)
+	click(A.OnPlaceSubmit, A.wndPlaceSubmitBtn)
+	assert_eq(last(), "/s !place batch cancel")
+	reply("edit_cancelled", { ok = true })
+	assert_true(not A:IsEditingStaged())
+	assert_eq(A.nPlaceStageCount, 1)
+
+	click(A.OnPlaceQueue)
+	stagedList(41)
+	click(A.OnPlaceViewSuggestion, A.tPlaceSuggestionRows[1])
+	reopened(104)
+	reply("state", { ok = true, row = "s0001428", x = 108, moved = true })
+	click(A.OnPlaceSubmit, A.wndPlaceStageBtn)
+	assert_eq(last(), "/s !place stage move move it over")
+	assert_eq(A.nPlaceStageCount, 1, "pending Stage cannot add a duplicate locally")
+	reply("staged", { n = 1, replaced = true })
+	assert_eq(A.nPlaceStageCount, 1)
+	assert_eq(A.wndPlaceStatusText:GetText(), "Staged edit updated.")
+	assert_true(not A:IsEditingStaged())
+end
+
 GameLib.GetGameTime = orig_get_game_time
 _G.Print = nil
 
