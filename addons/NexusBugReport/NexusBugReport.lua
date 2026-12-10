@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.15","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.16","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -25,7 +25,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.15"
+local kAddonVersion  = "0.8.16"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -906,6 +906,7 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 			local strKind, vData = ParsePlaceLine(strLine)
 			if strKind ~= nil and vData ~= nil then
 				self:HandlePlacePayload(strKind, vData)
+				self:ObservePlaceDragReply(strKind, vData)
 			end
 			return
 		end
@@ -2584,6 +2585,7 @@ function NexusBugReport:InitPlacementForm()
 	end
 	self:InitPlaceDupRow()
 	self:InitPlacementPatrolControls()
+	self:InitPlaceDragControls()
 	self.wndPlaceBottomSection = self.wndPlacement:FindChild("PlaceBottomSection")
 	self.wndPlaceNote = self.wndPlacement:FindChild("PlaceNoteInput")
 	self.wndPlaceActionHint = self.wndPlacement:FindChild("PlaceActionHint")
@@ -2615,6 +2617,8 @@ function NexusBugReport:PrintPlaceNotice(strMsg)
 end
 
 function NexusBugReport:ResetPlacementSessionState()
+	self:StopPlaceDrag()
+	self.fPlaceDragLastSent = nil
 	self.bPlacementAllowed = false
 	self.bPlacementHelloAcked = false
 	self.nPlaceHelloAttempts = 0
@@ -2936,6 +2940,7 @@ function NexusBugReport:RefreshPlacementReadout()
 end
 
 function NexusBugReport:RefreshPlacementControls()
+	self:RefreshPlaceDragButton()
 	if not self.wndPlacement then return end
 	self:RefreshPlacementLayout()
 	local bCanEdit = self:CanEditPlacementTarget()
@@ -3099,6 +3104,7 @@ function NexusBugReport:OnPlaceClose()
 end
 
 function NexusBugReport:OnPlacementClosed()
+	self:OnPlaceDragCancel()
 	self:ClosePlaceMine()
 	self:ClosePlaceNearby()
 	self:ClosePlaceSimilar()
@@ -3142,6 +3148,165 @@ function NexusBugReport:SendPlaceCommand(strCmd)
 	if not self:CheckPlaceDebounce() then return false end
 	pcall(ChatSystemLib.Command, strCmd)
 	return true
+end
+
+-- The native SliderBar thumb captures the mouse and publishes the final value through SliderBarChanged.
+-- Keep the values relative to the pose at drawer open so replies cannot reset the user's sliders.
+local kPlaceDragInterval = 0.10 -- cap verified on the stock-client rig
+local kPlaceDragTimeout = 4
+local ktPlaceDragAxes = { "x", "y", "z" }
+
+local function SamePlaceDragPosition(a, b)
+	for _, axis in ipairs(ktPlaceDragAxes) do
+		local n = tonumber(b[axis])
+		if not n or math.abs(a[axis] - n) > 0.004 then return false end
+	end
+	return true
+end
+
+function NexusBugReport:InitPlaceDragControls()
+	self.wndPlaceDragOpen = self.wndPlacement:FindChild("PlaceDragOpen")
+	self.wndPlaceDrag = self.wndPlacement:FindChild("PlaceDrag")
+	self.wndPlaceDragDone = self.wndPlaceDrag:FindChild("PlaceDragDone")
+	self.tPlaceDragSliders = {}
+	for _, axis in ipairs(ktPlaceDragAxes) do
+		local wnd = self.wndPlaceDrag:FindChild("PlaceDragAxis" .. axis:upper())
+		wnd:SetData(axis)
+		self.tPlaceDragSliders[axis] = wnd
+	end
+end
+
+function NexusBugReport:RefreshPlaceDragButton()
+	if self.wndPlaceDragOpen then
+		self.wndPlaceDragOpen:Enable(self.tPlaceDrag == nil and self:CanMovePlacementTarget()
+			and not self.bPlaceSubmitPending and not self.bPlaceFlagDup)
+	end
+end
+
+function NexusBugReport:StopPlaceDragTimer()
+	if self.timerPlaceDrag then
+		self.timerPlaceDrag:Stop()
+		self.timerPlaceDrag = nil
+	end
+end
+
+function NexusBugReport:StopPlaceDrag()
+	if not self.tPlaceDrag then return end
+	self.tPlaceDrag = nil
+	self:StopPlaceDragTimer()
+	self.wndPlaceDrag:Show(false)
+	self:RefreshPlaceDragButton()
+end
+
+function NexusBugReport:OnPlaceDragOpen()
+	if not self.wndPlaceDrag or self.tPlaceDrag or not self:CanMovePlacementTarget()
+		or self.bPlaceSubmitPending or self.bPlaceFlagDup then return end
+	local t = self.tPlaceTarget
+	if not (t.x and t.y and t.z and t.yaw) then return end
+	local origin = { x = t.x, y = t.y, z = t.z }
+	for _, slider in pairs(self.tPlaceDragSliders) do
+		slider:SetValue(0)
+		slider:Enable(true)
+	end
+	self.wndPlaceDragDone:Enable(true)
+	self.tPlaceDrag = {
+		target = t,
+		origin = origin,
+		wanted = { x = t.x, y = t.y, z = t.z },
+		applied = origin,
+		yaw = t.yaw,
+		zone = GameLib.GetCurrentZoneId(),
+	}
+	self:RefreshPlaceDragButton()
+	self.wndPlaceDrag:Show(true)
+	self.wndPlaceDrag:ToFront()
+end
+
+function NexusBugReport:OnPlaceDragAxis(wndHandler, wndControl, value)
+	local drag = self.tPlaceDrag
+	if not drag or drag.finishing or wndHandler ~= wndControl then return end
+	local axis = wndControl:GetData()
+	if self.tPlaceDragSliders[axis] ~= wndControl then return end
+	local offset = tonumber(value) or wndControl:GetValue()
+	if not offset or offset ~= offset then return end
+	-- SliderBarChanging proposes a value without moving the stock client's thumb.
+	if wndControl:GetValue() ~= offset then wndControl:SetValue(offset) end
+	drag.wanted[axis] = drag.origin[axis] + offset
+	self:WakePlaceDrag()
+end
+
+function NexusBugReport:FinishPlaceDrag(cancel)
+	local drag = self.tPlaceDrag
+	if not drag then return end
+	drag.finishing = true
+	if cancel then drag.wanted = drag.origin end
+	for _, slider in pairs(self.tPlaceDragSliders) do slider:Enable(false) end
+	self.wndPlaceDragDone:Enable(false)
+	self:WakePlaceDrag()
+end
+
+function NexusBugReport:OnPlaceDragDone()
+	self:FinishPlaceDrag(false)
+end
+
+function NexusBugReport:OnPlaceDragCancel()
+	self:FinishPlaceDrag(true)
+end
+
+function NexusBugReport:WakePlaceDrag()
+	if not self.timerPlaceDrag then
+		self.timerPlaceDrag = ApolloTimer.Create(kPlaceDragInterval, true, "OnPlaceDragTick", self)
+	end
+	self:OnPlaceDragTick()
+end
+
+function NexusBugReport:OnPlaceDragTick()
+	local drag = self.tPlaceDrag
+	if not drag then return end
+	if drag.target ~= self.tPlaceTarget or drag.zone ~= GameLib.GetCurrentZoneId()
+		or not self:CanMovePlacementTarget() then
+		self:StopPlaceDrag()
+		return
+	end
+	local now = GameLib.GetGameTime()
+	if drag.pending then
+		if now - drag.pending.sentAt >= kPlaceDragTimeout then
+			self.tPlaceTarget = nil
+			self:StopPlaceDrag()
+			self:RefreshPlacementReadout()
+			self:RefreshPlacementControls()
+			self:ShowPlacementStatus("Drag preview timed out. Select the object again to continue.", "err")
+		end
+		return
+	end
+	if SamePlaceDragPosition(drag.wanted, drag.applied) then
+		if drag.finishing then self:StopPlaceDrag() else self:StopPlaceDragTimer() end
+		return
+	end
+	local last = self.fPlaceDragLastSent
+	if last and now >= last and now - last < kPlaceDragInterval then return end
+
+	local p = { x = drag.wanted.x, y = drag.wanted.y, z = drag.wanted.z, sentAt = now }
+	if self:SendPlaceCommand(string.format("/s !place set %.3f %.3f %.3f %.4f", p.x, p.y, p.z, drag.yaw)) then
+		self.fPlaceDragLastSent = now
+		drag.pending = p
+	end
+end
+
+function NexusBugReport:ObservePlaceDragReply(kind, data)
+	local drag = self.tPlaceDrag
+	if not drag then return end
+	if drag.target ~= self.tPlaceTarget or not self:CanMovePlacementTarget() or kind == "reset" then
+		self:StopPlaceDrag()
+	elseif drag.pending and (kind == "err" or (kind == "state" and data.ok == false)) then
+		self:StopPlaceDrag()
+	elseif drag.pending and kind == "state" and data.ok == true
+		and (data.row == drag.target.row or drag.target.row == "?")
+		and SamePlaceDragPosition(drag.pending, data) then
+		drag.applied = drag.pending
+		drag.pending = nil
+		self:OnPlaceDragTick()
+	end
 end
 
 function NexusBugReport:OnPlaceSelect()

@@ -50,6 +50,8 @@ local function make_widget(name)
 	function w:SetTooltip(t) self._tooltip = t end
 	function w:SetData(d) self._data = d end
 	function w:GetData() return self._data end
+	function w:SetValue(v) self._value = v end
+	function w:GetValue() return self._value end
 	function w:SetAnchorOffsets(l, t, r, b) self._offsets = { l, t, r, b } end
 	function w:ArrangeChildrenVert() end
 	function w:RecalculateContentExtents() end
@@ -2094,6 +2096,13 @@ do
 	-- XML: the Copy row and its buttons, wired to their handlers
 	local dup_row = find_control_tag("PlaceDupRow")
 	assert_true(dup_row:find('Visible="0"', 1, true) ~= nil, "Copy row hidden until hello says duplicate")
+	local copy_label = find_control_tag("PlaceDupLabel")
+	assert_true(copy_label:find('IgnoreMouse="0"', 1, true) ~= nil, "Copy help can be hovered while its buttons are disabled")
+	assert_true(copy_label:find("Select an editable NPC or prop", 1, true) ~= nil, "Copy help explains how to start")
+	assert_true(copy_label:find("Stage &amp; Dup keeps your current edit", 1, true) ~= nil, "Copy help explains how to keep an edit")
+	local report_duplicate = find_control_tag("ActionRemoveDupBtn")
+	assert_true(report_duplicate:find('Text="Report Duplicate"', 1, true) ~= nil, "the removal proposal is labelled as a report")
+	assert_true(report_duplicate:find("Propose removing a duplicate", 1, true) ~= nil, "the report tooltip explains its effect")
 	for name, fn in pairs({
 		PlaceDupBtn = "OnPlaceDuplicate", PlaceStageDupBtn = "OnPlaceSubmit", PlaceMultiplyCountBtn = "OnPlaceMultiplyCount",
 		PlaceMultiplySpacingBtn = "OnPlaceMultiplySpacing", PlaceMultiplyBtn = "OnPlaceMultiply",
@@ -2389,6 +2398,137 @@ do
 end
 
 Apollo.RegisterSlashCommand = orig_reg_slash
+-- 17. Placement Studio XYZ drag keeps one preview in flight and sends the newest pose.
+do
+	local function reply(kind, data)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. kind .. " " .. A.JsonEncode(data) } } })
+	end
+	local function select(row, moving)
+		reply("select", { ok = true, row = row, row_id = 1, creature = 11063, name = "Guard", moving = moving,
+			x = 100, y = 200, z = 300, yaw = 1.25 })
+	end
+	local function state(x, y, z, row)
+		reply("state", { ok = true, row = row or "s0000001", x = x, y = y, z = z, yaw = 1.25, moved = true })
+	end
+	local function axis(name, value)
+		local slider = A.tPlaceDragSliders[name]
+		A:OnPlaceDragAxis(slider, slider, value)
+	end
+	local function tick(at)
+		fake_time = at
+		A:OnPlaceDragTick()
+	end
+	local function last()
+		return sent_commands[#sent_commands]
+	end
+
+	for _, name in ipairs({ "X", "Y", "Z" }) do
+		local tag, _, endTag = find_control_tag("PlaceDragAxis" .. name)
+		assert_true(tag:find('Class="SliderBar"', 1, true) ~= nil)
+		local events = xml_src:sub(endTag + 1, endTag + 180)
+		assert_true(events:find('Name="SliderBarChanged" Function="OnPlaceDragAxis"', 1, true) ~= nil)
+	end
+	local background = find_control_tag("PlaceDragBackground")
+	local done = find_control_tag("PlaceDragDone")
+	assert_eq(tonumber(background:match(' BAnchorOffset="(%d+)"')) - tonumber(done:match(' BAnchorOffset="(%d+)"')),
+		10, "drag background ends just below the buttons")
+
+	A:ResetPlacementSessionState()
+	reply("hello", { allowed = true, proposals = true })
+	assert_true(not A.wndPlaceDragOpen._enabled, "no selection")
+	select("s0000001", "patrol")
+	assert_true(not A.wndPlaceDragOpen._enabled, "patrols cannot be moved")
+	select("s0000001", "none")
+	assert_true(A.wndPlaceDragOpen._enabled)
+	sent_commands = {}
+	fake_time = 100
+	A:OnPlaceDragOpen()
+	assert_true(A.wndPlaceDrag:IsShown())
+	assert_eq(A.tPlaceDragSliders.x:GetValue(), 0)
+	axis("x", 1)
+	assert_eq(last(), "/s !place set 101.000 200.000 300.000 1.2500")
+	assert_eq(A.tPlaceDragSliders.x:GetValue(), 1, "changing advances the native slider thumb")
+	axis("y", 2)
+	axis("z", -3)
+	axis("x", A.tPlaceDragSliders.x:GetValue() + 3)
+	assert_eq(A.tPlaceDragSliders.x:GetValue(), 4, "re-grabbing X continues from the previous offset")
+	tick(100.2)
+	assert_eq(#sent_commands, 1, "a slow reply cannot make pending inputs send in parallel")
+	state(101, 200, 300, "s0000002")
+	assert_eq(#sent_commands, 1, "a different row cannot acknowledge the preview")
+	state(100, 200, 300)
+	assert_eq(#sent_commands, 1, "an older pose cannot acknowledge the preview")
+	state(101, 200, 300)
+	assert_eq(last(), "/s !place set 104.000 202.000 297.000 1.2500", "the coalesced command carries all three axes")
+
+	fake_time = 100.21
+	state(104, 202, 297)
+	axis("y", 3)
+	A:OnPlaceDragDone()
+	assert_eq(#sent_commands, 2, "release and Done still respect the rate limit")
+	assert_true(A.wndPlaceDrag:IsShown(), "the latest preview must be sent and acknowledged before Done closes")
+	tick(100.31)
+	assert_eq(last(), "/s !place set 104.000 203.000 297.000 1.2500")
+	state(104, 203, 297)
+	assert_true(not A.wndPlaceDrag:IsShown())
+	assert_true(A.timerPlaceDrag == nil)
+
+	tick(101)
+	A:OnPlaceDragOpen()
+	axis("z", 5)
+	A:OnPlaceDragCancel()
+	assert_eq(last(), "/s !place set 104.000 203.000 302.000 1.2500")
+	fake_time = 101.11
+	state(104, 203, 302)
+	assert_eq(last(), "/s !place set 104.000 203.000 297.000 1.2500", "cancel restores the pose at drag entry")
+	state(104, 203, 297)
+	assert_true(not A.wndPlaceDrag:IsShown())
+
+	tick(102)
+	A:OnPlaceDragOpen()
+	axis("x", 1)
+	axis("y", -1)
+	local nSent = #sent_commands
+	select("s0000002", "none")
+	tick(102.5)
+	assert_eq(#sent_commands, nSent, "a queued pose cannot move the next selected unit")
+	assert_true(not A.wndPlaceDrag:IsShown())
+
+	A:OnPlaceDragOpen()
+	axis("x", 1)
+	reply("err", { code = "bad_arg", msg = "Preview outside allowed range." })
+	assert_true(not A.wndPlaceDrag:IsShown())
+	assert_eq(A.wndPlaceStatusText:GetText(), "Preview outside allowed range.")
+
+	tick(103)
+	A:OnPlaceDragOpen()
+	axis("x", 1)
+	tick(107)
+	assert_true(A.tPlaceTarget == nil, "a timeout requires resync before another edit")
+	assert_true(A.timerPlaceDrag == nil)
+	select("s0000002", "none")
+	A:OnPlaceDragOpen()
+	axis("y", 1)
+	nSent = #sent_commands
+	A:ResetPlacementSessionState()
+	tick(108)
+	assert_eq(#sent_commands, nSent, "world/session reset drops the queued preview")
+	assert_true(not A.wndPlaceDrag:IsShown())
+
+	reply("hello", { allowed = true })
+	select("s0000001", "none")
+	A:OnPlaceDragOpen()
+	axis("x", 1)
+	axis("y", 1)
+	nSent = #sent_commands
+	local orig_zone = GameLib.GetCurrentZoneId
+	GameLib.GetCurrentZoneId = function() return 11 end
+	tick(108.2)
+	assert_eq(#sent_commands, nSent, "a zone change drops pending input even on the same map")
+	assert_true(not A.wndPlaceDrag:IsShown())
+	GameLib.GetCurrentZoneId = orig_zone
+end
+
 GameLib.GetGameTime = orig_get_game_time
 _G.Print = nil
 
