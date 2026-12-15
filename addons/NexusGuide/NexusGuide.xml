@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Forms>
+  <Form Name="Guide" Class="Window" Template="Default" Moveable="1" Overlapped="1" Visible="0" Border="0" UseTemplateBG="0" Sprite="WhiteFill" Picture="1" BGColor="f20b1721" LAnchorPoint="0" LAnchorOffset="36" TAnchorPoint="0" TAnchorOffset="194" RAnchorPoint="0" RAnchorOffset="436" BAnchorPoint="0" BAnchorOffset="454">
+    <Control Name="Chrome" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff112b39" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="0" RAnchorOffset="400" BAnchorPoint="0" BAnchorOffset="39" />
+    <Control Name="Marker" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff57efdb" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="0" RAnchorOffset="5" BAnchorPoint="0" BAnchorOffset="39" />
+    <Control Name="Stripe" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff255060" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="39" RAnchorPoint="0" RAnchorOffset="400" BAnchorPoint="0" BAnchorOffset="40" />
+    <Control Name="Brand" Class="Window" Template="Default" Font="CRB_InterfaceMedium_B" IgnoreMouse="1" TextColor="ff57efdb" DT_VCENTER="1" DT_LEFT="1" Text="NEXUS  /  GUIDE" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="2" RAnchorPoint="0" RAnchorOffset="162" BAnchorPoint="0" BAnchorOffset="36" />
+    <Control Name="Level" Class="Window" Template="Default" Font="CRB_InterfaceSmall_B" IgnoreMouse="1" TextColor="ffb6d6e1" DT_VCENTER="1" DT_RIGHT="1" LAnchorPoint="0" LAnchorOffset="164" TAnchorPoint="0" TAnchorOffset="2" RAnchorPoint="0" RAnchorOffset="307" BAnchorPoint="0" BAnchorOffset="36" />
+    <Control Name="Size" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="-" Tooltip="Collapse or expand" NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="316" TAnchorPoint="0" TAnchorOffset="4" RAnchorPoint="0" RAnchorOffset="351" BAnchorPoint="0" BAnchorOffset="35">
+      <Event Name="ButtonSignal" Function="OnSize" />
+    </Control>
+    <Control Name="Close" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="X" Tooltip="Hide until /guide" NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="358" TAnchorPoint="0" TAnchorOffset="4" RAnchorPoint="0" RAnchorOffset="392" BAnchorPoint="0" BAnchorOffset="35">
+      <Event Name="ButtonSignal" Function="OnClose" />
+    </Control>
+    <Control Name="Chapter" Class="Window" Template="Default" Font="CRB_InterfaceSmall_B" IgnoreMouse="1" TextColor="ffb7d3e2" DT_VCENTER="1" DT_LEFT="1" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="43" RAnchorPoint="0" RAnchorOffset="320" BAnchorPoint="0" BAnchorOffset="67" />
+    <Control Name="Step" Class="Window" Template="Default" Font="CRB_InterfaceSmall_B" IgnoreMouse="1" TextColor="ff57efdb" DT_VCENTER="1" DT_RIGHT="1" LAnchorPoint="0" LAnchorOffset="320" TAnchorPoint="0" TAnchorOffset="43" RAnchorPoint="0" RAnchorOffset="384" BAnchorPoint="0" BAnchorOffset="67" />
+    <Control Name="Track" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff284451" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="70" RAnchorPoint="0" RAnchorOffset="384" BAnchorPoint="0" BAnchorOffset="73" />
+    <Control Name="Fill" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff57efdb" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="70" RAnchorPoint="0" RAnchorOffset="19" BAnchorPoint="0" BAnchorOffset="73" />
+    <Control Name="Action" Class="Window" Template="Default" Font="CRB_InterfaceSmall_B" IgnoreMouse="1" TextColor="ffffbd62" DT_VCENTER="1" DT_LEFT="1" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="77" RAnchorPoint="0" RAnchorOffset="164" BAnchorPoint="0" BAnchorOffset="100" />
+    <Control Name="Counts" Class="Window" Template="Default" Font="CRB_InterfaceSmall_B" IgnoreMouse="1" TextColor="ff57efdb" DT_VCENTER="1" DT_RIGHT="1" LAnchorPoint="0" LAnchorOffset="164" TAnchorPoint="0" TAnchorOffset="77" RAnchorPoint="0" RAnchorOffset="384" BAnchorPoint="0" BAnchorOffset="100" />
+    <Control Name="Title" Class="Window" Template="Default" Font="CRB_HeaderMedium" IgnoreMouse="1" TextColor="fff5fcff" DT_VCENTER="1" DT_LEFT="1" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="98" RAnchorPoint="0" RAnchorOffset="384" BAnchorPoint="0" BAnchorOffset="127" />
+    <Control Name="Objective" Class="Window" Template="Default" Font="CRB_InterfaceMedium" IgnoreMouse="1" TextColor="fff0f7fd" DT_VCENTER="1" DT_LEFT="1" DT_WORDBREAK="1" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="128" RAnchorPoint="0" RAnchorOffset="384" BAnchorPoint="0" BAnchorOffset="172" />
+    <Control Name="Hint" Class="Window" Template="Default" Font="CRB_InterfaceSmall" IgnoreMouse="1" TextColor="ffb3cbd9" DT_VCENTER="1" DT_LEFT="1" DT_WORDBREAK="1" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="173" RAnchorPoint="0" RAnchorOffset="384" BAnchorPoint="0" BAnchorOffset="217" />
+    <Control Name="Divider" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff274854" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="219" RAnchorPoint="0" RAnchorOffset="400" BAnchorPoint="0" BAnchorOffset="220" />
+    <Control Name="Arrow" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Arrow" Tooltip="Show the game's hint arrow for this objective." NormalTextColor="ff57efdb" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="5" TAnchorPoint="0" TAnchorOffset="224" RAnchorPoint="0" RAnchorOffset="66" BAnchorPoint="0" BAnchorOffset="254">
+      <Event Name="ButtonSignal" Function="OnArrow" />
+    </Control>
+    <Control Name="Routes" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Routes" Tooltip="Select a chapter for this faction." NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="67" TAnchorPoint="0" TAnchorOffset="224" RAnchorPoint="0" RAnchorOffset="135" BAnchorPoint="0" BAnchorOffset="254">
+      <Event Name="ButtonSignal" Function="OnRoutes" />
+    </Control>
+    <Control Name="Steps" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Steps" Tooltip="Inspect the current chapter or pick a step." NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="136" TAnchorPoint="0" TAnchorOffset="224" RAnchorPoint="0" RAnchorOffset="202" BAnchorPoint="0" BAnchorOffset="254">
+      <Event Name="ButtonSignal" Function="OnSteps" />
+    </Control>
+    <Control Name="Explore" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Explore" Tooltip="Take a detour from your open quest log." NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="203" TAnchorPoint="0" TAnchorOffset="224" RAnchorPoint="0" RAnchorOffset="278" BAnchorPoint="0" BAnchorOffset="254">
+      <Event Name="ButtonSignal" Function="OnExplore" />
+    </Control>
+    <Control Name="Skip" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Skip" Tooltip="Pass over this guide step. Your actual quest is unchanged." NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="280" TAnchorPoint="0" TAnchorOffset="224" RAnchorPoint="0" RAnchorOffset="334" BAnchorPoint="0" BAnchorOffset="254">
+      <Event Name="ButtonSignal" Function="OnSkip" />
+    </Control>
+    <Control Name="Undo" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Undo" Tooltip="Restore the most recently skipped step." NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="335" TAnchorPoint="0" TAnchorOffset="224" RAnchorPoint="0" RAnchorOffset="395" BAnchorPoint="0" BAnchorOffset="254">
+      <Event Name="ButtonSignal" Function="OnUndo" />
+    </Control>
+    <Control Name="ListLine" Class="Window" Template="Default" Picture="1" IgnoreMouse="1" BGColor="ff274854" Sprite="WhiteFill" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="260" RAnchorPoint="0" RAnchorOffset="400" BAnchorPoint="0" BAnchorOffset="261" />
+    <Control Name="ListTitle" Class="Window" Template="Default" Font="CRB_InterfaceSmall_B" IgnoreMouse="1" TextColor="ff57efdb" DT_VCENTER="1" DT_LEFT="1" LAnchorPoint="0" LAnchorOffset="16" TAnchorPoint="0" TAnchorOffset="264" RAnchorPoint="0" RAnchorOffset="294" BAnchorPoint="0" BAnchorOffset="290" />
+    <Control Name="Auto" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="Auto" Tooltip="Follow your current quests." NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="299" TAnchorPoint="0" TAnchorOffset="264" RAnchorPoint="0" RAnchorOffset="385" BAnchorPoint="0" BAnchorOffset="290">
+      <Event Name="ButtonSignal" Function="OnAuto" />
+    </Control>
+    <Control Name="Row1" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="" Tooltip="" NormalTextColor="ffd6e9f2" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="0" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="294" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="321">
+      <Event Name="ButtonSignal" Function="OnPick" />
+    </Control>
+    <Control Name="Row2" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="" Tooltip="" NormalTextColor="ffd6e9f2" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="0" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="322" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="349">
+      <Event Name="ButtonSignal" Function="OnPick" />
+    </Control>
+    <Control Name="Row3" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="" Tooltip="" NormalTextColor="ffd6e9f2" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="0" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="350" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="377">
+      <Event Name="ButtonSignal" Function="OnPick" />
+    </Control>
+    <Control Name="Row4" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="" Tooltip="" NormalTextColor="ffd6e9f2" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="0" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="378" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="405">
+      <Event Name="ButtonSignal" Function="OnPick" />
+    </Control>
+    <Control Name="Row5" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="" Tooltip="" NormalTextColor="ffd6e9f2" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="0" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="406" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="433">
+      <Event Name="ButtonSignal" Function="OnPick" />
+    </Control>
+    <Control Name="Row6" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="" Tooltip="" NormalTextColor="ffd6e9f2" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="0" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="434" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="461">
+      <Event Name="ButtonSignal" Function="OnPick" />
+    </Control>
+    <Control Name="Prev" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="&lt;" Tooltip="Previous page" NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="12" TAnchorPoint="0" TAnchorOffset="466" RAnchorPoint="0" RAnchorOffset="87" BAnchorPoint="0" BAnchorOffset="494">
+      <Event Name="ButtonSignal" Function="OnPrev" />
+    </Control>
+    <Control Name="Page" Class="Window" Template="Default" Font="CRB_InterfaceSmall" IgnoreMouse="1" TextColor="ffadcedd" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="89" TAnchorPoint="0" TAnchorOffset="465" RAnchorPoint="0" RAnchorOffset="311" BAnchorPoint="0" BAnchorOffset="495" />
+    <Control Name="Next" Class="Button" Base="BK3:btnHolo_ListView_Simple" ButtonType="PushButton" Font="CRB_InterfaceSmall_B" Text="&gt;" Tooltip="Next page" NormalTextColor="ffaddef6" FlybyTextColor="ffffffff" PressedTextColor="ff5ffae1" PressedFlybyTextColor="ff5ffae1" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="313" TAnchorPoint="0" TAnchorOffset="466" RAnchorPoint="0" RAnchorOffset="388" BAnchorPoint="0" BAnchorOffset="494">
+      <Event Name="ButtonSignal" Function="OnNext" />
+    </Control>
+  </Form>
+</Forms>

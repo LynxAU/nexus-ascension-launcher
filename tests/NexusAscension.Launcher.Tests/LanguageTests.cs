@@ -217,6 +217,7 @@ public class AddonTests
             Assert.True(res.Files > 0);
             Assert.Contains("AutoEnter", res.Addons);
             Assert.Contains("NexusBugReport", res.Addons);
+            Assert.Contains("NexusGuide", res.Addons);
             Assert.Contains("NexusUIFixes", res.Addons);   // #620: the AbilityVendor close guard ships with the others
 
             string appDataAddons = Path.Combine(roaming, "NCSOFT", "WildStar", "Addons");
@@ -224,6 +225,14 @@ public class AddonTests
             {
                 Assert.True(File.Exists(Path.Combine(root, "AutoEnter", "toc.xml")), root);
                 Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "toc.xml")), root);
+                string guide = Path.Combine(root, "NexusGuide");
+                var toc = System.Xml.Linq.XDocument.Load(Path.Combine(guide, "toc.xml"));
+                Assert.Equal("16", (string?)toc.Root!.Attribute("APIVersion"));
+                Assert.Equal(new[] { "Routes.lua", "Guide.lua", "NexusGuide.lua", "NexusGuide.xml" },
+                    toc.Root.Elements().Select(e => (string)e.Attribute("Name")!));
+                foreach (var entry in toc.Root.Elements())
+                    Assert.True(File.Exists(Path.Combine(guide, (string)entry.Attribute("Name")!)), root);
+                System.Xml.Linq.XDocument.Load(Path.Combine(guide, "NexusGuide.xml"));
                 Assert.True(File.Exists(Path.Combine(root, "NexusUIFixes", "NexusUIFixes.lua")), root);
                 Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.lua")), root);
                 Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.xml")), root);

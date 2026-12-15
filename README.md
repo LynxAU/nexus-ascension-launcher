@@ -102,6 +102,11 @@ checksums of all files (`sha256sum -c SHA256SUMS.txt`). The `-v0.6.1-` part of t
 
 ## Addons
 
+`addons/NexusGuide` is copied into the game's `Addons` folder: it stays hidden until you open **Nexus Guide** from
+the Interface menu or type `/guide` (or `/ng`). It follows your active quest log through leveling chapters up to level
+20, shows the current objective and built-in hint arrow, and lets you switch chapters, take side-quest detours, or
+skip/undo steps without altering your quests.
+
 `addons/AutoEnter` is copied into the game's `Addons` folder: after login it enters the world with the most recently
 played character (`/autoenter <name>` pins one).
 

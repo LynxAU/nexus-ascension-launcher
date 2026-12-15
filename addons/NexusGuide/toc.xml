@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Addon Author="Nexus Ascension" APIVersion="16" Name="NexusGuide" Description="A leveling companion for Nexus. Type /guide to follow a route or explore your quest log.">
+    <Script Name="Routes.lua"/>
+    <Script Name="Guide.lua"/>
+    <Script Name="NexusGuide.lua"/>
+    <Form Name="NexusGuide.xml"/>
+</Addon>
