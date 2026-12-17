@@ -4,7 +4,7 @@
 --   /bugs or  /tickets        open directly to the My Tickets tab
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.18","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.19","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -25,7 +25,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.18"
+local kAddonVersion  = "0.8.19"
 local kMaxChars      = 2000   -- new report description limit
 local kReplyMaxChars = 800    -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -2414,11 +2414,12 @@ local ktPlaceEmoteCategories = {
 	EmoteCatState = "state",
 	EmoteCatWork = "work",
 	EmoteCatSocial = "social",
+	EmoteCatWildlife = "wildlife",
 }
--- Curated StandState = 7 looping Emotes.tbl presets matching worldd/src/posture.rs::EMOTE_PRESETS.
+-- StandState 7 poses. The picker sends numeric Emotes.tbl IDs, including those without server aliases.
 local ktPlaceEmotePresets = {
-	{ id = 43,  slug = "ready",         label = "Ready (Combat)",      category = "combat" },
-	{ id = 38,  slug = "alert",         label = "Alert",               category = "combat" },
+	{ id = 43,  slug = "ready",         label = "Ready (Combat)",      category = "combat", wildlife = true },
+	{ id = 38,  slug = "alert",         label = "Alert",               category = "combat", wildlife = true },
 	{ id = 56,  slug = "block",         label = "Block Loop",          category = "combat" },
 	{ id = 71,  slug = "attack_l2r",    label = "Attack L2R",          category = "combat" },
 	{ id = 72,  slug = "attack_r2l",    label = "Attack R2L",          category = "combat" },
@@ -2429,7 +2430,7 @@ local ktPlaceEmotePresets = {
 	{ id = 88,  slug = "aim",           label = "2H Gun Aim",          category = "combat" },
 	{ id = 54,  slug = "pistols_ready", label = "Pistols Ready",       category = "combat" },
 	{ id = 78,  slug = "pistols_aim",   label = "Pistols Aim",         category = "combat" },
-	{ id = 86,  slug = "claws_ready",   label = "Claws Ready",         category = "combat" },
+	{ id = 86,  slug = "claws_ready",   label = "Claws Ready",         category = "combat", wildlife = true },
 	{ id = 111, slug = "2hl_ready",     label = "2H Heavy Ready",      category = "combat" },
 	{ id = 47,  slug = "channel",       label = "Cast Channel",        category = "cast" },
 	{ id = 48,  slug = "cast",          label = "Cast Loop",           category = "cast" },
@@ -2445,7 +2446,7 @@ local ktPlaceEmotePresets = {
 	{ id = 99,  slug = "wounded2",      label = "Wounded Ground 2",    category = "state" },
 	{ id = 100, slug = "wounded3",      label = "Wounded Ground 3",    category = "state" },
 	{ id = 101, slug = "wounded",       label = "Stand Wounded",       category = "state" },
-	{ id = 40,  slug = "cower",         label = "Cower",               category = "state" },
+	{ id = 40,  slug = "cower",         label = "Cower",               category = "state", wildlife = true },
 	{ id = 59,  slug = "stunned",       label = "Stunned",             category = "state" },
 	{ id = 46,  slug = "dead_emote",    label = "Dead (Emote)",        category = "state" },
 	{ id = 35,  slug = "work",          label = "Work (Default Use)",  category = "work" },
@@ -2455,8 +2456,8 @@ local ktPlaceEmotePresets = {
 	{ id = 96,  slug = "lasersaw",      label = "Laser Saw",           category = "work" },
 	{ id = 104, slug = "interact",      label = "Interact",            category = "work" },
 	{ id = 248, slug = "shockpaddles",  label = "Shock Paddles",       category = "work" },
-	{ id = 5,   slug = "drink",         label = "Drink",               category = "social" },
-	{ id = 6,   slug = "eat",           label = "Eat",                 category = "social" },
+	{ id = 5,   slug = "drink",         label = "Drink",               category = "social", wildlife = true },
+	{ id = 6,   slug = "eat",           label = "Eat",                 category = "social", wildlife = true },
 	{ id = 75,  slug = "talk",          label = "Talk",                category = "social" },
 	{ id = 74,  slug = "salute",        label = "Salute",              category = "social" },
 	{ id = 53,  slug = "cheer",         label = "Cheer",               category = "social" },
@@ -2467,6 +2468,20 @@ local ktPlaceEmotePresets = {
 	{ id = 125, slug = "applaud",       label = "Applaud",             category = "social" },
 	{ id = 17,  slug = "flex",          label = "Flex",                category = "social" },
 	{ id = 34,  slug = "dance",         label = "Dance",               category = "social" },
+	-- Build 16042 ModelSequence Default_Misc_01..04 vary by model. Preview to identify the actual animation.
+	{ id = 36,  label = "Sleep",            category = "wildlife" },
+	{ id = 37,  label = "Sit",              category = "wildlife" },
+	{ id = 180, label = "Creature Idle 1",  category = "wildlife" },
+	{ id = 262, label = "Creature Idle 2",  category = "wildlife" },
+	{ id = 181, label = "Creature Idle 3",  category = "wildlife" },
+	{ id = 159, label = "Creature Idle 4",  category = "wildlife" },
+	{ id = 222, label = "Melee Frenzy",     category = "wildlife" },
+	{ id = 147, label = "Hover Idle",       category = "wildlife" },
+	{ id = 171, label = "Hover Sleep",      category = "wildlife" },
+	{ id = 172, label = "Hover Alert",      category = "wildlife" },
+	{ id = 174, label = "Hover Ambient",    category = "wildlife" },
+	{ id = 216, label = "Swim Idle",        category = "wildlife" },
+	{ id = 269, label = "Swim Ready",       category = "wildlife" },
 }
 local ktPlaceEmoteLabels = {}
 for _, tPreset in ipairs(ktPlaceEmotePresets) do
@@ -3982,13 +3997,17 @@ function NexusBugReport:RenderPlacePosturePicker()
 		local nCurrentEmote = tonumber(t.emote) or 0
 		local strCat = self.strPlaceEmoteCategory or "all"
 		for _, tPreset in ipairs(ktPlaceEmotePresets) do
-			if strCat == "all" or tPreset.category == strCat then
+			local bWildlife = tPreset.category == "wildlife" or tPreset.wildlife
+			if strCat == "all" or tPreset.category == strCat or (strCat == "wildlife" and bWildlife) then
 				local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceEmoteOption", self.wndPlacePosturesList, self)
 				local nIndex = #self.tPlaceEmoteOptions + 1
 				local nTop = (nIndex - 1) * 24
 				wnd:SetAnchorOffsets(0, nTop, -10, nTop + 24)
 				wnd:SetData(tPreset.id)
 				wnd:SetText(string.format("%s (#%d)%s", tPreset.label, tPreset.id, tPreset.id == nCurrentEmote and "  •  Current" or ""))
+				if bWildlife then
+					wnd:SetTooltip("Preview on this creature before submitting. Available animations vary by model.")
+				end
 				wnd:Enable(tPreset.id ~= nCurrentEmote)
 				self.tPlaceEmoteOptions[nIndex] = wnd
 			end
@@ -4772,7 +4791,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		if nEmote == 0 then
 			self:ShowPlacementStatus("Cleared emote (Stand).", "info")
 		else
-			local strLabel = type(vData.label) == "string" and vData.label ~= "" and vData.label or FormatPlaceEmote(nEmote)
+			local strLabel = ktPlaceEmoteLabels[nEmote] or (type(vData.label) == "string" and vData.label ~= "" and vData.label) or FormatPlaceEmote(nEmote)
 			self:ShowPlacementStatus("Previewing emote: " .. strLabel .. ".", "info")
 		end
 		return

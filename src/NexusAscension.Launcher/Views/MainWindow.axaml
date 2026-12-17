@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:NexusAscension.Launcher.Views"
         xmlns:vm="using:NexusAscension.Launcher.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -121,6 +122,8 @@
                                 Command="{Binding SelectTabCommand}" CommandParameter="milestones"/>
                         <Button Theme="{StaticResource NxTab}" Classes.active="{Binding IsProgressTab}" Content="PROGRESS"
                                 Command="{Binding SelectTabCommand}" CommandParameter="progress"/>
+                        <Button Theme="{StaticResource NxTab}" Classes.active="{Binding IsTemplatesTab}" Content="TEMPLATES"
+                                IsVisible="{Binding HasTemplates}" Command="{Binding SelectTabCommand}" CommandParameter="templates"/>
                         <Button Theme="{StaticResource NxTab}" Content="SETTINGS" Command="{Binding OpenSettingsCommand}"/>
                     </StackPanel>
 
@@ -137,7 +140,7 @@
                                     <TextBlock Text="{Binding AccountInitial}" FontSize="11" FontWeight="Bold"
                                                Foreground="#04121A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
-                                <TextBlock Text="{Binding AccountName}" FontSize="12" VerticalAlignment="Center"
+                                <TextBlock Text="{Binding AccountName}" FontSize="12" MaxWidth="150" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            Foreground="{StaticResource NxTextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>
@@ -157,6 +160,16 @@
                         </Button>
                     </StackPanel>
                 </Grid>
+
+                <!-- The tester tab exists only while the current account has a catalog. -->
+                <ContentControl Grid.Row="1" Margin="32,14,32,20" IsVisible="{Binding IsTemplatesTab}"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Content="{Binding Templates}">
+                    <ContentControl.ContentTemplate>
+                        <DataTemplate x:DataType="vm:TemplateCharacterViewModel">
+                            <views:TemplateCharacterView/>
+                        </DataTemplate>
+                    </ContentControl.ContentTemplate>
+                </ContentControl>
 
                 <!-- ══════════ TAB 1: PLAY ══════════ -->
                 <Grid Grid.Row="1" ColumnDefinitions="*,360" IsVisible="{Binding IsPlayTab}">

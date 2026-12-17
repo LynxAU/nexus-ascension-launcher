@@ -1,0 +1,99 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:NexusAscension.Launcher.ViewModels"
+             x:Class="NexusAscension.Launcher.Views.TemplateCharacterView"
+             x:DataType="vm:TemplateCharacterViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.field">
+            <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="ComboBox.nx">
+            <Setter Property="Height" Value="42"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+    </UserControl.Styles>
+    <Grid ColumnDefinitions="*,22,446">
+        <Border Classes="glass" Padding="30,30">
+            <StackPanel Spacing="24">
+                <StackPanel Spacing="5">
+                    <TextBlock Classes="overline" Text="TESTER ACCESS"/>
+                    <TextBlock FontSize="27" FontWeight="Bold" Text="Create a test character"/>
+                    <TextBlock Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="14"
+                               Text="Pick a starting zone to get the right level and gear."/>
+                </StackPanel>
+                <Grid ColumnDefinitions="*,18,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="24" IsEnabled="{Binding Editable}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Classes="field" Text="Character name"/>
+                        <TextBox Classes="nx" Text="{Binding Name, Mode=TwoWay}" MaxLength="32" PlaceholderText="Enter a name"
+                                 AutomationProperties.Name="Character name"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="6">
+                        <TextBlock Classes="field" Text="Sex"/>
+                        <ComboBox Classes="nx" ItemsSource="{Binding Sexes}" SelectedItem="{Binding Sex, Mode=TwoWay}" AutomationProperties.Name="Sex"/>
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Spacing="6">
+                        <TextBlock Classes="field" Text="Faction"/>
+                        <ComboBox Classes="nx" ItemsSource="{Binding Factions}" SelectedItem="{Binding Faction, Mode=TwoWay}" AutomationProperties.Name="Faction"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Grid.Row="1" Spacing="6">
+                        <TextBlock Classes="field" Text="Race"/>
+                        <ComboBox Classes="nx" ItemsSource="{Binding Races}" SelectedItem="{Binding Race, Mode=TwoWay}" AutomationProperties.Name="Race"/>
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Spacing="6">
+                        <TextBlock Classes="field" Text="Class"/>
+                        <ComboBox Classes="nx" ItemsSource="{Binding Classes}" SelectedItem="{Binding CharacterClass, Mode=TwoWay}" AutomationProperties.Name="Class"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Grid.Row="2" Spacing="6">
+                        <TextBlock Classes="field" Text="Path"/>
+                        <ComboBox Classes="nx" ItemsSource="{Binding Paths}" SelectedItem="{Binding Path, Mode=TwoWay}" AutomationProperties.Name="Path"/>
+                    </StackPanel>
+                    <StackPanel Grid.Row="3" Grid.ColumnSpan="3" Spacing="6">
+                        <TextBlock Classes="field" Text="Starting zone"/>
+                        <ComboBox Classes="nx" ItemsSource="{Binding Zones}" SelectedItem="{Binding Zone, Mode=TwoWay}" AutomationProperties.Name="Starting zone"/>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Column="2" Classes="glass" Background="#F00B1520" ClipToBounds="True" Padding="0">
+            <Grid RowDefinitions="214,*,Auto">
+                <Panel ClipToBounds="True">
+                    <Image IsVisible="{Binding IsExile}" Source="/Assets/Art/adventures.webp" Stretch="UniformToFill"/>
+                    <Image IsVisible="{Binding !IsExile}" Source="/Assets/Art/warplots.webp" Stretch="UniformToFill"/>
+                    <Border>
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                <GradientStop Offset="0" Color="#080B1520"/>
+                                <GradientStop Offset="0.48" Color="#770B1520"/>
+                                <GradientStop Offset="1" Color="#FF0B1520"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <StackPanel VerticalAlignment="Bottom" Margin="24,0,24,8" Spacing="5">
+                        <TextBlock Classes="overline" Text="{Binding Faction.Label}"/>
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontSize="26" FontWeight="Bold"/>
+                        <TextBlock Text="{Binding Summary}" FontSize="15"/>
+                    </StackPanel>
+                </Panel>
+                <StackPanel Grid.Row="1" Spacing="9" Margin="24,20,24,0">
+                    <Border Height="1" Background="{StaticResource NxGlassBorderBrush}" Margin="0,0,0,6"/>
+                    <TextBlock Classes="overline" Text="STARTING LOADOUT"/>
+                    <TextBlock Text="{Binding Zone}" FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding StartingGear}" Foreground="{StaticResource NxOnlineBrush}" FontSize="14"/>
+                </StackPanel>
+                <StackPanel Grid.Row="2" Margin="24,0,24,24" Spacing="12">
+                    <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="14"/>
+                    <DockPanel Height="48">
+                        <Button DockPanel.Dock="Left" Theme="{StaticResource NxGlassButton}" Content="Edit" Margin="0,0,12,0"
+                                Width="86" Height="48" IsVisible="{Binding CanEditReview}" Command="{Binding EditCommand}"/>
+                        <Button Theme="{StaticResource NxPlayButton}" HorizontalAlignment="Stretch" Height="48" Command="{Binding SubmitCommand}">
+                            <TextBlock Text="{Binding ActionLabel}" Foreground="#281803" FontSize="16" FontWeight="Bold"/>
+                        </Button>
+                    </DockPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

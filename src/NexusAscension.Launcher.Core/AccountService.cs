@@ -195,6 +195,35 @@ public sealed class AccountService(ServerProfile profile, SignInStore store, Tim
         return new GameLogin(launch.Login, launch.Password, null);
     }
 
+    public Task<AscensionResult<TemplateCatalog>> TemplateCatalogAsync(CancellationToken ct = default) =>
+        WithTemplateDevice((client, id, secret) => client.TemplateCatalogAsync(id, secret, ct));
+
+    public Task<AscensionResult<CreatedCharacter>> CreateTemplateAsync(TemplateRequest input, CancellationToken ct = default) =>
+        WithTemplateDevice((client, id, secret) => client.CreateTemplateAsync(id, secret, input, ct));
+
+    async Task<AscensionResult<T>> WithTemplateDevice<T>(Func<AscensionAuthClient, string, string, Task<AscensionResult<T>>> send) where T : class
+    {
+        if (_current is not { } session)
+            return new(null, "Sign in to use character templates.");
+        try
+        {
+            using var client = NewClient();
+            var result = await send(client, session.SignIn.DeviceId, session.Secret);
+            if (!ReferenceEquals(session, _current))
+                return new(null, "Your sign-in changed.");
+            if (result.Revoked)
+            {
+                store.Forget(profile.AuthApiUrl);
+                _current = null;
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is ArgumentException or UriFormatException)
+        {
+            return new(null, "Check your login server in Settings.");
+        }
+    }
+
     /// <summary>Fetches the signed-in account's most recent bug reports (GET v1/launcher/bugs/latest).</summary>
     public async Task<AscensionResult<LauncherBugList>> GetLatestBugsAsync(int limit = 5, CancellationToken ct = default)
     {

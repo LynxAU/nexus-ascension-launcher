@@ -53,12 +53,13 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsMilestonesTab));
         OnPropertyChanged(nameof(IsProgressTab));
         OnPropertyChanged(nameof(IsSubTab));
+        OnPropertyChanged(nameof(IsTemplatesTab));
     }
 
     [RelayCommand]
     void SelectTab(string? tab)
     {
-        if (tab is "play" or "updates" or "milestones" or "progress")
+        if (tab is "play" or "updates" or "milestones" or "progress" || (tab == "templates" && HasTemplates))
             ActiveTab = tab;
     }
 

@@ -33,6 +33,17 @@ include the game: you need your own copy of the client. All artwork here is orig
 
 authd is the Nexus Ascension server's login service; this launcher talks to its launcher API.
 
+## Test characters
+
+Sign in and open **Templates** if your account has tester access on that server. Enter a name, choose your
+faction, race, class, sex, path and starting zone, then review the starting level and gear. Confirming uses one
+character slot. Choose **Play** and select the new character at character select. Existing characters are unchanged.
+If the launcher loses the reply, check character select before trying again.
+
+The tab uses the authenticated `GET` and `POST /v1/launcher/template-characters` endpoints. The server controls
+access, available zones, character limits and gear. The launcher omits the entitlement-only Chua Warrior and Aurin
+Engineer combinations because the catalog does not report account unlocks.
+
 ## Servers
 
 The launcher connects to the Nexus Ascension public test server, `login.nexusascension.com` (sign-in over https on

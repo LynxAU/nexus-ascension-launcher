@@ -67,7 +67,7 @@ public sealed record AscensionResult<T>(T? Value, string? Error, bool Revoked = 
 /// Every request has a connect timeout and an overall timeout; certificates are validated by the platform (there is no
 /// override); redirects are not followed, so a request carrying a secret can't be bounced to another address.
 /// </summary>
-public sealed class AscensionAuthClient : IDisposable
+public sealed partial class AscensionAuthClient : IDisposable
 {
     /// <summary>The one message for an unknown account and a wrong password.</summary>
     public const string BadCredentials = "Wrong account name or password.";

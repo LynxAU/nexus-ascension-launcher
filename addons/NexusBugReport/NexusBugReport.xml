@@ -516,7 +516,7 @@
                     <Event Name="ButtonCheck" Function="OnPlacePostureTab"/>
                 </Control>
             </Control>
-            <Control Class="Window" Name="PlaceEmoteFilters" LAnchorPoint="0" LAnchorOffset="6" TAnchorPoint="0" TAnchorOffset="34" RAnchorPoint="0" RAnchorOffset="272" BAnchorPoint="0" BAnchorOffset="82" RelativeToClient="1" IgnoreMouse="1" Visible="0">
+            <Control Class="Window" Name="PlaceEmoteFilters" LAnchorPoint="0" LAnchorOffset="6" TAnchorPoint="0" TAnchorOffset="34" RAnchorPoint="0" RAnchorOffset="272" BAnchorPoint="0" BAnchorOffset="112" RelativeToClient="1" IgnoreMouse="1" Visible="0">
                 <Control Class="Button" Name="EmoteCatAll" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceEmoteCat" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="0" RAnchorOffset="86" BAnchorPoint="0" BAnchorOffset="22" Text="All" Checked="1" DT_CENTER="1" DT_VCENTER="1">
                     <Event Name="ButtonCheck" Function="OnPlaceEmoteCategory"/>
                 </Control>
@@ -535,8 +535,11 @@
                 <Control Class="Button" Name="EmoteCatSocial" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceEmoteCat" LAnchorPoint="0" LAnchorOffset="180" TAnchorPoint="0" TAnchorOffset="26" RAnchorPoint="0" RAnchorOffset="266" BAnchorPoint="0" BAnchorOffset="48" Text="Social" Checked="0" DT_CENTER="1" DT_VCENTER="1">
                     <Event Name="ButtonCheck" Function="OnPlaceEmoteCategory"/>
                 </Control>
+                <Control Class="Button" Name="EmoteCatWildlife" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall" ButtonType="Check" RadioGroup="PlaceEmoteCat" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="52" RAnchorPoint="0" RAnchorOffset="132" BAnchorPoint="0" BAnchorOffset="78" Text="Wildlife / Mobs" Checked="0" DT_CENTER="1" DT_VCENTER="1">
+                    <Event Name="ButtonCheck" Function="OnPlaceEmoteCategory"/>
+                </Control>
             </Control>
-            <Control Class="Button" Name="PlaceEmoteClearBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="6" TAnchorPoint="0" TAnchorOffset="86" RAnchorPoint="0" RAnchorOffset="272" BAnchorPoint="0" BAnchorOffset="112" Text="Clear Emote (Stand)" DT_CENTER="1" DT_VCENTER="1" Visible="0">
+            <Control Class="Button" Name="PlaceEmoteClearBtn" Base="BK3:btnHolo_ListView_Simple" Font="CRB_InterfaceSmall_B" ButtonType="PushButton" LAnchorPoint="0" LAnchorOffset="142" TAnchorPoint="0" TAnchorOffset="86" RAnchorPoint="0" RAnchorOffset="272" BAnchorPoint="0" BAnchorOffset="112" Text="Clear Emote" DT_CENTER="1" DT_VCENTER="1" Visible="0">
                 <Event Name="ButtonSignal" Function="OnPlaceEmoteClear"/>
             </Control>
             <Control Class="Window" Name="PosturesList" LAnchorPoint="0" LAnchorOffset="4" TAnchorPoint="0" TAnchorOffset="30" RAnchorPoint="1" RAnchorOffset="-4" BAnchorPoint="1" BAnchorOffset="-4" Template="Holo_ScrollListSmall" VScroll="1"/>

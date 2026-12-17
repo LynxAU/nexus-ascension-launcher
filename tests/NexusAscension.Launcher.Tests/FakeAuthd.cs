@@ -36,6 +36,8 @@ public sealed class FakeAuthd : IDisposable
     /// <summary>An account that signs in but may not enter the game (authd [game_access]): launch answers 403 closed_testing.</summary>
     public string? ClosedTestingAccount { get; set; }
     public int? RateLimitSeconds { get; set; }
+    public (int Status, string Body) TemplateCatalog { get; set; } = (403, "{}");
+    public (int Status, string Body) TemplateCreation { get; set; } = (403, "{}");
     public bool RedirectEverything { get; set; }
     public IReadOnlyDictionary<string, Device> Devices => _devices;
 
@@ -142,6 +144,16 @@ public sealed class FakeAuthd : IDisposable
             if (RateLimitSeconds is { } wait)
             {
                 Reply(ctx, 429, $"{{\"error\":\"rate_limited\",\"retry_seconds\":{wait}}}");
+                return;
+            }
+            if (path == "/v1/launcher/template-characters")
+            {
+                if (AuthenticateBearer(ctx) == null) return;
+                var reply = ctx.Request.HttpMethod == "GET" ? TemplateCatalog : TemplateCreation;
+                if (ctx.Request.HttpMethod == "POST" && ctx.Request.ContentLength64 < 1)
+                    Reply(ctx, 411, "{}");
+                else
+                    Reply(ctx, reply.Status, reply.Body);
                 return;
             }
             if (ctx.Request.HttpMethod == "GET" && path == "/v1/launcher/bugs/latest")

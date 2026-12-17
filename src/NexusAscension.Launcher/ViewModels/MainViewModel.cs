@@ -184,6 +184,7 @@ public partial class MainViewModel : ObservableObject
     {
         AccountName = name;
         IsLoggedIn = true;
+        _ = LoadTemplatesAsync();
         SyncBugScreenshotWatcher();
         if (notice is not null)
             PlayStatus = notice;
@@ -204,6 +205,7 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Settings' sign-out: revokes this computer's device on the server and forgets it here.</summary>
     public async Task SignOutAsync()
     {
+        ClearTemplates();
         await _account.SignOutAsync();
         AccountName = null;
         IsLoggedIn = false;

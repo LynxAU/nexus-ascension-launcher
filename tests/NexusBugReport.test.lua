@@ -1879,6 +1879,7 @@ do
 	find_control_tag("PlaceBottomSection")
 	find_control_tag("PlacePostureTabs")
 	find_control_tag("PlaceEmoteFilters")
+	find_control_tag("EmoteCatWildlife")
 	find_control_tag("PlaceEmoteClearBtn")
 	assert_true(xml_src:find('<Form%s+Name="PlaceEmoteOption"') ~= nil, "missing PlaceEmoteOption form")
 
@@ -1986,7 +1987,12 @@ do
 	assert_true(A.wndPlaceEmoteFilters:IsShown())
 	assert_true(A.wndPlaceEmoteClearBtn:IsShown())
 	assert_true(not A.wndPlaceEmoteClearBtn._enabled)
-	assert_eq(#A.tPlaceEmoteOptions, 50)
+	assert_eq(#A.tPlaceEmoteOptions, 63)
+	local seen = {}
+	for _, wnd in ipairs(A.tPlaceEmoteOptions) do
+		assert_true(not seen[wnd:GetData()], "All must list shared presets only once")
+		seen[wnd:GetData()] = true
+	end
 	click(A.OnPlaceEmoteCategory, A.wndPlaceEmoteFilters:FindChild("EmoteCatSocial"))
 	assert_eq(#A.tPlaceEmoteOptions, 12)
 	local wndSalute = nil
@@ -2013,6 +2019,33 @@ do
 	placeChat([[emote {"ok":true,"row":"s0000601","unit":2,"posture":0,"emote":0,"label":"Stand","old_emote":0}]])
 	assert_eq(A.tPlaceTarget.emote, 0)
 	assert_true(A.wndActionRemoveDup._enabled)
+
+	-- Creature-only presets use numeric emote previews even on servers without a named alias.
+	placeChat([[select {"ok":true,"row":"s0000602","row_id":602,"creature":27136,"unit_kind":0,"name":"Wildvine Hunter","world":22,"zone":483,"x":10,"y":20,"z":30,"moving":"none","posture":0,"emote":0}]])
+	click(A.OnPlacePostureMenu)
+	click(A.OnPlacePostureTab, A.wndPlaceEmotesTabBtn)
+	click(A.OnPlaceEmoteCategory, A.wndPlaceEmoteFilters:FindChild("EmoteCatWildlife"))
+	assert_eq(#A.tPlaceEmoteOptions, 19)
+	local animals = {}
+	for _, wnd in ipairs(A.tPlaceEmoteOptions) do animals[wnd:GetData()] = wnd end
+	for _, id in ipairs({5,6,36,37,38,40,43,86,147,159,171,172,174,180,181,216,222,262,269}) do
+		assert_true(animals[id] ~= nil, "missing wildlife emote " .. id)
+	end
+	assert_true(animals[74] == nil, "Salute belongs to Social")
+	click(A.OnPlaceEmotePick, animals[180])
+	assert_eq(sent_commands[#sent_commands], "/s !place emote 180")
+	placeChat([[emote {"ok":true,"row":"s0000602","unit":2,"posture":7,"emote":180,"label":"Custom Emote","old_emote":0}]])
+	assert_true(A.wndPlaceStatusText:GetText():find("Creature Idle 1", 1, true) ~= nil)
+	assert_true(A.wndPlaceDeltaText:GetText():find("Creature Idle 1", 1, true) ~= nil)
+	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Posture")
+	click(A.OnPlacePostureMenu)
+	click(A.OnPlaceEmoteClear)
+	assert_eq(sent_commands[#sent_commands], "/s !place emote 0")
+	placeChat([[emote {"ok":true,"row":"s0000602","unit":2,"posture":0,"emote":0,"label":"Stand","old_emote":0}]])
+	for _, moving in ipairs({"wander", "patrol"}) do
+		A.tPlaceTarget.moving = moving
+		assert_true(not A:CanSetPlaceEmote(), "moving creatures must keep their movement")
+	end
 
 	-- Prop (supports_3d=true) unlocks pitch/roll controls, TiltStepBtn cycling, tilt-only rotate submit, Level & Reset
 	placeChat([[select {"ok":true,"row":"s0000700","row_id":700,"creature":72051,"unit_kind":10,"supports_3d":true,"name":"Crate","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
