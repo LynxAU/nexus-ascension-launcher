@@ -24,6 +24,7 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
     IGameProcess? _game;
 
     internal string? AddonSourceOverride { get; init; }
+    internal IReadOnlyList<string>? UserAddonDirsOverride { get; init; }
 
     /// <summary>True while the game this launcher started is still running.</summary>
     public bool GameRunning => _game is { HasExited: false };
@@ -178,53 +179,109 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
             {
                 Path.GetFullPath(GameAddonsDir),
             };
-            foreach (string dir in GameSettings.WildStarAddonDirs(WinePrefix))
+            foreach (string dir in UserAddonDirsOverride ?? GameSettings.WildStarAddonDirs(WinePrefix))
                 destinations.Add(Path.GetFullPath(dir));
 
-            bool gamepadEnabled = config.Gamepad?.Enabled == true;
-            if (!gamepadEnabled)
-                RemoveGamepadAddon(destinations);
-
-            if (source is null || !Directory.EnumerateDirectories(source).Any())
+            // A zip extracted one level too deep can contain addons/addons/AutoEnter. The
+            // wrapper is never an addon. Prefer the normal layout when both copies exist.
+            if (source is null)
+            {
+                if (!config.Gamepad.Enabled)
+                    RemoveGamepadAddon(destinations);
                 return new(0, [], "No addons found beside the launcher, so character select won't enter the world by itself.");
+            }
+            source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+            string wrapper = Path.Combine(source, "addons");
+            if (!File.Exists(Path.Combine(source, "AutoEnter", "toc.xml")) &&
+                File.Exists(Path.Combine(wrapper, "AutoEnter", "toc.xml")))
+                source = wrapper;
+
+            bool gamepadEnabled = config.Gamepad.Enabled;
+            // On Windows the launcher's addons and WildStar's Addons can be the same
+            // directory. Never remove the shipped controller addon in that layout.
+            if (!gamepadEnabled)
+                RemoveGamepadAddon(destinations.Where(d => !destinations.Comparer.Equals(d, source)));
 
             int copied = 0;
             var names = new List<string>();
             foreach (string addon in Directory.EnumerateDirectories(source))
             {
+                if (!File.Exists(Path.Combine(addon, "toc.xml")))
+                    continue;
                 string name = Path.GetFileName(addon);
                 bool isGamepad = string.Equals(name, GamepadAddonName, StringComparison.OrdinalIgnoreCase);
-                if (isGamepad && !gamepadEnabled)
-                    continue;
+                if (!isGamepad || gamepadEnabled)
+                    names.Add(name);
 
-                names.Add(name);
                 foreach (string destRoot in destinations)
                 {
                     string dest = Path.Combine(destRoot, name);
-                    Directory.CreateDirectory(dest);
-                    foreach (string file in Directory.EnumerateFiles(addon, "*", SearchOption.AllDirectories))
-                    {
-                        string target = Path.Combine(dest, Path.GetRelativePath(addon, file));
-                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        File.Copy(file, target, overwrite: true);
-                        copied++;
-                    }
+                    bool inPlace = destinations.Comparer.Equals(destRoot, source);
+                    if (isGamepad && !gamepadEnabled && !inPlace)
+                        continue;
 
-                    if (isGamepad && config.Gamepad is { } gp)
+                    const string settings = "NexusGamepadSettings.lua";
+                    if (!inPlace)
                     {
-                        string settingsPath = Path.Combine(dest, "NexusGamepadSettings.lua");
-                        File.WriteAllText(settingsPath, GamepadSettingsLua.Render(gp, detectedGlyphs));
-                        copied++;
+                        foreach (string file in Directory.EnumerateFiles(addon, "*", SearchOption.AllDirectories))
+                        {
+                            string relative = Path.GetRelativePath(addon, file);
+                            // Write the rendered settings once, never the template first.
+                            if (isGamepad && relative.Equals(settings, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            copied += InstallFile(Path.Combine(dest, relative), File.ReadAllBytes(file));
+                        }
+                    }
+                    if (isGamepad)
+                    {
+                        var lua = GamepadSettingsLua.Render(config.Gamepad, detectedGlyphs);
+                        copied += InstallFile(Path.Combine(dest, settings), System.Text.Encoding.UTF8.GetBytes(lua));
                     }
                 }
             }
-            return copied > 0 ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
+            return names.Count > 0 ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new(0, [], $"Addon install failed: {ex.Message}");
         }
     }
+
+    // Reconnect also deploys while WildStar may still hold the previous copy.
+    // Never open an identical file for writing. An exclusive lock prevents even
+    // comparison, so defer just that existing file and retry on the next deploy.
+    static int InstallFile(string target, byte[] contents)
+    {
+        bool installed = File.Exists(target);
+        try
+        {
+            if (installed)
+            {
+                using var input = File.Open(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (input.Length == contents.Length)
+                {
+                    var current = new byte[contents.Length];
+                    input.ReadExactly(current);
+                    if (contents.AsSpan().SequenceEqual(current))
+                        return 0;
+                }
+            }
+            else
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+            File.WriteAllBytes(target, contents);
+            return 1;
+        }
+        catch (IOException ex) when (installed && IsFileLock(ex))
+        {
+            return 0;
+        }
+    }
+
+    // Windows sharing / lock violation, or EAGAIN from a Linux FileShare.None lock.
+    static bool IsFileLock(IOException ex) => OperatingSystem.IsWindows()
+        ? (ex.HResult & 0xffff) is 32 or 33
+        : ex.HResult == 11;
 
     static void RemoveGamepadAddon(IEnumerable<string> destinations)
     {

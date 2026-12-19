@@ -251,15 +251,15 @@ assert_eq(#chatlog_delivered, 1, "normal system line must pass through")
 fake_chatlog:OnChatMessage(say_chan, msg_say, "x")
 assert_eq(#chatlog_delivered, 2, "non-system channel must pass through")
 
--- 5. Reply line builder (800-char limit + !bugp chunking + !bugi reply <num> #<key>)
+-- 5. Reply line builder (4000-char limit + !bugp chunking + !bugi reply <num> #<key>)
 local rlines_empty, rerr_empty = A:BuildReplyLines(311, "   ")
 assert_true(rlines_empty == nil and rerr_empty ~= nil)
-local rlines_too_long, rerr_long = A:BuildReplyLines(311, string.rep("a", 801))
+local rlines_too_long, rerr_long = A:BuildReplyLines(311, string.rep("a", 4001))
 assert_true(rlines_too_long == nil and rerr_long ~= nil)
 
-local long_reply = string.rep("Still stuck on stage 2! ", 32)
+local long_reply = string.rep("界", 4000)
 local rlines, rerr = A:BuildReplyLines(311, long_reply)
-assert_true(rlines ~= nil and rerr == nil, "valid 800-char reply failed: " .. tostring(rerr))
+assert_true(rlines ~= nil and rerr == nil, "valid 4000-char reply failed: " .. tostring(rerr))
 assert_true(#rlines >= 2)
 local last_line = rlines[#rlines]
 local rkey = last_line:match("^/s !bugi reply 311 #(%w+)$")
@@ -622,6 +622,17 @@ local function decode_report_payload(lines)
 		chunks[#chunks + 1] = ch
 	end
 	return A.JsonDecode(table.concat(chunks))
+end
+
+do
+	local full = string.rep("🌍", 7996) .. "done"
+	local lines = assert(A:BuildLines(full, "quest", A:GatherClient(), true, { id = 4201 }))
+	assert_true(#lines > 65 and #lines <= 193)
+	for _, line in ipairs(lines) do assert_true(#line <= 440) end
+	local doc = decode_report_payload(lines)
+	assert_eq(doc.description, full)
+	assert_eq(doc.quest_id, 4201)
+	assert_true(A:BuildLines(full .. "!", "quest", {}, true) == nil)
 end
 
 local lines_no_quest = A:BuildLines("NPC won't talk", "quest", A:GatherClient(), true, nil)
@@ -1809,6 +1820,121 @@ A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "NAQA ACCESS 1"}}})
 A:OnRetestGoto()
 assert_eq(sent_commands[2], "/s !qa goto ticket 47")
 
+-- Only an advertised, open, selected ticket can be withdrawn. Neither cancel,
+-- a stale confirmation nor a double-click may send another command.
+do
+	local function selectOpen(id, advertised)
+		A:HandleBugiPayload("detail", {ok = true, id = id, status = "posted", can_reply = true, can_withdraw = advertised})
+		sent_commands = {}
+	end
+	-- File a report in this session before opening My Tickets, as on the rig.
+	local function sendReport()
+		A.wndDescription:SetText("The rock is floating above the path.")
+		A:SendReport()
+		assert_true(A.tQueue ~= nil)
+		for i = 1, A.nTotal do A:OnSendTick() end
+		assert_true(A.fReplyUntil > 0)
+		return A.timerReply
+	end
+	local function reportReceipt()
+		A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "Bug report #79 received."}}})
+		assert_eq(A.fReplyUntil, 0)
+	end
+	for _, outcome in ipairs({"receipt", "timeout"}) do
+		local timer = sendReport()
+		selectOpen(79, true)
+		A:OnWithdrawReport()
+		assert_true(not A.wndWithdrawConfirm:IsShown(), "wait for the report response")
+		if outcome == "receipt" then
+			reportReceipt()
+		else
+			A:OnReplyTimeout()
+		end
+		A:OnWithdrawReport()
+		assert_true(A.wndWithdrawConfirm:IsShown(), "withdraw after report " .. outcome)
+		A:OnConfirmWithdraw()
+		assert_eq(sent_commands[1], "/s !bugi withdraw 79")
+		A:HandleBugiPayload("withdraw", {id = 79, ok = true, status = "withdrawn"})
+		assert_eq(A.timerReply, nil)
+		if outcome == "receipt" then assert_true(timer.stopped) end
+	end
+
+	-- An acknowledgement for one send must not strand the other pending send.
+	selectOpen(80, true)
+	sendReport()
+	A.wndReplyBox:SetText("This happens in both directions.")
+	A:OnSendReply()
+	for i = 1, A.nTotal do A:OnSendTick() end
+	local shared = A.timerReply
+	reportReceipt()
+	assert_true(A.fReplyAckUntil > 0 and not shared.stopped)
+	A:OnWithdrawReport()
+	assert_true(not A.wndWithdrawConfirm:IsShown())
+	A:OnReplyTimeout()
+	assert_eq(A.fReplyAckUntil, 0)
+	A:OnWithdrawReport()
+	assert_true(A.wndWithdrawConfirm:IsShown())
+	A:OnKeepReport()
+
+	selectOpen(81, true)
+	A.wndReplyBox:SetText("One more detail on this ticket.")
+	A:OnSendReply()
+	for i = 1, A.nTotal do A:OnSendTick() end
+	local timer = sendReport()
+	A:HandleBugiPayload("reply", {id = 81, ok = true})
+	assert_true(A.fReplyUntil > 0 and not timer.stopped)
+	A:OnWithdrawReport()
+	assert_true(not A.wndWithdrawConfirm:IsShown())
+	reportReceipt()
+	assert_true(timer.stopped and A.timerReply == nil)
+	A:OnWithdrawReport()
+	assert_true(A.wndWithdrawConfirm:IsShown())
+	A:OnKeepReport()
+
+	selectOpen(77, nil)
+	assert_true(not A.wndWithdrawBtn:IsShown())
+	A:OnWithdrawReport()
+	A:OnConfirmWithdraw()
+	assert_eq(#sent_commands, 0)
+	selectOpen(77, true)
+	assert_true(A.wndWithdrawBtn:IsShown())
+	A:OnWithdrawReport()
+	assert_true(A.wndWithdrawConfirm:IsShown())
+	assert_true(not A.wndReplySection:IsShown())
+	assert_true(A.wndWithdrawPrompt:GetText():find("#77", 1, true) ~= nil)
+	A:OnKeepReport()
+	A:OnConfirmWithdraw()
+	assert_eq(#sent_commands, 0)
+	assert_true(A.wndReplySection:IsShown())
+	A:OnWithdrawReport()
+	selectOpen(78, true)
+	A:OnConfirmWithdraw()
+	assert_eq(#sent_commands, 0)
+	A:OnWithdrawReport()
+	A:OnConfirmWithdraw()
+	A:OnConfirmWithdraw()
+	assert_eq(#sent_commands, 1)
+	assert_eq(sent_commands[1], "/s !bugi withdraw 78")
+	A:HandleBugiPayload("withdraw", {id = 77, ok = true, status = "withdrawn"})
+	assert_eq(A.nPendingWithdraw, 78)
+	A:OnWithdrawTimeout()
+	assert_true(A.wndReplySection:IsShown())
+	A:OnWithdrawReport()
+	A:OnConfirmWithdraw()
+	A:HandleBugiPayload("withdraw", {id = 78, ok = false})
+	assert_true(A.wndReplySection:IsShown())
+	assert_eq(A.tCurrentDetail.status, "posted")
+	A:OnWithdrawReport()
+	A:OnConfirmWithdraw()
+	A:HandleBugiPayload("withdraw", {id = 78, ok = true, status = "withdrawn"})
+	assert_eq(sent_commands[#sent_commands], "/s !bugi list")
+	assert_eq(A.tCurrentDetail.status, "withdrawn")
+	assert_eq(A.FormatStatusLabel("withdrawn"), "Withdrawn")
+	assert_true(not A.wndReplySection:IsShown())
+	assert_true(not A.wndWithdrawBtn:IsShown())
+	assert_true(A.wndReplyClosedNotice:IsShown())
+end
+
 -- A retest receipt updates the open ticket immediately and refreshes the list and thread.
 do
 	local function selectFixed(id)
@@ -2632,6 +2758,66 @@ do
 	assert_eq(A.nPlaceStageCount, 1)
 	assert_eq(A.wndPlaceStatusText:GetText(), "Staged edit updated.")
 	assert_true(not A:IsEditingStaged())
+end
+
+-- Stock "Report Bug" takeover: poll the top-level ReportBugDialog window
+do
+	local real_find, real_tm = Apollo.FindWindowByName, _G.ApolloTimer
+	local polls = {}
+	_G.ApolloTimer = { Create = function(i, rep, cb, h)
+		local t = { interval = i, repeating = rep, callback = cb, handler = h }
+		function t:Stop() end
+		if cb == "OnStockBugPoll" then polls[#polls + 1] = t end
+		return t
+	end }
+	local function tick() for _, t in ipairs(polls) do t.handler[t.callback](t.handler) end end
+	local stock = make_widget("ReportBugDialog")
+	stock._valid = true
+	function stock:IsValid() return self._valid end
+	local present = nil
+	Apollo.FindWindowByName = function(n) if n == "ReportBugDialog" then return present end end
+
+	A.timerStockBug, A.wndStockBug = nil, nil
+	_G.NexusBugReport_StockHooks = nil
+	A.wndMain:Show(false)
+	-- missing window: no-op, timer still created once
+	A:EnsureStockBugHooks()
+	tick()
+	assert_eq(#polls, 1)
+	assert_eq(polls[1].interval, 0.2)
+	assert_true(not A.wndMain:IsShown(), "no stock window: nothing opens")
+	assert_true(A:OnSlashBugDebug():find("not found", 1, true) ~= nil)
+	-- window appears later, hidden: attached but no redirect
+	present = stock
+	tick()
+	assert_true(A:OnSlashBugDebug():find("attached, redirects=0", 1, true) ~= nil)
+	assert_true(not A.wndMain:IsShown())
+	-- shown: stock hidden, ours opened
+	stock:Show(true)
+	tick()
+	assert_true(not stock:IsShown(), "stock hidden")
+	assert_true(A.wndMain:IsShown(), "ours opened")
+	assert_eq(_G.NexusBugReport_StockHooks.redirects, 1)
+	-- ours already open: not toggled closed
+	stock:Show(true)
+	tick()
+	assert_true(A.wndMain:IsShown(), "ours stays open")
+	assert_eq(_G.NexusBugReport_StockHooks.redirects, 2)
+	-- re-entry does not duplicate the timer
+	A:OnWorldEntered()
+	A:EnsureStockBugHooks()
+	assert_eq(#polls, 1, "single timer")
+	-- invalid handle is re-found
+	stock._valid = false
+	local stock2 = make_widget("ReportBugDialog")
+	function stock2:IsValid() return true end
+	present = stock2
+	A.wndMain:Show(false)
+	stock2:Show(true)
+	tick()
+	assert_true(A.wndStockBug == stock2 and A.wndMain:IsShown() and not stock2:IsShown(), "re-found after invalid")
+	Apollo.FindWindowByName, _G.ApolloTimer = real_find, real_tm
+	A.wndMain:Show(false)
 end
 
 GameLib.GetGameTime = orig_get_game_time

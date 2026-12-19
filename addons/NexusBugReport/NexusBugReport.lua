@@ -12,7 +12,7 @@
 -- Ticket inbox protocol (v0.8.4+):
 --   !bugi hello                      marks this session as v0.8.4+ addon-capable for [NA-BUGI] frames
 --   !bugi list / !bugi show <num>    fetches recent tickets / thread detail via chunked [NA-BUGI] system frames
---   !bugi reply <num> #<key>         posts a follow-up reply (up to 800 chars) reassembling via !bugp
+--   !bugi reply <num> #<key>         posts a follow-up reply (up to 4000 chars) reassembling via !bugp
 --   !bugi poll                       checks unread team replies
 -- The server swallows these lines (they are never shown as chat), and ChatLog is hooked idempotently so
 -- [NA-BUGI] protocol lines never appear in visible chat windows.
@@ -26,11 +26,11 @@ local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
 local kAddonVersion  = "0.8.19"
-local kMaxChars      = 2000   -- new report description limit
-local kReplyMaxChars = 800    -- follow-up comment limit
+local kMaxChars      = 8000   -- new report description limit
+local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
 local kLineMax       = 440    -- whole chat line, including the "/s " the client needs
-local kMaxChunks     = 64     -- the server's limit
+local kMaxChunks     = 192    -- the server's limit
 local kSendInterval  = 0.1    -- seconds between chat lines
 local kErrorKeep     = 5
 local kMaxRecentCompleted = 5
@@ -62,6 +62,7 @@ local ktCategoryPrefixes = {
 
 local ktStatusLabels = {
 	["new"]       = "New",
+	["withdrawn"] = "Withdrawn",
 	["posted"]    = "Outstanding",
 	["looking"]   = "In progress",
 	["fixed"]     = "Fixed",
@@ -341,7 +342,7 @@ local function ParseBugiLine(strLine)
 	if not strKey then return nil end
 	local nIdx = tonumber(strIdx)
 	local nTotal = tonumber(strTotal)
-	if not nIdx or not nTotal or nIdx < 1 or nTotal < 1 or nIdx > nTotal or nTotal > 128 then
+	if not nIdx or not nTotal or nIdx < 1 or nTotal < 1 or nIdx > nTotal or nTotal > 1280 then
 		return nil
 	end
 	return { key = strKey, index = nIdx, total = nTotal, chunk = strChunk }
@@ -725,6 +726,9 @@ function NexusBugReport:OnDocumentReady()
 	self.wndDetailResolution = self.wndMain:FindChild("DetailResolution")
 	self.wndDetailComments = self.wndMain:FindChild("DetailComments")
 	self.wndReplySection = self.wndMain:FindChild("ReplySection")
+	self.wndWithdrawBtn = self.wndMain:FindChild("WithdrawBtn")
+	self.wndWithdrawConfirm = self.wndMain:FindChild("WithdrawConfirm")
+	self.wndWithdrawPrompt = self.wndMain:FindChild("WithdrawPrompt")
 	self.wndReplyBox = self.wndMain:FindChild("ReplyBox")
 	self.wndReplyCounter = self.wndMain:FindChild("ReplyCounter")
 	self.wndReplyStatus = self.wndMain:FindChild("ReplyStatus")
@@ -765,8 +769,10 @@ function NexusBugReport:OnDocumentReady()
 	Apollo.RegisterEventHandler("NexusBugReport_Toggle", "OnSlash", self)
 	Apollo.RegisterEventHandler("TargetUnitChanged", "OnTargetChanged", self)
 	Apollo.RegisterEventHandler("InterfaceMenuListHasLoaded", "OnInterfaceMenuListHasLoaded", self)
+	Apollo.RegisterSlashCommand("bugdebug", "OnSlashBugDebug", self)
 	self:OnInterfaceMenuListHasLoaded()
 	self:EnsureChatLogHook()
+	self:EnsureStockBugHooks()
 	self:ScheduleHello()
 	self:SchedulePlaceHello()
 end
@@ -774,6 +780,75 @@ end
 function NexusBugReport:OnInterfaceMenuListHasLoaded()
 	Event_FireGenericEvent("InterfaceMenuList_NewAddOn", "Report a Bug",
 		{ "NexusBugReport_Toggle", "", "Icon_Windows32_UI_CRB_InterfaceMenu_SupportTicket" })
+end
+
+-- Stock "Report Bug" takeover. The stock window is a top-level window named ReportBugDialog (not owned by any addon
+-- we can reach, and its WindowShow event is not delivered to us), so a single 0.2 s timer polls IsShown() on it. When
+-- shown we hide it and open ours. Missing window = no-op. State is exposed as NexusBugReport_StockHooks and /bugdebug.
+local kStrStockBugWindow = "ReportBugDialog"
+local knStockPollSeconds = 0.2
+
+-- Opens our window (never toggles it shut: a button click means "show me").
+function NexusBugReport:OpenFromStock()
+	if self.wndMain == nil then return end
+	if self.wndMain:IsShown() then
+		pcall(function() self.wndMain:ToFront() end)
+	else
+		self:OpenWindow("new")
+	end
+end
+
+function NexusBugReport:OnSlashBugDebug()
+	local t = _G.NexusBugReport_StockHooks or {}
+	local strLine = string.format("[NexusBugReport] stock dialog watch: %s, redirects=%d",
+		t.dialog and "attached" or "not found", t.redirects or 0)
+	if type(_G.Print) == "function" then pcall(_G.Print, strLine) end
+	return strLine
+end
+
+function NexusBugReport:FindStockBugDialog()
+	local tRec = _G.NexusBugReport_StockHooks
+	if type(tRec) ~= "table" then
+		tRec = { dialog = false, redirects = 0 }
+		_G.NexusBugReport_StockHooks = tRec
+	end
+	local wnd = self.wndStockBug
+	local bValid = false
+	if wnd ~= nil then
+		local ok, v = pcall(function() return wnd:IsValid() end)
+		bValid = ok and v and true or false
+	end
+	if not bValid then
+		self.wndStockBug = nil
+		local ok, found = pcall(function() return Apollo.FindWindowByName(kStrStockBugWindow) end)
+		if ok and found ~= nil then self.wndStockBug = found end
+	end
+	tRec.dialog = self.wndStockBug ~= nil
+	return self.wndStockBug
+end
+
+function NexusBugReport:OnStockBugPoll()
+	pcall(function()
+		local wnd = self:FindStockBugDialog()
+		if wnd == nil then return end
+		if wnd:IsShown() then
+			wnd:Show(false)
+			local tRec = _G.NexusBugReport_StockHooks
+			tRec.redirects = (tRec.redirects or 0) + 1
+			self:OpenFromStock()
+		end
+	end)
+end
+
+-- Idempotent: call on load and every world entry. The timer is created once.
+function NexusBugReport:EnsureStockBugHooks()
+	pcall(function()
+		self:FindStockBugDialog()
+		if self.timerStockBug == nil then
+			self.timerStockBug = ApolloTimer.Create(knStockPollSeconds, true, "OnStockBugPoll", self)
+		end
+	end)
+	return _G.NexusBugReport_StockHooks
 end
 
 function NexusBugReport:EnsureChatLogHook()
@@ -807,6 +882,7 @@ end
 
 function NexusBugReport:OnWorldEntered()
 	self:EnsureChatLogHook()
+	self:EnsureStockBugHooks()
 	MouseLook.Reset(self)
 	self.bHelloAcked = false
 	self.nHelloAttempts = 0
@@ -881,6 +957,19 @@ local function Truncate(s, n)
 	return s
 end
 
+-- A new report and a ticket reply can be awaiting different receipts at once.
+-- The shared timeout is needed until both waits have ended.
+function NexusBugReport:AwaitingReceipt()
+	return self.fReplyUntil > 0 or self.fReplyAckUntil > 0
+end
+
+function NexusBugReport:ReleaseReplyTimerIfIdle()
+	if self.timerReply and not self:AwaitingReceipt() then
+		self.timerReply:Stop()
+		self.timerReply = nil
+	end
+end
+
 function NexusBugReport:OnChatMessage(channel, tMessage)
 	pcall(function()
 		if channel:GetType() ~= ChatSystemLib.ChatChannel_System then return end
@@ -940,6 +1029,7 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 			self.bShotCaptured = false
 			self.bShotRequested = false
 			self.fReplyUntil = 0
+			self:ReleaseReplyTimerIfIdle()
 		end
 	end)
 end
@@ -975,6 +1065,27 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 		self:OnSimilarResults(vData)
 	elseif strKey == "details" then
 		self:OnSimilarPosted(vData)
+	elseif strKey == "withdraw" then
+		local id = tonumber(vData.id)
+		if not id or self.nPendingWithdraw ~= id then return end
+		if self.timerWithdraw then self.timerWithdraw:Stop() self.timerWithdraw = nil end
+		self.nPendingWithdraw = nil
+		local d = self.tCurrentDetail
+		local ok = vData.ok == true and vData.status == "withdrawn"
+		if d and d.id == id and self.nSelectedTicketId == id then
+			if ok then
+				d.status, d.can_reply, d.can_withdraw = "withdrawn", false, false
+				d.note = "Withdrawn by reporter."
+				if self.wndReplyBox then self.wndReplyBox:SetText("") end
+				self:RenderTicketDetail(d)
+			else
+				self:UpdateWithdrawal()
+			end
+			self:ShowTicketsStatus(ok and "Report withdrawn." or "Could not withdraw this report. Refresh to check its status.", ok)
+		else
+			self:UpdateWithdrawal()
+		end
+		if ok then pcall(ChatSystemLib.Command, "/s !bugi list") end
 	elseif strKey == "retest" then
 		local nId = tonumber(vData.id) or self.nPendingRetest
 		if self.nPendingRetest and self.nPendingRetest ~= nId then return end
@@ -1021,7 +1132,7 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 		end
 	elseif strKey == "reply" then
 		self.fReplyAckUntil = 0
-		if self.timerReply then self.timerReply:Stop() self.timerReply = nil end
+		self:ReleaseReplyTimerIfIdle()
 		if vData.ok then
 			if self.wndReplyBox then self.wndReplyBox:SetText("") self:UpdateReplyCounter() end
 			self:ShowReplyStatus("Reply posted!", true)
@@ -1632,6 +1743,7 @@ function NexusBugReport:OnSlashTickets()
 end
 
 function NexusBugReport:SwitchTab(strTab)
+	self:OnKeepReport()
 	self.strActiveTab = strTab
 	self:OnCloseReportTools()
 	local bTickets = (strTab == "tickets")
@@ -1661,6 +1773,7 @@ function NexusBugReport:OnTabMyTickets()
 end
 
 function NexusBugReport:CloseWindow()
+	self:OnKeepReport()
 	self:OnCloseReportTools()
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
@@ -1937,6 +2050,7 @@ function NexusBugReport:OnTicketRowClick(wndHandler)
 end
 
 function NexusBugReport:OnBackToList()
+	self:OnKeepReport()
 	self.nSelectedTicketId = nil
 	self.tCurrentDetail = nil
 	self:ShowReplyStatus("", true)
@@ -2019,7 +2133,8 @@ function NexusBugReport:RenderTicketDetail(d)
 	end
 
 	local bCanReply = d.can_reply == true
-	if self.wndReplySection then self.wndReplySection:Show(bCanReply) end
+	self.nConfirmWithdraw = nil
+	self:UpdateWithdrawal()
 	local bRetest = type(d.retest) == "table"
 	if self.wndReplyClosedNotice then self.wndReplyClosedNotice:Show(not bCanReply and not bRetest) end
 	if self.wndRetestSection then self.wndRetestSection:Show(bRetest) end
@@ -2030,6 +2145,62 @@ function NexusBugReport:RenderTicketDetail(d)
 	end
 	self:UpdateReplyCounter()
 	self:ShowReplyStatus("", true)
+end
+
+-- Only a realm that advertises withdrawal on this particular ticket can offer it.
+-- Keep the confirmation bound to the displayed id even across refreshes and late replies.
+function NexusBugReport:UpdateWithdrawal()
+	local d = self.tCurrentDetail
+	local open = d and d.id == self.nSelectedTicketId and d.can_reply == true
+	local asking = open and self.nConfirmWithdraw == d.id
+	local pending = open and self.nPendingWithdraw == d.id
+	if self.wndWithdrawConfirm then self.wndWithdrawConfirm:Show(asking == true) end
+	if self.wndReplySection then self.wndReplySection:Show(open == true and not asking and not pending) end
+	if self.wndWithdrawBtn then
+		self.wndWithdrawBtn:Show(open == true and d.can_withdraw == true)
+		self.wndWithdrawBtn:Enable(not self.nPendingWithdraw)
+	end
+end
+
+function NexusBugReport:OnWithdrawReport()
+	local d = self.tCurrentDetail
+	if not d or not d.can_withdraw or not d.can_reply or not d.id or d.id ~= self.nSelectedTicketId then return end
+	if self.nPendingWithdraw then return end
+	if self.tQueue or self:AwaitingReceipt() then
+		self:ShowTicketsStatus("A report or reply is still sending. Try Withdraw again shortly.", false)
+		return
+	end
+	self:ShowTicketsStatus("", true)
+	self.nConfirmWithdraw = d.id
+	self.wndWithdrawPrompt:SetText(string.format("Withdraw report #%d? It stays in your history and cannot be reopened.", d.id))
+	self:UpdateWithdrawal()
+end
+
+function NexusBugReport:OnKeepReport()
+	self.nConfirmWithdraw = nil
+	self:UpdateWithdrawal()
+end
+
+function NexusBugReport:OnConfirmWithdraw()
+	local id = self.nConfirmWithdraw
+	local d = self.tCurrentDetail
+	if not id or not d or d.id ~= id or id ~= self.nSelectedTicketId or not d.can_withdraw or not d.can_reply or self.nPendingWithdraw then return end
+	self.nConfirmWithdraw = nil
+	self.nPendingWithdraw = id
+	self:UpdateWithdrawal()
+	self:ShowTicketsStatus("Withdrawing report...", true)
+	self.timerWithdraw = ApolloTimer.Create(kReplyWindow, false, "OnWithdrawTimeout", self)
+	pcall(ChatSystemLib.Command, string.format("/s !bugi withdraw %d", id))
+end
+
+function NexusBugReport:OnWithdrawTimeout()
+	self.timerWithdraw = nil
+	local id = self.nPendingWithdraw
+	self.nPendingWithdraw = nil
+	self:UpdateWithdrawal()
+	if id and self.nSelectedTicketId == id then
+		self:ShowTicketsStatus("No withdrawal confirmation yet. Refresh the ticket to check.", false)
+	end
 end
 
 function NexusBugReport:RenderRetestCard(t)
@@ -2101,7 +2272,7 @@ function NexusBugReport:BuildReplyLines(nReportId, strBody, strKind)
 		return nil, "Replies are limited to " .. kReplyMaxChars .. " characters."
 	end
 	local strKey = string.format("r%d%04d", math.floor(GameLib.GetGameTime() or 0) % 100000, math.random(0, 9999))
-	local nOverhead = #("/s !bugp " .. strKey .. " 64/64 ")
+	local nOverhead = #("/s !bugp " .. strKey .. " 192/192 ")
 	local nChunk = kLineMax - nOverhead
 	local strPayload = JsonEncode({ body = strClean })
 	local tChunks = SplitChunks(strPayload, nChunk)
@@ -2158,21 +2329,21 @@ local function FormatDescription(strDescription, strCategory, tQuest)
 			strPrefix = "Quest [#" .. tostring(tQuest.id) .. strSuffix .. "]: "
 		end
 	end
-	if strPrefix and strClean:sub(1, #strPrefix):lower() ~= strPrefix:lower() then
+	if strPrefix and Utf8Len(strPrefix .. strClean) <= kMaxChars and strClean:sub(1, #strPrefix):lower() ~= strPrefix:lower() then
 		strClean = strPrefix .. strClean
 	end
-	return Truncate(strClean, kMaxChars)
+	return strClean
 end
 
 NexusBugReport.FormatDescription = FormatDescription
 
 -- The lines to send for one report: nil and a reason when it cannot be sent.
 -- Emits "!bugp <key> <i>/<n> <chunk>" followed by "!bug [-notarget] #<key>" with no trailing text so
--- worldd extracts the full 2000-character description from the reassembled JSON document.
+-- worldd extracts the full 8000-character description from the reassembled JSON document.
 function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bIncludeTarget, tQuest)
 	local strKey = string.format("n%d%04d", math.floor(GameLib.GetGameTime() or 0) % 100000, math.random(0, 9999))
 	-- the line is "/s !bugp <key> <i>/<n> <chunk>": reserve the worst case for the fraction
-	local nOverhead = #("/s !bugp " .. strKey .. " 64/64 ")
+	local nOverhead = #("/s !bugp " .. strKey .. " 192/192 ")
 	local nChunk = kLineMax - nOverhead
 
 	local tDoc = {}
@@ -2180,7 +2351,9 @@ function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bInclud
 	if not tDoc.addon then tDoc.addon = "NexusBugReport" end
 	if not tDoc.version then tDoc.version = kAddonVersion end
 	local tActiveQuest = (strCategory == "quest" and type(tQuest) == "table" and tQuest.id ~= nil) and tQuest or nil
+	-- At the limit keep the player's full text. The quest id is sent separately.
 	tDoc.description = FormatDescription(strDescription, strCategory, tActiveQuest)
+	if Utf8Len(tDoc.description) > kMaxChars then return nil, "Reports are limited to " .. kMaxChars .. " characters." end
 	if tActiveQuest then
 		tDoc.quest_id = tonumber(tActiveQuest.id) or tActiveQuest.id
 		local strTitle = TrimText(tActiveQuest.title or "")
@@ -2192,12 +2365,14 @@ function NexusBugReport:BuildLines(strDescription, strCategory, tClient, bInclud
 		end
 	end
 
-	local tChunks = SplitChunks(JsonEncode(tDoc), nChunk)
-	if #tChunks > kMaxChunks and tDoc.lua_errors ~= nil then
+	local strPayload = JsonEncode(tDoc)
+	local tChunks = SplitChunks(strPayload, nChunk)
+	if (#strPayload > 65536 or #tChunks > kMaxChunks) and tDoc.lua_errors ~= nil then
 		tDoc.lua_errors = nil
-		tChunks = SplitChunks(JsonEncode(tDoc), nChunk)
+		strPayload = JsonEncode(tDoc)
+		tChunks = SplitChunks(strPayload, nChunk)
 	end
-	if #tChunks > kMaxChunks then return nil, "That report is too long to send." end
+	if #strPayload > 65536 or #tChunks > kMaxChunks then return nil, "That report is too long to send." end
 
 	local tLines = {}
 	for i, strChunk in ipairs(tChunks) do
@@ -2323,6 +2498,7 @@ function NexusBugReport:OnSendTick()
 end
 
 function NexusBugReport:OnReplyTimeout()
+	self.timerReply = nil
 	if self.fReplyUntil > 0 then
 		self.fReplyUntil = 0
 		self:ShowStatus("No answer from the server yet. Your report may still arrive.", false)

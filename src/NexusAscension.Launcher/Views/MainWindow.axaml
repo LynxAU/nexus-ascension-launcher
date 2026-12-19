@@ -658,9 +658,13 @@
                             <TextBlock Text="{Binding PlayStatus}" FontSize="11.5" MaxWidth="520" HorizontalAlignment="Left"
                                        TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                        Foreground="{StaticResource NxTextSecondaryBrush}"/>
-                            <TextBlock Text="{Binding UpdateStatus}" IsVisible="{Binding HasUpdateStatus}" FontSize="11" MaxWidth="520"
-                                       HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"
-                                       Foreground="{StaticResource NxTextMutedBrush}"/>
+                            <Grid ColumnDefinitions="Auto,*" HorizontalAlignment="Left" MaxWidth="520">
+                                <TextBlock Text="{Binding LauncherVersion}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding UpdateStatus}" IsVisible="{Binding HasUpdateStatus}"
+                                           Margin="14,0,0,0" FontSize="11" TextTrimming="CharacterEllipsis"
+                                           Foreground="{StaticResource NxTextMutedBrush}"/>
+                            </Grid>
                         </StackPanel>
 
                         <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="44" Padding="14,0"

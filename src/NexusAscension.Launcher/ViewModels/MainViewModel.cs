@@ -96,7 +96,7 @@ public partial class MainViewModel : ObservableObject
     public static string Version =>
         typeof(MainViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
 
-    public string LauncherVersion => $"Nexus Ascension Launcher {Version}";
+    public string LauncherVersion => $"Launcher v{Version}";
 
     /// <summary>True for the headless design preview: no timers, probes, feed or sign-in.</summary>
     public bool IsPreview { get; private set; }

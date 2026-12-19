@@ -413,6 +413,8 @@ function NexusGamepad:OnLoad()
 	self.strPreset = "standard"
 	self.tBindings = DefaultBindings("standard")
 	self.tSavedCVars = nil
+	self.tForcedCVars = nil
+	self.tPlayerCVars = nil
 	self.tOrigResourceAnchors = nil
 	self.tHudPositions = {}
 	self.tWmUnlocked = {}
@@ -469,6 +471,8 @@ function NexusGamepad:OnSave(eLevel)
 		bShowUtilityBar = self.bShowUtilityBar,
 		tCustomBindings = self.strPreset == "custom" and self.tBindings or nil,
 		tSavedCVars = self.tSavedCVars,
+		tForcedCVars = self.tForcedCVars,
+		tPlayerCVars = self.tPlayerCVars,
 		tHudPositions = self:CloneSavedHudPositions(),
 	}
 end
@@ -477,6 +481,12 @@ function NexusGamepad:OnRestore(eLevel, tData)
 	if eLevel ~= GameLib.CodeEnumAddonSaveLevel.Account or type(tData) ~= "table" then return end
 	if type(tData.tSavedCVars) == "table" then
 		self.tSavedCVars = tData.tSavedCVars
+	end
+	if type(tData.tForcedCVars) == "table" then
+		self.tForcedCVars = tData.tForcedCVars
+	end
+	if type(tData.tPlayerCVars) == "table" then
+		self.tPlayerCVars = tData.tPlayerCVars
 	end
 	if tData.strPreset == "custom" and type(tData.tCustomBindings) == "table" then
 		self.strPreset = "custom"
@@ -927,16 +937,36 @@ end
 -- HUD visibility, g_wndActionBarResources preservation & CVar management
 -----------------------------------------------------------------------------------------------
 
+-- tSavedCVars: the player's own values (restored when Controller Mode is turned off; NexusMouseLook reads them).
+-- tForcedCVars: what Controller Mode last wrote. A switch that no longer matches was changed by the player in
+-- Options, so it becomes theirs (tPlayerCVars) and is never forced again until Controller Mode is turned off.
+-- Without this, every login re-forced all nine switches over the player's Options choices.
 function NexusGamepad:CaptureAndApplyCVars()
 	pcall(function()
-		if not self.tSavedCVars then
+		if type(self.tSavedCVars) ~= "table" then
 			self.tSavedCVars = {}
 			for _, item in ipairs(ktControllerCVars) do
 				self.tSavedCVars[item.name] = Apollo.GetConsoleVariable(item.name)
 			end
+			self.tForcedCVars = {}
+			self.tPlayerCVars = {}
 		end
+		if type(self.tForcedCVars) ~= "table" then self.tForcedCVars = {} end
+		if type(self.tPlayerCVars) ~= "table" then self.tPlayerCVars = {} end
 		for _, item in ipairs(ktControllerCVars) do
-			Apollo.SetConsoleVariable(item.name, item.value)
+			local name = item.name
+			local cur = Apollo.GetConsoleVariable(name)
+			local forced = self.tForcedCVars[name]
+			if not self.tPlayerCVars[name] and forced ~= nil and cur ~= nil and cur ~= forced then
+				self.tPlayerCVars[name] = true
+				self.tForcedCVars[name] = nil
+			end
+			if self.tPlayerCVars[name] then
+				if cur ~= nil then self.tSavedCVars[name] = cur end
+			else
+				Apollo.SetConsoleVariable(name, item.value)
+				self.tForcedCVars[name] = item.value
+			end
 		end
 	end)
 end
@@ -948,13 +978,19 @@ end
 function NexusGamepad:RestoreSavedCVars()
 	if type(self.tSavedCVars) ~= "table" then return end
 	pcall(function()
+		local tForced = type(self.tForcedCVars) == "table" and self.tForcedCVars or {}
+		local tPlayer = type(self.tPlayerCVars) == "table" and self.tPlayerCVars or {}
 		for _, item in ipairs(ktControllerCVars) do
 			local orig = self.tSavedCVars[item.name]
-			if orig ~= nil then
+			local cur = Apollo.GetConsoleVariable(item.name)
+			local bChangedByPlayer = tPlayer[item.name] or (tForced[item.name] ~= nil and cur ~= nil and cur ~= tForced[item.name])
+			if orig ~= nil and not bChangedByPlayer then
 				Apollo.SetConsoleVariable(item.name, orig)
 			end
 		end
 		self.tSavedCVars = nil
+		self.tForcedCVars = nil
+		self.tPlayerCVars = nil
 	end)
 end
 

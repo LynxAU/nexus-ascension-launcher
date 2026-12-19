@@ -136,4 +136,58 @@ do
 	assert_eq(pcall(v.OnClose, v), true, "late-guarded close")
 end
 
+-- #1032. Stock updates the sprite on its slow tick and rebuilds frames on option changes.
+do
+	local art = { left = -7, writes = 0 }
+	function art:GetSprite() return self.sprite end
+	function art:GetAnchorOffsets() return self.left, -78, 37, 64 end
+	function art:SetAnchorOffsets(l, t, r, b)
+		assert_eq(t, -78); assert_eq(r, 37); assert_eq(b, 64)
+		self.left, self.writes = l, self.writes + 1
+	end
+	local frame = { wndAttachment = art }
+	local hud = { luaUnitFrame = frame, ticks = 0 }
+	function hud:OnSlowUpdate()
+		self.ticks = self.ticks + 1
+		self.luaUnitFrame.wndAttachment.sprite = self.sprite
+	end
+	tAddons.TargetFrame = hud
+	fire("CharacterCreated")
+	local hooked = hud.OnSlowUpdate
+	fire("CharacterCreated")
+	assert_eq(hud.OnSlowUpdate, hooked, "no second hook on relog")
+	local function tick(sprite, expected)
+		hud.sprite = "spr_TargetFrame_Frame" .. sprite
+		local before = hud.ticks
+		hud:OnSlowUpdate()
+		assert_eq(hud.ticks, before + 1, "one stock tick")
+		assert_eq(art.left, expected, sprite)
+	end
+	tick("FriendlyExileFlipped", -21)
+	assert_eq(297 + 37 - art.left, 122 + (361 - 128), "fixed sprite edges fit")
+	tick("FriendlyExileFlipped", -21)
+	assert_eq(art.writes, 1, "no repeated layout")
+	frame.bShowMaxShield = true
+	tick("FriendlyExileFlipped", -7)
+	frame.bShowMaxShield, frame.bShowMaxAbsorb = false, true
+	tick("FriendlyDominionFlipped", -7)
+	frame.bShowMaxAbsorb = false
+	tick("FriendlyDominionFlipped", -21)
+	tick("VehicleFlipped", -7)
+	tick("FriendlyIconicExileFlipped", -7)
+	tick("FriendlyExile", -7)
+	hud.luaTargetFrame = frame
+	hud.luaUnitFrame = { wndAttachment = { GetSprite = function() return "" end } }
+	hud.sprite = "spr_TargetFrame_FrameFriendlyExileFlipped"
+	art.sprite = hud.sprite
+	hud:OnSlowUpdate()
+	assert_eq(art.left, -7, "target frame untouched")
+	hud.luaUnitFrame = frame
+	art.left = -13
+	tick("FriendlyExileFlipped", -13) -- leave a custom layout alone
+	art.left = -7
+	hud.luaUnitFrame = { wndAttachment = art }
+	tick("FriendlyExileFlipped", -21)
+end
+
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")

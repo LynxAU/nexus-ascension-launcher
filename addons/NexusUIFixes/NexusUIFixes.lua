@@ -1,4 +1,4 @@
--- NexusUIFixes: small guards around stock (Carbine) addons whose own code errors on the final client. Nothing here
+-- NexusUIFixes: small guards around stock (Carbine) addons on the final client. Nothing here
 -- replaces a stock addon or copies its code: each fix wraps one method of the running addon at load time.
 --
 -- AbilityVendor (the ability trainer window, e.g. 54658 M.A.C. in Settler's Reach; ticket #620). Its OnClose calls
@@ -56,13 +56,47 @@ function NexusUIFixes.GuardReentry(tAddon, strMethod)
     return true
 end
 
--- Applies every guard whose addon is loaded; true when all are in place.
+-- #1032. At compact width the flipped player frame gives the decoration 297+7+37 = 341 units.
+-- The two non-iconic friendly faction sprites need 122+(361-128) = 355 before the middle
+-- can stretch. Give the transparent left edge 14 more units. Keep the portrait side fixed.
+local function AlignPlayerRing(frame)
+    local art = frame and frame.wndAttachment
+    if not art then return end
+    local sprite = (art:GetSprite() or ""):match("[^:]+$")
+    local compact = not frame.bShowMaxShield and not frame.bShowMaxAbsorb
+    local adjust = compact and (sprite == "spr_TargetFrame_FrameFriendlyExileFlipped"
+                            or sprite == "spr_TargetFrame_FrameFriendlyDominionFlipped")
+    local adjusted = frame.bNexusRingAdjusted == true
+    if adjust == adjusted then return end
+
+    local left, top, right, bottom = art:GetAnchorOffsets()
+    if left ~= (adjusted and -21 or -7) or top ~= -78 or right ~= 37 or bottom ~= 64 then return end
+    art:SetAnchorOffsets(adjust and -21 or -7, top, right, bottom)
+    frame.bNexusRingAdjusted = adjust
+end
+
+-- Run after the stock half-second sprite update. Options can recreate the individual frames.
+function NexusUIFixes:HookPlayerRing()
+    local hud = Apollo.GetAddon("TargetFrame")
+    if not hud or type(hud.OnSlowUpdate) ~= "function" or hud.bNexusRingHook then return end
+    local update = hud.OnSlowUpdate
+    hud.OnSlowUpdate = function(frames, ...)
+        update(frames, ...)
+        AlignPlayerRing(frames.luaUnitFrame)
+    end
+    hud.bNexusRingHook = true
+end
+
+-- Apply the ability trainer guard when its addon is available.
 function NexusUIFixes:Apply()
     self.bAbilityVendor = NexusUIFixes.GuardReentry(Apollo.GetAddon("AbilityVendor"), "OnClose")
     return self.bAbilityVendor
 end
 
 function NexusUIFixes:OnLoad()
+    self:HookPlayerRing()
+    Apollo.RegisterEventHandler("CharacterCreated", "HookPlayerRing", self)
+
     -- Stock addons load before this one, so the guard normally goes on here. If AbilityVendor was not up yet, the
     -- trainer window's open event (which AbilityVendor handles too) puts it on before the window can be closed.
     if not self:Apply() then

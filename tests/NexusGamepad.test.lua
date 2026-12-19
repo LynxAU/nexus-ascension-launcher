@@ -545,4 +545,49 @@ instA:ApplyHudState()
 assert_eq(instA.wndLeftCluster:IsShown(), true)
 assert_eq(instA.wndVehicleBarForm:IsShown(), false)
 
+-- 11. #1027: an Options change made while Controller Mode is on survives the next login
+local ACCT = GameLib.CodeEnumAddonSaveLevel.Account
+local dash = "player.doubleTapToDash"
+local dashBack = "player.directionalDashBackward"
+local function login(tSaved)
+	local inst = NexusGamepad:new()
+	inst:OnLoad()
+	if tSaved then inst:OnRestore(ACCT, tSaved) end
+	inst:OnDocumentReady()
+	inst.bEnabled = true
+	inst:ApplyControllerCVars()
+	return inst
+end
+mock_cvars[dash] = false
+mock_cvars[dashBack] = false
+mock_cvars[lookIdle] = false
+local instC = login(nil)
+assert_eq(mock_cvars[dash], true, "Controller Mode turns double-tap dash on")
+assert_eq(mock_cvars[dashBack], true, "Controller Mode turns directional dash backward on")
+assert_eq(instC.tSavedCVars[dash], false, "the player's own double-tap dash is kept as the original")
+mock_cvars[dash] = false -- the player switches double-tap dash off in Options during the session
+local instD = login(instC:OnSave(ACCT))
+assert_eq(mock_cvars[dash], false, "#1027: the player's Options change is not forced back at the next login")
+assert_eq(mock_cvars[dashBack], true, "untouched switches stay forced")
+assert_eq(instD.tPlayerCVars[dash], true, "the changed switch now belongs to the player")
+assert_eq(instD.tSavedCVars[dash], false, "the mouse-look bridge sees the player's choice as their own value")
+mock_cvars[dash] = false
+local instE = login(instD:OnSave(ACCT))
+assert_eq(mock_cvars[dash], false, "the player's switch stays theirs on later logins")
+mock_cvars[dash] = true -- and they change their mind again: still theirs
+instE:RestoreSavedCVars()
+assert_eq(mock_cvars[dash], true, "turning Controller Mode off keeps the player's own switch")
+assert_eq(mock_cvars[dashBack], false, "turning Controller Mode off restores untouched switches")
+assert_eq(mock_cvars[lookIdle], false, "turning Controller Mode off restores mouse look")
+assert_eq(instE.tForcedCVars, nil, "forced snapshot cleared when Controller Mode is off")
+assert_eq(instE.tPlayerCVars, nil, "player snapshot cleared when Controller Mode is off")
+mock_cvars[dash] = false
+local instF = login({ tSavedCVars = { [dash] = false, [dashBack] = true } })
+assert_eq(mock_cvars[dash], true, "a save from before #1027 (no forced snapshot) keeps forcing")
+mock_cvars[dash] = true
+mock_cvars[dashBack] = false -- changed in Options in the same session, before Controller Mode is turned off
+instF:RestoreSavedCVars()
+assert_eq(mock_cvars[dashBack], false, "an unmarked in-session Options change is kept on restore")
+assert_eq(mock_cvars[dash], false, "an untouched switch is restored on turn-off")
+
 print("PASS: NexusGamepad.test.lua (all layout, L1/LT-left R1/RT-right, unlock/lock, clamping, WindowManagement, save/restore, and reset assertions passed)")
