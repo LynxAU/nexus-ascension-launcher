@@ -2,9 +2,10 @@
 --
 --   /bug  or  /bugreport      open the window (also in the Interface menu as "Report a Bug")
 --   /bugs or  /tickets        open directly to the My Tickets tab
+--   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.8.21","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.8.22","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -25,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.8.21"
+local kAddonVersion  = "0.8.22"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -44,6 +45,7 @@ local kPlaceDebounceSec  = 0.08
 local kPlaceSubmitTimeoutSec = 8.0
 local kHelloMaxAttempts = 10
 local kHelloRetrySec = 2.0
+local kCoordsRefreshSec = 0.5
 
 local ktCategories = {
 	quest    = "Quest",
@@ -562,6 +564,117 @@ local function FormatPlacePatrolAddCommand(strDwell)
 	return "/s !place patrol add " .. strFmt
 end
 
+local function FormatCoordNum(n)
+	if type(n) ~= "number" or n ~= n or n == math.huge or n == -math.huge then return nil end
+	if math.abs(n) < 0.005 then n = 0 end
+	return string.format("%.2f", n)
+end
+
+local function FormatCoordsXYZ(tPos)
+	if type(tPos) ~= "table" then return nil end
+	local sx = FormatCoordNum(tPos.x)
+	local sy = FormatCoordNum(tPos.y)
+	local sz = FormatCoordNum(tPos.z)
+	if not sx or not sy or not sz then return nil end
+	return sx .. ", " .. sy .. ", " .. sz
+end
+
+local function FormatZoneLabel(tZone)
+	if type(tZone) ~= "table" then return "" end
+	local strName = TrimText(tZone.zone_name or "")
+	local nZone = type(tZone.zone_id) == "number" and tZone.zone_id > 0 and math.floor(tZone.zone_id) or nil
+	local nWorld = type(tZone.world_id) == "number" and tZone.world_id > 0 and math.floor(tZone.world_id) or nil
+	local tMeta = {}
+	if nZone then tMeta[#tMeta + 1] = "Z:" .. tostring(nZone) end
+	if nWorld then tMeta[#tMeta + 1] = "W:" .. tostring(nWorld) end
+	local strMeta = table.concat(tMeta, " ")
+	if strName ~= "" and strMeta ~= "" then
+		return strName .. " (" .. strMeta .. ")"
+	elseif strName ~= "" then
+		return strName
+	elseif strMeta ~= "" then
+		return strMeta
+	end
+	return ""
+end
+
+local function FormatLocationReadout(tSnap)
+	if type(tSnap) ~= "table" then return "Location unavailable" end
+	local strZone = FormatZoneLabel(tSnap)
+	local strXYZ = FormatCoordsXYZ(tSnap.player)
+	if strXYZ then
+		if strZone ~= "" then
+			return strXYZ .. " | " .. strZone
+		end
+		return strXYZ
+	end
+	if strZone ~= "" then
+		return "Position unavailable | " .. strZone
+	end
+	return "Location unavailable"
+end
+
+local function FormatPlayerCoordSnippet(tSnap)
+	if type(tSnap) ~= "table" then return nil end
+	local strXYZ = FormatCoordsXYZ(tSnap.player)
+	if not strXYZ then return nil end
+	return "Pos: " .. strXYZ
+end
+
+local function FormatTargetCoordSnippet(tSnap)
+	if type(tSnap) ~= "table" or type(tSnap.target) ~= "table" then return nil end
+	local tT = tSnap.target
+	local strXYZ = FormatCoordsXYZ(tT.pos)
+	if not strXYZ then return nil end
+	local strName
+	if tT.is_player then
+		strName = "Player"
+	else
+		strName = TrimText(tT.name or "")
+		if strName == "" then strName = "Target" end
+		if type(tT.creature_id) == "number" and tT.creature_id > 0 then
+			strName = strName .. " #" .. tostring(math.floor(tT.creature_id))
+		end
+	end
+	return "Target (" .. strName .. "): " .. strXYZ
+end
+
+local function AppendCoordSnippet(strExisting, strSnippet, nMaxChars)
+	local strAdd = TrimText(strSnippet or "")
+	if strAdd == "" then return nil, "No coordinates available." end
+	local strCur = tostring(strExisting or "")
+	local nLimit = tonumber(nMaxChars) or kMaxChars
+	local strNext
+	if strCur == "" then
+		strNext = strAdd
+	elseif strCur:sub(-1) == "\n" then
+		strNext = strCur .. strAdd
+	else
+		strNext = strCur .. "\n" .. strAdd
+	end
+	if Utf8Len(strNext) > nLimit then
+		return nil, "Not enough space remaining to insert coordinates (" .. tostring(nLimit) .. " char limit)."
+	end
+	return strNext, nil
+end
+
+local function FormatLocChatMessage(tSnap)
+	if type(tSnap) ~= "table" then return "[Loc] Location unavailable." end
+	local strZone = FormatZoneLabel(tSnap)
+	local strPlayer = FormatPlayerCoordSnippet(tSnap)
+	local strTarget = FormatTargetCoordSnippet(tSnap)
+	local tParts = {}
+	if strZone ~= "" then tParts[#tParts + 1] = strZone end
+	if strPlayer then
+		tParts[#tParts + 1] = strPlayer
+	elseif not strTarget and strZone ~= "" then
+		tParts[#tParts + 1] = "Position unavailable"
+	end
+	if strTarget then tParts[#tParts + 1] = strTarget end
+	if #tParts == 0 then return "[Loc] Location unavailable." end
+	return "[Loc] " .. table.concat(tParts, " | ")
+end
+
 -- Exposed for tests run outside the client.
 NexusBugReport.JsonEncode = JsonEncode
 NexusBugReport.JsonDecode = JsonDecode
@@ -585,6 +698,14 @@ NexusBugReport.HasPlaceEmoteChange = HasPlaceEmoteChange
 NexusBugReport.ResolvePlaceSubmitAction = ResolvePlaceSubmitAction
 NexusBugReport.SanitizePlaceNote = SanitizePlaceNote
 NexusBugReport.FormatPlacePatrolAddCommand = FormatPlacePatrolAddCommand
+NexusBugReport.FormatCoordNum = FormatCoordNum
+NexusBugReport.FormatCoordsXYZ = FormatCoordsXYZ
+NexusBugReport.FormatZoneLabel = FormatZoneLabel
+NexusBugReport.FormatLocationReadout = FormatLocationReadout
+NexusBugReport.FormatPlayerCoordSnippet = FormatPlayerCoordSnippet
+NexusBugReport.FormatTargetCoordSnippet = FormatTargetCoordSnippet
+NexusBugReport.AppendCoordSnippet = AppendCoordSnippet
+NexusBugReport.FormatLocChatMessage = FormatLocChatMessage
 
 -----------------------------------------------------------------------------------------------
 -- Addon
@@ -619,6 +740,7 @@ function NexusBugReport:OnLoad()
 	self.nLastToastMaxId = 0
 	self.nToastReportId = nil
 	self.bHelloAcked = false
+	self.bGuideRouting = false
 	self.nHelloAttempts = 0
 	self.bPlacementAllowed = false
 	self.bPlacementHelloAcked = false
@@ -635,6 +757,11 @@ function NexusBugReport:OnLoad()
 	self.tTicketRowForms = {}
 	self.tCommentForms = {}
 	self.tQuestRowForms = {}
+	self.timerCoords = nil
+	self.strLastCoordsReadout = nil
+	self.strLastTargetInfo = nil
+	self.strLastPosBtnTip = nil
+	self.strLastTargetBtnTip = nil
 
 	Apollo.RegisterEventHandler("ChatMessage", "OnChatMessage", self)
 	Apollo.RegisterEventHandler("LuaError", "OnLuaError", self)
@@ -698,6 +825,9 @@ function NexusBugReport:OnDocumentReady()
 	-- New Report controls
 	self.wndDescriptionLabel = self.wndMain:FindChild("DescriptionLabel")
 	self.wndDescription = self.wndMain:FindChild("Description")
+	self.wndCoordsReadout = self.wndMain:FindChild("CoordsReadout")
+	self.wndInsertPosBtn = self.wndMain:FindChild("InsertPosBtn")
+	self.wndInsertTargetBtn = self.wndMain:FindChild("InsertTargetBtn")
 	self.wndCounter = self.wndMain:FindChild("Counter")
 	self.wndStatus = self.wndMain:FindChild("Status")
 	self.wndSend = self.wndMain:FindChild("SendBtn")
@@ -726,6 +856,9 @@ function NexusBugReport:OnDocumentReady()
 	self.wndDetailResolution = self.wndMain:FindChild("DetailResolution")
 	self.wndDetailComments = self.wndMain:FindChild("DetailComments")
 	self.wndReplySection = self.wndMain:FindChild("ReplySection")
+	self.wndReplyCoordsReadout = self.wndMain:FindChild("ReplyCoordsReadout")
+	self.wndReplyInsertPosBtn = self.wndMain:FindChild("ReplyInsertPosBtn")
+	self.wndReplyInsertTargetBtn = self.wndMain:FindChild("ReplyInsertTargetBtn")
 	self.wndWithdrawBtn = self.wndMain:FindChild("WithdrawBtn")
 	self.wndWithdrawConfirm = self.wndMain:FindChild("WithdrawConfirm")
 	self.wndWithdrawPrompt = self.wndMain:FindChild("WithdrawPrompt")
@@ -765,6 +898,8 @@ function NexusBugReport:OnDocumentReady()
 	Apollo.RegisterSlashCommand("bugreport", "OnSlash", self)
 	Apollo.RegisterSlashCommand("bugs", "OnSlashTickets", self)
 	Apollo.RegisterSlashCommand("tickets", "OnSlashTickets", self)
+	Apollo.RegisterSlashCommand("coords", "OnSlashLoc", self)
+	Apollo.RegisterSlashCommand("bugloc", "OnSlashLoc", self)
 	Apollo.RegisterSlashCommand("place", "OnSlashPlace", self)
 	Apollo.RegisterEventHandler("NexusBugReport_Toggle", "OnSlash", self)
 	Apollo.RegisterEventHandler("TargetUnitChanged", "OnTargetChanged", self)
@@ -885,6 +1020,7 @@ function NexusBugReport:OnWorldEntered()
 	self:EnsureStockBugHooks()
 	MouseLook.Reset(self)
 	self.bHelloAcked = false
+	self.bGuideRouting = false
 	self.nHelloAttempts = 0
 	self.bTesterFeedback = false
 	self.bQaAccess = false
@@ -908,6 +1044,11 @@ function NexusBugReport:OnWorldEntered()
 	if self.wndRetestGoto then self.wndRetestGoto:Show(false) end
 	self:ClearReportEvidence()
 	self:OnCloseReportTools()
+	self:StopCoordsTimer()
+	self.strLastCoordsReadout = nil
+	self.strLastTargetInfo = nil
+	self.strLastPosBtnTip = nil
+	self.strLastTargetBtnTip = nil
 	self:ResetPlacementSessionState()
 	self:ScheduleHello()
 	self:SchedulePlaceHello()
@@ -1041,6 +1182,7 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 		if self.timerHello then self.timerHello:Stop() self.timerHello = nil end
 	end
 	if strKey == "hello" then
+		self.bGuideRouting = vData.guide == true
 		if vData.mouselook == true then MouseLook.Enable(self) end
 		self.bTesterFeedback = vData.tester_feedback == true
 		if self.wndReportToolsBtn then self.wndReportToolsBtn:Show(self.bTesterFeedback) end
@@ -1048,6 +1190,8 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 			self.wndAttachScreenshot:Show(self.bTesterFeedback)
 			self.wndAttachScreenshot:SetText(type(GameLib.TakeScreenshot) == "function" and "Attach screenshot" or "Attach recent screenshot")
 		end
+	elseif strKey == "guide" then
+		Event_FireGenericEvent("NexusGuide_Route", vData)
 	elseif strKey == "mouselook" then
 		MouseLook.OnReply(self, vData)
 	elseif strKey == "tools" then
@@ -1279,16 +1423,119 @@ function NexusBugReport:GatherClient()
 	return t
 end
 
+function NexusBugReport:ReadUnitCoords(unit)
+	local ok, tPos = pcall(function()
+		if unit == nil or type(unit.GetPosition) ~= "function" then return nil end
+		local p = unit:GetPosition()
+		if type(p) ~= "table" then return nil end
+		if not FormatCoordNum(p.x) or not FormatCoordNum(p.y) or not FormatCoordNum(p.z) then
+			return nil
+		end
+		return { x = p.x, y = p.y, z = p.z }
+	end)
+	return ok and tPos or nil
+end
+
+function NexusBugReport:ReadZoneContext()
+	local tCtx = { zone_name = nil, zone_id = nil, world_id = nil }
+	pcall(function()
+		if not GameLib then return end
+		if GameLib.GetCurrentZoneId then
+			local okZ, vZ = pcall(GameLib.GetCurrentZoneId)
+			if okZ and type(vZ) == "number" and vZ > 0 then
+				tCtx.zone_id = vZ
+			end
+		end
+		if GameLib.GetCurrentWorldId then
+			local okW, vW = pcall(GameLib.GetCurrentWorldId)
+			if okW and type(vW) == "number" and vW > 0 then
+				tCtx.world_id = vW
+			end
+		end
+		if GameLib.GetCurrentZoneMap then
+			local okM, tMap = pcall(GameLib.GetCurrentZoneMap)
+			if okM and type(tMap) == "table" then
+				local strName = TrimText(tMap.strName or "")
+				if strName ~= "" then
+					tCtx.zone_name = strName
+				end
+				if not tCtx.zone_id then
+					local vMapId = tMap.id or tMap.nParentZoneId
+					if type(vMapId) == "number" and vMapId > 0 then
+						tCtx.zone_id = vMapId
+					end
+				end
+			end
+		end
+		if not tCtx.zone_name and GameLib.GetCurrentZoneName then
+			local okN, strN = pcall(GameLib.GetCurrentZoneName)
+			if okN and type(strN) == "string" then
+				local strClean = TrimText(strN)
+				if strClean ~= "" then tCtx.zone_name = strClean end
+			end
+		end
+	end)
+	return tCtx
+end
+
+function NexusBugReport:ReadLocationSnapshot()
+	local tCtx = self:ReadZoneContext()
+	local tSnap = {
+		zone_name = tCtx.zone_name,
+		zone_id = tCtx.zone_id,
+		world_id = tCtx.world_id,
+		player = nil,
+		target = nil,
+	}
+	pcall(function()
+		if not GameLib or not GameLib.GetPlayerUnit then return end
+		local unitPlayer = GameLib.GetPlayerUnit()
+		if unitPlayer == nil then return end
+		tSnap.player = self:ReadUnitCoords(unitPlayer)
+		local unitTarget = unitPlayer.GetTarget and unitPlayer:GetTarget() or nil
+		if unitTarget ~= nil then
+			local tPos = self:ReadUnitCoords(unitTarget)
+			local strType = unitTarget.GetType and unitTarget:GetType() or nil
+			local bPlayer = (strType == "Player")
+			local strName = bPlayer and "Player" or TrimText(unitTarget.GetName and unitTarget:GetName() or "")
+			if strName == "" then strName = "Target" end
+			local nCreatureId = nil
+			if not bPlayer and unitTarget.GetCreatureId then
+				local okId, vId = pcall(unitTarget.GetCreatureId, unitTarget)
+				if okId and type(vId) == "number" and vId > 0 then
+					nCreatureId = vId
+				end
+			end
+			tSnap.target = {
+				name = strName,
+				creature_id = nCreatureId,
+				is_player = bPlayer,
+				pos = tPos,
+			}
+		end
+	end)
+	return tSnap
+end
+
 function NexusBugReport:TargetText()
 	local ok, strText = pcall(function()
 		local unitPlayer = GameLib.GetPlayerUnit()
 		local u = unitPlayer and unitPlayer:GetTarget()
 		if not u then return "No target: target the NPC first if the bug is about one." end
-		if u:GetType() == "Player" then return "Target: another player" end
+		local strCoords = FormatCoordsXYZ(self:ReadUnitCoords(u))
+		local strCoordLine = strCoords and ("\nXYZ: " .. strCoords) or ""
+		if u:GetType() == "Player" then
+			return "Target: another player" .. strCoordLine
+		end
 		local strName = u:GetName() or "?"
 		local nId
 		if u.GetCreatureId then nId = u:GetCreatureId() end
-		if nId then return "Target: " .. strName .. " (NPC " .. nId .. ")" end
+		if nId then
+			return "Target: " .. strName .. " (NPC " .. nId .. ")" .. strCoordLine
+		end
+		if strCoords then
+			return "Target: " .. strName .. strCoordLine
+		end
 		return "Target: " .. strName .. " (NPC id not shown by this client; the server reports it)"
 	end)
 	return ok and strText or "Target: unknown"
@@ -1304,11 +1551,141 @@ function NexusBugReport:RefreshTarget()
 	if self.bReportPinned then strTarget = "Pinned spot and facing" end
 	if self.tNearbyChoice then strTarget = "Nearby NPC: " .. self:NearbyLabel(self.tNearbyChoice) end
 	if self.bUseDisconnect then strTarget = strTarget .. " + last disconnect" end
-	self.wndTargetInfo:SetText(strTarget)
+	if strTarget ~= self.strLastTargetInfo then
+		self.strLastTargetInfo = strTarget
+		self.wndTargetInfo:SetText(strTarget)
+	end
+end
+
+function NexusBugReport:StartCoordsTimer()
+	if self.timerCoords == nil then
+		self.timerCoords = ApolloTimer.Create(kCoordsRefreshSec, true, "OnCoordsTick", self)
+	end
+end
+
+function NexusBugReport:StopCoordsTimer()
+	if self.timerCoords ~= nil then
+		self.timerCoords:Stop()
+		self.timerCoords = nil
+	end
+end
+
+function NexusBugReport:OnCoordsTick()
+	if not self.wndMain or not self.wndMain:IsShown() then
+		self:StopCoordsTimer()
+		return
+	end
+	self:RefreshCoords()
+end
+
+function NexusBugReport:RefreshCoords(tSnapOverride)
+	local tSnap = tSnapOverride or self:ReadLocationSnapshot()
+	local strReadout = FormatLocationReadout(tSnap)
+	if strReadout ~= self.strLastCoordsReadout then
+		self.strLastCoordsReadout = strReadout
+		if self.wndCoordsReadout then self.wndCoordsReadout:SetText(strReadout) end
+		if self.wndReplyCoordsReadout then self.wndReplyCoordsReadout:SetText(strReadout) end
+	end
+
+	local strPlayerSnippet = FormatPlayerCoordSnippet(tSnap)
+	local bHasPlayer = (strPlayerSnippet ~= nil)
+	if self.wndInsertPosBtn then self.wndInsertPosBtn:Enable(bHasPlayer) end
+	if self.wndReplyInsertPosBtn then self.wndReplyInsertPosBtn:Enable(bHasPlayer) end
+	local strPosTip = bHasPlayer
+		and ("Insert player coordinates: " .. strPlayerSnippet .. " (click again as you move to record multiple waypoints)")
+		or "Player position is currently unavailable."
+	if strPosTip ~= self.strLastPosBtnTip then
+		self.strLastPosBtnTip = strPosTip
+		if self.wndInsertPosBtn and self.wndInsertPosBtn.SetTooltip then self.wndInsertPosBtn:SetTooltip(strPosTip) end
+		if self.wndReplyInsertPosBtn and self.wndReplyInsertPosBtn.SetTooltip then self.wndReplyInsertPosBtn:SetTooltip(strPosTip) end
+	end
+
+	local strTargetSnippet = FormatTargetCoordSnippet(tSnap)
+	local bHasTarget = (strTargetSnippet ~= nil)
+	if self.wndInsertTargetBtn then self.wndInsertTargetBtn:Enable(bHasTarget) end
+	if self.wndReplyInsertTargetBtn then self.wndReplyInsertTargetBtn:Enable(bHasTarget) end
+	local strTargetTip = bHasTarget
+		and ("Insert target coordinates: " .. strTargetSnippet .. " (click again as the target moves)")
+		or "Target an NPC or unit to insert its X, Y, Z coordinates."
+	if strTargetTip ~= self.strLastTargetBtnTip then
+		self.strLastTargetBtnTip = strTargetTip
+		if self.wndInsertTargetBtn and self.wndInsertTargetBtn.SetTooltip then self.wndInsertTargetBtn:SetTooltip(strTargetTip) end
+		if self.wndReplyInsertTargetBtn and self.wndReplyInsertTargetBtn.SetTooltip then self.wndReplyInsertTargetBtn:SetTooltip(strTargetTip) end
+	end
+
+	self:RefreshTarget()
+	return tSnap
+end
+
+function NexusBugReport:InsertCoordsIntoBox(wndBox, nMaxChars, bTarget, fnUpdateCounter, fnShowStatus)
+	if not wndBox then return false end
+	local tSnap = self:RefreshCoords()
+	local strSnippet
+	if bTarget then
+		strSnippet = FormatTargetCoordSnippet(tSnap)
+	else
+		strSnippet = FormatPlayerCoordSnippet(tSnap)
+	end
+	if not strSnippet then
+		if fnShowStatus then
+			fnShowStatus(self, bTarget and "No target with coordinates selected." or "Player position is unavailable.", false)
+		end
+		return false
+	end
+	local strNext, strErr = AppendCoordSnippet(wndBox:GetText() or "", strSnippet, nMaxChars)
+	if not strNext then
+		if fnShowStatus then fnShowStatus(self, strErr, false) end
+		return false
+	end
+	wndBox:SetText(strNext)
+	if fnUpdateCounter then fnUpdateCounter(self) end
+	pcall(function()
+		wndBox:SetFocus()
+		if wndBox.SetSel then
+			local nEnd = Apollo.StringLength(strNext)
+			wndBox:SetSel(nEnd, nEnd)
+		end
+	end)
+	if fnShowStatus then
+		fnShowStatus(self, "Inserted " .. strSnippet, true)
+	end
+	return true
+end
+
+function NexusBugReport:OnInsertPlayerCoords()
+	return self:InsertCoordsIntoBox(self.wndDescription, kMaxChars, false, self.UpdateCounter, self.ShowStatus)
+end
+
+function NexusBugReport:OnInsertTargetCoords()
+	return self:InsertCoordsIntoBox(self.wndDescription, kMaxChars, true, self.UpdateCounter, self.ShowStatus)
+end
+
+function NexusBugReport:OnInsertReplyPlayerCoords()
+	return self:InsertCoordsIntoBox(self.wndReplyBox, kReplyMaxChars, false, self.UpdateReplyCounter, self.ShowReplyStatus)
+end
+
+function NexusBugReport:OnInsertReplyTargetCoords()
+	return self:InsertCoordsIntoBox(self.wndReplyBox, kReplyMaxChars, true, self.UpdateReplyCounter, self.ShowReplyStatus)
+end
+
+function NexusBugReport:OnSlashLoc()
+	local tSnap = self:ReadLocationSnapshot()
+	local strLine = FormatLocChatMessage(tSnap)
+	local bPosted = false
+	if ChatSystemLib and type(ChatSystemLib.PostOnChannel) == "function" and ChatSystemLib.ChatChannel_System ~= nil then
+		local ok = pcall(ChatSystemLib.PostOnChannel, ChatSystemLib.ChatChannel_System, strLine, "")
+		if ok then bPosted = true end
+	end
+	if not bPosted and type(_G.Print) == "function" then
+		pcall(_G.Print, strLine)
+	end
+	return strLine
 end
 
 function NexusBugReport:OnTargetChanged()
-	if self.wndMain and self.wndMain:IsShown() then self:RefreshTarget() end
+	if self.wndMain and self.wndMain:IsShown() then
+		self:RefreshCoords()
+	end
 end
 
 local function MatchToolLabel(tItem)
@@ -1711,6 +2088,8 @@ function NexusBugReport:OpenWindow(strTab)
 	self:EnsureChatLogHook()
 	self:UpdatePlacementGateUI()
 	if not self.bHelloAcked then self:TrySendHello() end
+	self.strLastCoordsReadout = nil
+	self.strLastTargetInfo = nil
 	self.wndMain:Invoke()
 	if strTab == "tickets" then
 		self:SwitchTab("tickets")
@@ -1719,9 +2098,10 @@ function NexusBugReport:OpenWindow(strTab)
 		self:UpdateCategoryLayout()
 		self.wndDescription:SetFocus()
 		self:UpdateCounter()
-		self:RefreshTarget()
 		self:ShowStatus("", true)
 	end
+	self:RefreshCoords()
+	self:StartCoordsTimer()
 end
 
 function NexusBugReport:OnSlash()
@@ -1762,6 +2142,9 @@ function NexusBugReport:SwitchTab(strTab)
 		self:ShowTicketListPane()
 		self:FetchTicketList()
 	end
+	if self.wndMain and self.wndMain:IsShown() then
+		self:RefreshCoords()
+	end
 end
 
 function NexusBugReport:OnTabNewReport()
@@ -1773,6 +2156,7 @@ function NexusBugReport:OnTabMyTickets()
 end
 
 function NexusBugReport:CloseWindow()
+	self:StopCoordsTimer()
 	self:OnKeepReport()
 	self:OnCloseReportTools()
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
@@ -1780,6 +2164,16 @@ function NexusBugReport:CloseWindow()
 	if self.wndQuestList then self.wndQuestList:Show(false) end
 	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
 	if self.wndMain then self.wndMain:Show(false) end
+end
+
+function NexusBugReport:OnMainWindowClosed()
+	self:StopCoordsTimer()
+	self:OnKeepReport()
+	self:OnCloseReportTools()
+	if self.wndCategoryList then self.wndCategoryList:Show(false) end
+	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
+	if self.wndQuestList then self.wndQuestList:Show(false) end
+	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
 end
 
 function NexusBugReport:ShowStatus(strText, bGood)
@@ -1844,9 +2238,9 @@ function NexusBugReport:UpdateCategoryLayout()
 	end
 	if self.wndDescription and self.wndDescription.SetAnchorOffsets then
 		if bQuest then
-			self.wndDescription:SetAnchorOffsets(45, 134, -45, -130)
+			self.wndDescription:SetAnchorOffsets(45, 134, -45, -166)
 		else
-			self.wndDescription:SetAnchorOffsets(45, 100, -45, -130)
+			self.wndDescription:SetAnchorOffsets(45, 100, -45, -166)
 		end
 	end
 end

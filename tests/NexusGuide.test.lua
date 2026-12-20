@@ -1,5 +1,5 @@
 -- Run from the launcher root with lua5.1 tests/NexusGuide.test.lua
-for _,lib in ipairs({"Window","Apollo","GameLib","Unit","QuestLib","Quest","Episode"}) do
+for _,lib in ipairs({"ChatSystemLib","Window","Apollo","GameLib","Unit","QuestLib","Quest","Episode"}) do
     package.preload[lib]=function() return true end
 end
 local dir="addons/NexusGuide/"
@@ -243,6 +243,71 @@ A:Navigate()
 eq(controls.Needle.visible,false,"at destination")
 here.z=100
 GameLib.WorldLocToScreenPoint=nil
+-- The current marker is north. A cave entrance lies east and a floor change
+-- can move us directly underneath the entrance with no horizontal movement.
+local now,requests,bridge=1,{},{}
+GameLib.GetGameTime=function() return now end
+Apollo.GetAddon=function(name) if name=="NexusBugReport" then return bridge end end
+ChatSystemLib={Command=function(s) requests[#requests+1]=s end}
+A:Navigate()
+eq(#requests,0,"older realms stay local")
+bridge.bGuideRouting=true
+A:Navigate()
+eq(requests[1],"/s !bugi guide 1 870 10.00 5.00 60.00")
+eq(events.NexusGuide_Route,"OnRoute")
+A:OnRoute({seq=1,world=22,points={{20,5,100}},action="enter"})
+eq(A.route,nil,"another world")
+A:OnRoute({seq=1,world=870,points={{20,5,100},{35,5,100}},action="enter"})
+A:Navigate()
+eq(controls.Range.text,"Turn  10 m")
+here.x,now=14,1.5
+A:Navigate()
+eq(controls.Range.text,"Turn  6 m  ~1s","travel time at the measured pace")
+now=2.1
+A:Navigate()
+eq(controls.Range.text,"Turn  6 m","drop ETA at rest")
+eq(tip[1],54,"follow the first corner to the east")
+here.x=20
+A:Refresh()
+eq(controls.Range.text,"Entrance  15 m","same goal keeps its path on refresh")
+here.x=35
+now=10
+A:Navigate()
+eq(#requests,1,"no polling while waiting for the door")
+here.y=-75
+A:Navigate()
+eq(#requests,2,"same x/z on another floor")
+A:OnRoute({seq=1,world=870,points={{40,5,100}},action="exit"})
+eq(A.route,nil,"ignore late response")
+A:OnRoute({seq=2,world=870,points={{35,-75,80},{25,-75,80}},action="more"})
+A:Navigate()
+eq(controls.Range.text,"Turn  20 m")
+here.z=80
+A:Navigate()
+eq(controls.Range.text,"Next  10 m")
+here.x=25
+now=12
+A:Navigate()
+eq(#requests,3,"continue the corridor")
+A:OnRoute({seq=3,world=870,points={{25,-75,60}},action="exit"})
+here.x=45
+now=14
+A:Navigate()
+eq(#requests,4,"off course")
+A:OnRoute({seq=4,world=870})
+now=15
+A:Navigate()
+eq(#requests,4,"no route backs off")
+eq(controls.Range.text,"40 m","direct bearing fallback")
+now=21
+A:Navigate()
+eq(#requests,5)
+A:GuideStep(6887,nil,nil,"Not on this world")
+A:OnRoute({seq=5,world=870,points={{20,5,100}},action="exit"})
+eq(A.route,nil,"goal changed while waiting")
+here.x,here.y,here.z=10,5,100
+bridge.bGuideRouting=false
+A:Refresh()
 A:OnSize()
 eq(compass.visible,true)
 eq(controls.Needle.visible,true)
@@ -350,7 +415,7 @@ eq(B.pickups[5596].world,870)
 eq(B.pickups[6887].x,-2514.7)
 eq(B.pickups[5597],nil,"communicator delivery")
 for id,pin in pairs(B.pickups) do
-    assert(B.byQuest[id] and pin.world>0 and pin.x and pin.z)
+    assert(B.byQuest[id] and pin.world>0 and pin.x and pin.y and pin.z)
 end
 A:GuideStep(5596,5,nil,"Start with Mondo Zax.")
 eq(controls.Needle.visible,true)
@@ -359,6 +424,87 @@ A:GuideStep(6887,nil,nil,"Start with Nerissa.")
 eq(controls.Needle.visible,false)
 eq(controls.Range.visible,false)
 eq(controls.Caption.text,"Start with Nerissa.")
+-- :78, Q8785. Both visible objectives have identical exterior markers,
+-- even after the client moves to the interior. Indices are zero-based.
+GameLib.GetCurrentWorldId=function() return 22 end
+local door={nWorldId=22,nWorldZoneId=37,tIndicator={x=-2056.66,y=-658.27,z=-2824.75}}
+local stations={{nIndex=0,nCompleted=0,nNeeded=100},{nIndex=1,nCompleted=0,nNeeded=100}}
+local regions={door,door}
+A.selected={GetMapRegions=function() return regions end}
+local function stationStep()
+    now=now+2
+    local nextGoal=G.objective(stations)
+    A.index=nextGoal and nextGoal.index
+    A:GuideStep(8785,nextGoal and 1 or 2,stations,"Prosperity Caverns")
+end
+here.x,here.y,here.z=-2048,-658,-2820
+bridge.bGuideRouting=false
+stationStep()
+eq(A.target,door.tIndicator,"standalone installations keep the map marker")
+bridge.bGuideRouting=true
+stationStep()
+eq(A.target.x,-2986,"route all the way to Alpha")
+eq(requests[#requests],"/s !bugi guide "..A.serial.." 22 -2986.00 -1171.40 -2858.30")
+A:OnRoute({seq=A.serial,world=22,action="enter",points={{-2056,-658.2,-2824}}})
+A:Navigate()
+eq(A.label,"Entrance")
+local outside=A.serial
+here.x,here.y,here.z=-2829.27,-1175.31,-2713.22
+stationStep()
+eq(A.serial,outside+1,"door crossing requests a new walk")
+eq(A.target.y,-1171.4,"Alpha remains the destination underground")
+A:OnRoute({seq=A.serial,world=22,action="more",points={{-2840,-1175,-2715},{-2850,-1175,-2720}}})
+A:Navigate()
+eq(A.label,"Turn")
+stations[1].nCompleted=100
+regions={door}
+stationStep()
+eq(A.target.z,-2475.1,"Beta after Alpha drops out")
+eq(A.route,nil,"discard the previous walk")
+stations={{nIndex=4,nNeeded=1}}
+stationStep()
+eq(A.target.z,-2809.9,"Delta after hidden objectives")
+local foot={-2738.5,-1172.875,-2854.5}
+local shelf={-2745.5,-1169.5,-2854.5}
+here.x,here.y,here.z=foot[1]+4,foot[2],foot[3]
+now=now+6
+A:Navigate()
+A:OnRoute({seq=A.serial,world=22,action="cross",points={foot,shelf}})
+A:Navigate()
+eq(A.label,"Turn","wait for the takeoff")
+here.x=foot[1]
+A:Navigate()
+eq(A.label,"Double jump","climb the east lip")
+here.x,here.y,here.z=unpack(shelf)
+now=now+2
+A:Navigate()
+eq(A.route,nil,"plan from the landing")
+stations={{nIndex=5,nNeeded=1}}
+stationStep()
+eq(A.target.z,-2797,"Delta control panel")
+stations={}
+stationStep()
+eq(A.target.z,-2716.4,"turn in at the underground SRAC")
+A:OnRoute({seq=A.serial,world=22,action="cross",points={shelf,foot}})
+A:Navigate()
+eq(A.label,"Cross","no jump hint going down")
+GameLib.GetCurrentWorldId=function() return 51 end
+stationStep()
+eq(A.target,nil,"no route across worlds")
+-- Both Darkloam steps have a single broad search circle.
+local darkloam={nWorldId=51,tIndicator={x=1643.5,y=-1019.9,z=-2353.4}}
+regions={darkloam}
+A.index=0
+A:GuideStep(6663,1,{{nIndex=0,nNeeded=1}},"Reliquary")
+eq(A.target.x,1648.1)
+A.index=1
+A:GuideStep(6663,1,{{nIndex=1,nNeeded=1}},"Essence")
+eq(A.target.x,1652.5)
+local boravic={nWorldId=51,tIndicator={x=1664.1,y=-910.3,z=-1857}}
+regions={boravic}
+A.index=nil
+A:GuideStep(6663,2,nil,"Report to Physician Boravic.")
+eq(A.target,boravic.tIndicator,"a surface turn-in still takes the player back out")
 A:OnClose()
 eq(compass.visible,false)
 eq(A.navTimer.running,false)

@@ -313,7 +313,21 @@ local mouseLookCVars = {
 Apollo.GetConsoleVariable = function(key) return mouseLookCVars[key] end
 Apollo.SetConsoleVariable = function(key, value) mouseLookCVars[key] = value end
 
-A:HandleBugiPayload("hello", { ok = true, mouselook = true })
+A:HandleBugiPayload("hello", { ok = true, mouselook = true, guide = true })
+assert_eq(A.bGuideRouting, true)
+do
+    local original, reply = Event_FireGenericEvent, nil
+    Event_FireGenericEvent = function(name, data)
+        if name == "NexusGuide_Route" then reply = data end
+    end
+    local line = { arMessageSegments = { { strText = '[NA-BUGI] guide 1/1 {"seq":1,"world":22,"points":[[-2840.25,-1174,-2733]],"action":"turn"}' } } }
+    A:OnChatMessage(say_chan, line)
+    assert_eq(reply, nil)
+    A:OnChatMessage(sys_chan, line)
+    assert_eq(reply.points[1][1], -2840.25)
+    assert_eq(A.ShouldSuppressChatMessage(sys_chan, line), true)
+    Event_FireGenericEvent = original
+end
 assert_eq(A.tMouseLook.timer.interval, 0.5)
 A:OnMouseLookTick()
 assert_eq(sent_commands[#sent_commands], "/s !bugi mouselook 1")
@@ -525,7 +539,7 @@ assert_true(not A.wndQuestPickerRow:IsShown(), "QuestPickerRow hidden for defaul
 assert_eq(A.wndDescriptionLabel._offsets[2], 74)
 assert_eq(A.wndDescriptionLabel._offsets[4], 96)
 assert_eq(A.wndDescription._offsets[2], 100)
-assert_eq(A.wndDescription._offsets[4], -130)
+assert_eq(A.wndDescription._offsets[4], -166)
 
 -- OnCategoryOpen closes QuestList, unchecks QuestBtn, shows CategoryList and brings to front
 A.wndQuestList:Show(true)
@@ -549,7 +563,7 @@ assert_true(A.wndQuestPickerRow:IsShown(), "QuestPickerRow shown for quest categ
 assert_eq(A.wndDescriptionLabel._offsets[2], 108)
 assert_eq(A.wndDescriptionLabel._offsets[4], 130)
 assert_eq(A.wndDescription._offsets[2], 134)
-assert_eq(A.wndDescription._offsets[4], -130)
+assert_eq(A.wndDescription._offsets[4], -166)
 
 -- Opening Quest dropdown closes CategoryList, populates "(None / not listed)" + sorted active quests
 A.wndCategoryList:Show(true)
@@ -2818,6 +2832,330 @@ do
 	assert_true(A.wndStockBug == stock2 and A.wndMain:IsShown() and not stock2:IsShown(), "re-found after invalid")
 	Apollo.FindWindowByName, _G.ApolloTimer = real_find, real_tm
 	A.wndMain:Show(false)
+end
+
+-- 19. Live X, Y, Z coordinates, multi-point insert (New Report + Reply), /loc shortcut, and XML layout
+do
+	-- Pure coordinate formatting & edge-case guards
+	assert_eq(A.FormatCoordNum(12.345), "12.35")
+	assert_eq(A.FormatCoordNum(-0.001), "0.00", "negative near-zero formats as 0.00")
+	assert_eq(A.FormatCoordNum(0), "0.00")
+	assert_eq(A.FormatCoordNum(nil), nil)
+	assert_eq(A.FormatCoordNum("123"), nil)
+	assert_eq(A.FormatCoordNum(0 / 0), nil, "NaN rejected")
+	assert_eq(A.FormatCoordNum(math.huge), nil, "inf rejected")
+	assert_eq(A.FormatCoordNum(-math.huge), nil, "-inf rejected")
+
+	assert_eq(A.FormatCoordsXYZ({ x = 1234.564, y = -89.126, z = -0.002 }), "1234.56, -89.13, 0.00")
+	assert_eq(A.FormatCoordsXYZ({ x = 1, y = 2 }), nil, "missing axis returns nil")
+	assert_eq(A.FormatCoordsXYZ(nil), nil)
+
+	assert_eq(A.FormatZoneLabel({ zone_name = "Algoroc", zone_id = 10, world_id = 22 }), "Algoroc (Z:10 W:22)")
+	assert_eq(A.FormatZoneLabel({ zone_name = "Algoroc" }), "Algoroc")
+	assert_eq(A.FormatZoneLabel({ zone_id = 10, world_id = 22 }), "Z:10 W:22")
+	assert_eq(A.FormatZoneLabel({}), "")
+
+	local snapFull = {
+		zone_name = "Algoroc",
+		zone_id = 10,
+		world_id = 22,
+		player = { x = 100.5, y = -20.25, z = 300.75 },
+		target = { name = "Caretaker", creature_id = 4201, is_player = false, pos = { x = 105.0, y = -20.0, z = 310.126 } },
+	}
+	assert_eq(A.FormatLocationReadout(snapFull), "100.50, -20.25, 300.75 | Algoroc (Z:10 W:22)")
+	assert_eq(
+		A.FormatLocationReadout({
+			zone_name = "Protogames Academy Lobby",
+			zone_id = 4509,
+			world_id = 3173,
+			player = { x = -29439.25, y = -775.67, z = -29386.15 },
+		}),
+		"-29439.25, -775.67, -29386.15 | Protogames Academy Lobby (Z:4509 W:3173)",
+		"coordinates appear before long zone names"
+	)
+	assert_eq(A.FormatLocationReadout({ player = { x = 100.5, y = -20.25, z = 300.75 } }), "100.50, -20.25, 300.75", "missing zone omits separator")
+	assert_eq(A.FormatLocationReadout({ zone_name = "   ", player = { x = 1, y = 2, z = 3 } }), "1.00, 2.00, 3.00", "whitespace-only zone omits separator")
+	assert_eq(A.FormatLocationReadout({ zone_id = 10, world_id = 22, player = { x = 1, y = 2, z = 3 } }), "1.00, 2.00, 3.00 | Z:10 W:22", "missing zone name falls back to zone/world IDs")
+	assert_eq(A.FormatLocationReadout({ zone_name = "Algoroc", zone_id = 10 }), "Position unavailable | Algoroc (Z:10)")
+	assert_eq(A.FormatLocationReadout({}), "Location unavailable")
+	assert_eq(A.FormatLocationReadout(nil), "Location unavailable")
+
+	assert_eq(A.FormatPlayerCoordSnippet(snapFull), "Pos: 100.50, -20.25, 300.75")
+	assert_eq(A.FormatPlayerCoordSnippet({}), nil)
+	assert_eq(A.FormatTargetCoordSnippet(snapFull), "Target (Caretaker #4201): 105.00, -20.00, 310.13")
+	assert_eq(
+		A.FormatTargetCoordSnippet({ target = { name = "Scout", is_player = false, pos = { x = 1, y = 2, z = 3 } } }),
+		"Target (Scout): 1.00, 2.00, 3.00"
+	)
+	assert_eq(
+		A.FormatTargetCoordSnippet({ target = { name = "SecretPlayerName", is_player = true, pos = { x = 1, y = 2, z = 3 } } }),
+		"Target (Player): 1.00, 2.00, 3.00",
+		"player target name stays redacted"
+	)
+	assert_eq(A.FormatTargetCoordSnippet({ target = { name = "NoPos", pos = nil } }), nil)
+	assert_eq(A.FormatTargetCoordSnippet({}), nil)
+
+	assert_eq(
+		A.FormatLocChatMessage(snapFull),
+		"[Loc] Algoroc (Z:10 W:22) | Pos: 100.50, -20.25, 300.75 | Target (Caretaker #4201): 105.00, -20.00, 310.13"
+	)
+	assert_eq(
+		A.FormatLocChatMessage({ zone_name = "Algoroc", zone_id = 10, player = { x = 1, y = 2, z = 3 } }),
+		"[Loc] Algoroc (Z:10) | Pos: 1.00, 2.00, 3.00"
+	)
+	assert_eq(A.FormatLocChatMessage({}), "[Loc] Location unavailable.")
+
+	-- AppendCoordSnippet: empty, multi-point newlines, trailing newline, exact max limit, overflow guard
+	local s1, e1 = A.AppendCoordSnippet("", "Pos: 1.00, 2.00, 3.00", 8000)
+	assert_eq(e1, nil)
+	assert_eq(s1, "Pos: 1.00, 2.00, 3.00")
+	local s2, e2 = A.AppendCoordSnippet(s1, "Pos: 4.00, 5.00, 6.00", 8000)
+	assert_eq(e2, nil)
+	assert_eq(s2, "Pos: 1.00, 2.00, 3.00\nPos: 4.00, 5.00, 6.00")
+	local s3, e3 = A.AppendCoordSnippet("Notes:\n", "Target (NPC): 7.00, 8.00, 9.00", 8000)
+	assert_eq(e3, nil)
+	assert_eq(s3, "Notes:\nTarget (NPC): 7.00, 8.00, 9.00", "existing trailing newline is not doubled")
+	local exactBase = string.rep("a", 8000 - #"Pos: 1.00, 2.00, 3.00" - 1)
+	local sExact, eExact = A.AppendCoordSnippet(exactBase, "Pos: 1.00, 2.00, 3.00", 8000)
+	assert_eq(eExact, nil)
+	assert_eq(#sExact, 8000)
+	local sOver, eOver = A.AppendCoordSnippet(exactBase .. "x", "Pos: 1.00, 2.00, 3.00", 8000)
+	assert_eq(sOver, nil)
+	assert_true(eOver ~= nil and eOver:find("8000", 1, true) ~= nil, "overflow returns limit error")
+	local sEmpty, eEmpty = A.AppendCoordSnippet("abc", "   ", 8000)
+	assert_eq(sEmpty, nil)
+	assert_true(eEmpty ~= nil)
+
+	-- Live UI + /loc + timer lifecycle tests
+	local orig_get_player = GameLib.GetPlayerUnit
+	local orig_get_zone_id = GameLib.GetCurrentZoneId
+	local orig_get_world_id = GameLib.GetCurrentWorldId
+	local orig_get_zone_map = GameLib.GetCurrentZoneMap
+	local orig_post_channel = ChatSystemLib.PostOnChannel
+	local orig_reg_slash_loc = Apollo.RegisterSlashCommand
+	local orig_print = _G.Print
+
+	local slash_map = {}
+	Apollo.RegisterSlashCommand = function(cmd, fnName, inst)
+		slash_map[cmd] = { fn = fnName, inst = inst }
+	end
+
+	local playerPos = { x = 10.25, y = 5.5, z = -42.75 }
+	local targetPos = { x = 15.0, y = 5.5, z = -40.0 }
+	local targetUnit = {
+		GetName = function() return "Patrol Bot" end,
+		GetType = function() return "NonPlayer" end,
+		GetPosition = function() return targetPos end,
+	}
+	local currentTarget = targetUnit
+	GameLib.GetCurrentZoneId = function() return 10 end
+	GameLib.GetCurrentWorldId = function() return 22 end
+	GameLib.GetCurrentZoneMap = function() return { id = 10, strName = "Algoroc" } end
+	GameLib.GetPlayerUnit = function()
+		return {
+			GetPosition = function() return playerPos end,
+			GetTarget = function() return currentTarget end,
+		}
+	end
+
+	A:OnLoad()
+	A:OnDocumentReady()
+	assert_true(slash_map["coords"] ~= nil and slash_map["coords"].fn == "OnSlashLoc", "/coords slash command registered")
+	assert_true(slash_map["bugloc"] ~= nil and slash_map["bugloc"].fn == "OnSlashLoc", "/bugloc slash command registered")
+	assert_true(slash_map["loc"] == nil, "does not collide with native WildStar client /loc")
+
+	-- Track SetText calls on CoordsReadout to verify unchanged ticks don't wipe user selection
+	local readoutWrites = 0
+	local origSetText = A.wndCoordsReadout.SetText
+	A.wndCoordsReadout.SetText = function(selfW, txt)
+		readoutWrites = readoutWrites + 1
+		return origSetText(selfW, txt)
+	end
+	local descSel = nil
+	A.wndDescription.SetSel = function(selfW, s, e) descSel = { s, e } end
+
+	A:OpenWindow("new")
+	assert_true(A.timerCoords ~= nil and A.timerCoords.repeating == true and A.timerCoords.interval == 0.5, "live coords timer starts on open")
+	assert_eq(A.wndCoordsReadout:GetText(), "10.25, 5.50, -42.75 | Algoroc (Z:10 W:22)")
+	assert_eq(A.wndReplyCoordsReadout:GetText(), "10.25, 5.50, -42.75 | Algoroc (Z:10 W:22)")
+	assert_eq(A.wndTargetInfo:GetText(), "Target: Patrol Bot\nXYZ: 15.00, 5.50, -40.00")
+	assert_true(A.wndInsertPosBtn._enabled, "+ Pos enabled when player position exists")
+	assert_true(A.wndInsertTargetBtn._enabled, "+ Target enabled when target has position")
+	local writesAfterOpen = readoutWrites
+
+	-- Unchanged tick does not rewrite CoordsReadout (preserves Ctrl+C selection)
+	A:OnCoordsTick()
+	assert_eq(readoutWrites, writesAfterOpen, "unchanged coords skip redundant SetText")
+
+	-- Multi-point insert in Description as NPC moves from A -> B -> C
+	A.wndDescription:SetText("Escort route waypoints:")
+	assert_true(A:OnInsertPlayerCoords())
+	assert_true(A:OnInsertTargetCoords())
+	targetPos = { x = 22.5, y = 6.0, z = -35.25 }
+	A:OnCoordsTick()
+	assert_eq(A.wndTargetInfo:GetText(), "Target: Patrol Bot\nXYZ: 22.50, 6.00, -35.25", "TargetInfo updates live as NPC moves")
+	assert_true(A:OnInsertTargetCoords())
+	targetPos = { x = 30.0, y = 6.25, z = -28.0 }
+	assert_true(A:OnInsertTargetCoords(), "OnInsertTargetCoords reads fresh coords at click time")
+	assert_eq(
+		A.wndDescription:GetText(),
+		"Escort route waypoints:\nPos: 10.25, 5.50, -42.75\nTarget (Patrol Bot): 15.00, 5.50, -40.00\nTarget (Patrol Bot): 22.50, 6.00, -35.25\nTarget (Patrol Bot): 30.00, 6.25, -28.00"
+	)
+	assert_true(descSel ~= nil and descSel[1] == #A.wndDescription:GetText(), "cursor moves to end after insert")
+	assert_eq(A.wndCounter:GetText(), tostring(#A.wndDescription:GetText()) .. " / 8000")
+
+	-- Moving player updates CoordsReadout on tick
+	playerPos = { x = 50.0, y = 10.0, z = -10.0 }
+	A:OnCoordsTick()
+	assert_eq(readoutWrites, writesAfterOpen + 1, "moved player updates CoordsReadout")
+	assert_eq(A.wndCoordsReadout:GetText(), "50.00, 10.00, -10.00 | Algoroc (Z:10 W:22)")
+
+	-- Clearing target disables + Target button
+	currentTarget = nil
+	A:OnTargetChanged()
+	assert_true(not A.wndInsertTargetBtn._enabled, "+ Target disabled when no target")
+	assert_true(not A.wndReplyInsertTargetBtn._enabled, "reply + Target disabled when no target")
+	assert_eq(A:OnInsertTargetCoords(), false, "inserting target coords fails cleanly when untargeted")
+	assert_true(A.wndStatus:GetText():find("No target", 1, true) ~= nil)
+
+	-- Overflow protection in Description (kMaxChars = 8000)
+	local nearFull = string.rep("z", 7995)
+	A.wndDescription:SetText(nearFull)
+	assert_eq(A:OnInsertPlayerCoords(), false, "refuses insert exceeding 8000 chars")
+	assert_eq(A.wndDescription:GetText(), nearFull, "existing description untouched on overflow")
+	assert_true(A.wndStatus:GetText():find("8000", 1, true) ~= nil)
+
+	-- ReplyBox insert + kReplyMaxChars (4000) protection
+	currentTarget = targetUnit
+	A:OnTargetChanged()
+	A.wndReplyBox:SetText("")
+	assert_true(A:OnInsertReplyPlayerCoords())
+	assert_true(A:OnInsertReplyTargetCoords())
+	assert_eq(
+		A.wndReplyBox:GetText(),
+		"Pos: 50.00, 10.00, -10.00\nTarget (Patrol Bot): 30.00, 6.25, -28.00"
+	)
+	assert_eq(A.wndReplyCounter:GetText(), tostring(#A.wndReplyBox:GetText()) .. " / 4000")
+	local replyFull = string.rep("r", 3995)
+	A.wndReplyBox:SetText(replyFull)
+	assert_eq(A:OnInsertReplyPlayerCoords(), false, "refuses reply insert exceeding 4000 chars")
+	assert_eq(A.wndReplyBox:GetText(), replyFull)
+	assert_true(A.wndReplyStatus:GetText():find("4000", 1, true) ~= nil)
+
+	-- CloseWindow & OnMainWindowClosed (Esc) stop coords timer
+	local activeCoordsTimer = A.timerCoords
+	A:CloseWindow()
+	assert_true(activeCoordsTimer.stopped and A.timerCoords == nil, "CloseWindow stops coords timer")
+	A:OpenWindow("new")
+	local escTimer = A.timerCoords
+	A:OnMainWindowClosed()
+	assert_true(escTimer.stopped and A.timerCoords == nil, "OnMainWindowClosed stops coords timer")
+	A:OpenWindow("new")
+	local worldTimer = A.timerCoords
+	A:OnWorldEntered()
+	assert_true(worldTimer.stopped and A.timerCoords == nil, "OnWorldEntered stops coords timer")
+
+	-- /loc prints to ChatSystemLib.PostOnChannel and falls back cleanly to Print
+	local posted = {}
+	ChatSystemLib.PostOnChannel = function(chan, msg, sender)
+		posted[#posted + 1] = { chan = chan, msg = msg, sender = sender }
+	end
+	local locLine = A:OnSlashLoc()
+	assert_eq(locLine, "[Loc] Algoroc (Z:10 W:22) | Pos: 50.00, 10.00, -10.00 | Target (Patrol Bot): 30.00, 6.25, -28.00")
+	assert_eq(#posted, 1)
+	assert_eq(posted[1].chan, ChatSystemLib.ChatChannel_System)
+	assert_eq(posted[1].msg, locLine)
+	assert_true(
+		not A.ShouldSuppressChatMessage(sys_chan, { arMessageSegments = { { strText = locLine } } }),
+		"[Loc] system chat line must remain visible"
+	)
+
+	-- Fallback to Print when PostOnChannel is unavailable + nil player guard
+	ChatSystemLib.PostOnChannel = nil
+	local printed = {}
+	_G.Print = function(s) printed[#printed + 1] = s end
+	GameLib.GetPlayerUnit = function() return nil end
+	local locNoPlayer = A:OnSlashLoc()
+	assert_eq(locNoPlayer, "[Loc] Algoroc (Z:10 W:22) | Position unavailable")
+	assert_eq(printed[1], locNoPlayer)
+
+	-- Throwing GetPosition is safely caught by pcall
+	GameLib.GetPlayerUnit = function()
+		return {
+			GetPosition = function() error("bad unit") end,
+			GetTarget = function() return nil end,
+		}
+	end
+	local snapErr = A:ReadLocationSnapshot()
+	assert_eq(snapErr.player, nil)
+	assert_eq(snapErr.target, nil)
+
+	-- XML structural & non-overlap checks for CoordsBar and ReplyCoordsBar
+	assert_true(xml_src:find('Name="WindowClosed" Function="OnMainWindowClosed"', 1, true) ~= nil, "NexusBugReportForm wires WindowClosed")
+	local descTag, descStart = find_control_tag("Description")
+	local coordsBarTag, coordsBarStart = find_control_tag("CoordsBar")
+	local coordsReadoutTag = find_control_tag("CoordsReadout")
+	local insertPosTag = find_control_tag("InsertPosBtn")
+	local insertTargetTag = find_control_tag("InsertTargetBtn")
+	local statusTag = find_control_tag("Status")
+	local _, reportToolsStart = find_control_tag("ReportToolsPanel")
+	assert_true(coordsBarStart > descStart and coordsBarStart < cat_list_pos and coordsBarStart < reportToolsStart, "CoordsBar z-order sits below dropdowns and ReportToolsPanel")
+	assert_true(coordsReadoutTag:find('Class="EditBox"', 1, true) ~= nil and coordsReadoutTag:find('ReadOnly="1"', 1, true) ~= nil, "CoordsReadout is a selectable ReadOnly EditBox")
+	assert_true(coordsReadoutTag:find('Font="CRB_InterfaceTiny_BB"', 1, true) ~= nil, "CoordsReadout uses CRB_InterfaceTiny_BB to prevent clipping")
+	assert_true(coordsReadoutTag:find('NoSelectOnFocus="1"', 1, true) == nil, "CoordsReadout allows select-on-focus for Ctrl+C")
+	local descB = tonumber(descTag:match('BAnchorOffset="(%-?%d+)"'))
+	local barT = tonumber(coordsBarTag:match('TAnchorOffset="(%-?%d+)"'))
+	local barB = tonumber(coordsBarTag:match('BAnchorOffset="(%-?%d+)"'))
+	local statusT = tonumber(statusTag:match('TAnchorOffset="(%-?%d+)"'))
+	assert_eq(barB - barT, 30, "CoordsBar is 30px tall")
+	assert_eq(tonumber(coordsReadoutTag:match('TAnchorOffset="(%-?%d+)"')), 0, "CoordsReadout fills full 30px CoordsBar height (top)")
+	assert_eq(tonumber(coordsReadoutTag:match('BAnchorOffset="(%-?%d+)"')), 0, "CoordsReadout fills full 30px CoordsBar height (bottom)")
+	assert_eq(tonumber(insertPosTag:match('TAnchorOffset="(%-?%d+)"')), 0, "InsertPosBtn aligns with 30px CoordsReadout (top)")
+	assert_eq(tonumber(insertPosTag:match('BAnchorOffset="(%-?%d+)"')), 0, "InsertPosBtn aligns with 30px CoordsReadout (bottom)")
+	assert_eq(tonumber(insertTargetTag:match('TAnchorOffset="(%-?%d+)"')), 0, "InsertTargetBtn aligns with 30px CoordsReadout (top)")
+	assert_eq(tonumber(insertTargetTag:match('BAnchorOffset="(%-?%d+)"')), 0, "InsertTargetBtn aligns with 30px CoordsReadout (bottom)")
+	assert_true(descB < barT and barB < statusT, "Description, CoordsBar, and Status do not overlap vertically")
+	local roR = tonumber(coordsReadoutTag:match('RAnchorOffset="(%-?%d+)"'))
+	local posL = tonumber(insertPosTag:match('LAnchorOffset="(%-?%d+)"'))
+	local posR = tonumber(insertPosTag:match('RAnchorOffset="(%-?%d+)"'))
+	local tgtL = tonumber(insertTargetTag:match('LAnchorOffset="(%-?%d+)"'))
+	assert_true(roR < posL and posR < tgtL, "CoordsReadout, + Pos, and + Target have clean horizontal gaps")
+
+	local detailScrollTag = find_control_tag("DetailScroll")
+	local replySecTag = find_control_tag("ReplySection")
+	local replyCoordsBarTag = find_control_tag("ReplyCoordsBar")
+	local replyReadoutTag = find_control_tag("ReplyCoordsReadout")
+	local replyBoxTag = find_control_tag("ReplyBox")
+	local replyPosTag = find_control_tag("ReplyInsertPosBtn")
+	local replyTargetTag = find_control_tag("ReplyInsertTargetBtn")
+	assert_true(replyReadoutTag:find('Class="EditBox"', 1, true) ~= nil and replyReadoutTag:find('ReadOnly="1"', 1, true) ~= nil, "ReplyCoordsReadout is a selectable ReadOnly EditBox")
+	assert_true(replyReadoutTag:find('Font="CRB_InterfaceTiny_BB"', 1, true) ~= nil, "ReplyCoordsReadout uses CRB_InterfaceTiny_BB to prevent clipping")
+	local detailScrollB = tonumber(detailScrollTag:match('BAnchorOffset="(%-?%d+)"'))
+	local replySecT = tonumber(replySecTag:match('TAnchorOffset="(%-?%d+)"'))
+	local replyCoordsBarB = tonumber(replyCoordsBarTag:match('BAnchorOffset="(%-?%d+)"'))
+	local replyBoxT = tonumber(replyBoxTag:match('TAnchorOffset="(%-?%d+)"'))
+	local replyBoxB = tonumber(replyBoxTag:match('BAnchorOffset="(%-?%d+)"'))
+	assert_eq(detailScrollB, -142, "DetailScroll leaves room for 30px ReplyCoordsBar")
+	assert_eq(replySecT, -138, "ReplySection height accommodates 30px ReplyCoordsBar")
+	assert_eq(replyCoordsBarB, 30, "ReplyCoordsBar is 30px tall")
+	assert_eq(tonumber(replyReadoutTag:match('TAnchorOffset="(%-?%d+)"')), 0, "ReplyCoordsReadout fills full 30px ReplyCoordsBar height (top)")
+	assert_eq(tonumber(replyReadoutTag:match('BAnchorOffset="(%-?%d+)"')), 0, "ReplyCoordsReadout fills full 30px ReplyCoordsBar height (bottom)")
+	assert_eq(tonumber(replyPosTag:match('TAnchorOffset="(%-?%d+)"')), 0, "ReplyInsertPosBtn aligns with 30px ReplyCoordsReadout (top)")
+	assert_eq(tonumber(replyPosTag:match('BAnchorOffset="(%-?%d+)"')), 0, "ReplyInsertPosBtn aligns with 30px ReplyCoordsReadout (bottom)")
+	assert_eq(tonumber(replyTargetTag:match('TAnchorOffset="(%-?%d+)"')), 0, "ReplyInsertTargetBtn aligns with 30px ReplyCoordsReadout (top)")
+	assert_eq(tonumber(replyTargetTag:match('BAnchorOffset="(%-?%d+)"')), 0, "ReplyInsertTargetBtn aligns with 30px ReplyCoordsReadout (bottom)")
+	assert_eq(replyBoxT, 34, "ReplyBox sits 4px below 30px ReplyCoordsBar")
+	assert_eq((-replySecT) - replyBoxT - (-replyBoxB), 72, "ReplyBox preserves 72px height")
+	assert_true(detailScrollB < replySecT, "DetailScroll sits cleanly above ReplySection")
+	assert_true(replyCoordsBarB < replyBoxT, "ReplyCoordsBar sits cleanly above ReplyBox")
+
+	GameLib.GetPlayerUnit = orig_get_player
+	GameLib.GetCurrentZoneId = orig_get_zone_id
+	GameLib.GetCurrentWorldId = orig_get_world_id
+	GameLib.GetCurrentZoneMap = orig_get_zone_map
+	ChatSystemLib.PostOnChannel = orig_post_channel
+	Apollo.RegisterSlashCommand = orig_reg_slash_loc
+	_G.Print = orig_print
 end
 
 GameLib.GetGameTime = orig_get_game_time

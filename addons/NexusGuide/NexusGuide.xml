@@ -73,7 +73,7 @@
   </Form>
   <Form Name="Compass" Moveable="1" Class="Window" Template="Default" Overlapped="1" Visible="0" IgnoreMouse="1" Border="0" UseTemplateBG="0" LAnchorPoint="0.5" LAnchorOffset="-210" TAnchorPoint="0" TAnchorOffset="34" RAnchorPoint="0.5" RAnchorOffset="210" BAnchorPoint="0" BAnchorOffset="166">
     <Control Name="Needle" Class="Window" Template="Default" IgnoreMouse="1" UseTemplateBG="0" LAnchorPoint="0" LAnchorOffset="180" TAnchorPoint="0" TAnchorOffset="0" RAnchorPoint="0" RAnchorOffset="240" BAnchorPoint="0" BAnchorOffset="60" />
-    <Control Name="Range" Class="Window" Template="Default" IgnoreMouse="1" Picture="1" Sprite="WhiteFill" BGColor="ce0b1721" Font="CRB_HeaderMedium" TextColor="ffffc970" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="159" TAnchorPoint="0" TAnchorOffset="60" RAnchorPoint="0" RAnchorOffset="261" BAnchorPoint="0" BAnchorOffset="86" />
+    <Control Name="Range" Class="Window" Template="Default" IgnoreMouse="1" Picture="1" Sprite="WhiteFill" BGColor="ce0b1721" Font="CRB_HeaderMedium" TextColor="ffffc970" DT_VCENTER="1" DT_CENTER="1" LAnchorPoint="0" LAnchorOffset="80" TAnchorPoint="0" TAnchorOffset="60" RAnchorPoint="0" RAnchorOffset="340" BAnchorPoint="0" BAnchorOffset="86" />
     <Control Name="Caption" Class="Window" Template="Default" IgnoreMouse="1" Picture="1" Sprite="WhiteFill" BGColor="ce0b1721" Font="CRB_InterfaceMedium_B" TextColor="fff9fbff" DT_CENTER="1" DT_VCENTER="1" DT_WORDBREAK="1" LAnchorPoint="0" LAnchorOffset="0" TAnchorPoint="0" TAnchorOffset="86" RAnchorPoint="0" RAnchorOffset="420" BAnchorPoint="0" BAnchorOffset="132" />
   </Form>
 </Forms>

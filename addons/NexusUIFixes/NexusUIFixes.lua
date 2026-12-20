@@ -87,6 +87,38 @@ function NexusUIFixes:HookPlayerRing()
     hud.bNexusRingHook = true
 end
 
+-- #1101. Stock Nameplates reuses the previous unit's bar. SetMax leaves its displayed
+-- value intact and animated SetProgress only changes the goal. Draining 30000 HP at
+-- 4 * 654 HP/s leaves a Feeder looking full for 11 seconds. Repair overflow once at
+-- assignment so subsequent damage and healing still animate at the stock speed.
+function NexusUIFixes:HookNameplates()
+    local plates = Apollo.GetAddon("Nameplates")
+    if not plates or type(plates.OnUnitCreated) ~= "function" or plates.bNexusHealthHook then return end
+    local create = plates.OnUnitCreated
+    plates.OnUnitCreated = function(self, unit, ...)
+        create(self, unit, ...)
+        if not unit or not unit:IsValid() or not self.arUnit2Nameplate then return end
+        local plate = self.arUnit2Nameplate[unit:GetId()]
+        if not plate or plate.unitOwner ~= unit or plate.strUnitType == "Simple" then return end
+        local bar = plate.wnd and plate.wnd.healthBar
+        if not bar or not bar.GetProgress then return end
+        local max = unit:GetMaxHealth()
+        local displayed = bar:GetProgress()
+        if not max or max <= 0 or not displayed or displayed <= max then return end
+        local hp = unit:GetHealth()
+        if hp then
+            bar:SetMax(max)
+            bar:SetProgress(hp)
+        end
+    end
+    plates.bNexusHealthHook = true
+end
+
+function NexusUIFixes:HookFrames()
+    self:HookPlayerRing()
+    self:HookNameplates()
+end
+
 -- Apply the ability trainer guard when its addon is available.
 function NexusUIFixes:Apply()
     self.bAbilityVendor = NexusUIFixes.GuardReentry(Apollo.GetAddon("AbilityVendor"), "OnClose")
@@ -94,8 +126,8 @@ function NexusUIFixes:Apply()
 end
 
 function NexusUIFixes:OnLoad()
-    self:HookPlayerRing()
-    Apollo.RegisterEventHandler("CharacterCreated", "HookPlayerRing", self)
+    self:HookFrames()
+    Apollo.RegisterEventHandler("CharacterCreated", "HookFrames", self)
 
     -- Stock addons load before this one, so the guard normally goes on here. If AbilityVendor was not up yet, the
     -- trainer window's open event (which AbilityVendor handles too) puts it on before the window can be closed.

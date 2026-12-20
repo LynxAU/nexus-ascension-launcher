@@ -190,4 +190,69 @@ do
 	tick("FriendlyExileFlipped", -21)
 end
 
+-- #1101. A pooled ProgressBar can carry more HP than the next unit's entire health pool.
+do
+	local bar = { value = 30000, max = 30000, writes = 0 }
+	function bar:GetProgress() return self.value end
+	function bar:SetMax(n) self.max = n end
+	function bar:SetProgress(n, speed)
+		self.goal = math.min(n, self.max)
+		self.speed = speed
+		if not speed then
+			self.value = self.goal
+			self.writes = self.writes + 1
+		end
+	end
+	local function frame(delta)
+		bar:SetMax(654)
+		bar:SetProgress(240, 654 * 4)
+		bar.value = math.max(bar.goal, bar.value - bar.speed * delta)
+	end
+	frame(3)
+	assert_true(bar.value > bar.max, "stock fill still over max after three seconds")
+	bar.max, bar.value = 30000, 30000
+
+	local unit = { hp = 654, max = 654 }
+	function unit:IsValid() return true end
+	function unit:GetId() return 9 end
+	function unit:GetHealth() return self.hp end
+	function unit:GetMaxHealth() return self.max end
+	local plates = { arUnit2Nameplate = {} }
+	function plates:OnUnitCreated(u)
+		if u and not self.skip then
+			self.arUnit2Nameplate[u:GetId()] = { unitOwner = u, strUnitType = self.kind, wnd = { healthBar = bar } }
+		end
+	end
+	tAddons.Nameplates = plates
+	fire("CharacterCreated")
+	local hooked = plates.OnUnitCreated
+	fire("CharacterCreated")
+	assert_eq(plates.OnUnitCreated, hooked, "only one hook across relogs")
+	plates:OnUnitCreated(unit)
+	assert_eq(bar.value, 654, "reused bar starts at its new owner's health")
+	frame(0.05)
+	assert_true(bar.value < 654 and bar.value > 240, "the next hit still animates")
+	frame(0.2)
+	assert_eq(bar.value, 240, "overhead fill catches up to 240/654")
+
+	unit.hp = 240
+	bar.value = 30000
+	plates:OnUnitCreated(unit)
+	assert_eq(bar.value, 240, "already injured on arrival")
+	bar.value = 500
+	plates:OnUnitCreated(unit)
+	assert_eq(bar.value, 500, "in-range progress left alone")
+	bar.value = 30000
+	plates.kind = "Simple"
+	plates:OnUnitCreated(unit)
+	plates.kind, unit.hp = nil, nil
+	plates:OnUnitCreated(unit)
+	unit.hp, unit.max = 240, 0
+	plates:OnUnitCreated(unit)
+	plates.arUnit2Nameplate, plates.skip, unit.max = {}, true, 654
+	plates:OnUnitCreated(unit)
+	plates:OnUnitCreated(nil)
+	assert_eq(bar.writes, 2, "no writes for simple units, missing health or absent plates")
+end
+
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")

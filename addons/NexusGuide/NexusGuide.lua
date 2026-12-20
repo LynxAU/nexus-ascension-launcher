@@ -1,5 +1,6 @@
--- Build 16042 / Apollo API 16. All interaction is local to the HUD.
+-- Build 16042 / Apollo API 16. The optional route preview never moves the character.
 require "Window"
+require "ChatSystemLib"
 require "Apollo"
 require "GameLib"
 require "Unit"
@@ -69,6 +70,7 @@ function A:OnLoad()
     Apollo.RegisterEventHandler("ChangeWorld","OnWorld",self)
     Apollo.RegisterEventHandler("CharacterCreated","OnWorld",self)
     Apollo.RegisterEventHandler("InterfaceMenuListHasLoaded","OnMenu",self)
+    Apollo.RegisterEventHandler("NexusGuide_Route","OnRoute",self)
     Apollo.RegisterEventHandler("NexusGuide_Open","OnSlash",self)
     self:OnMenu()
     self.xml = XmlDoc.CreateFromFile("NexusGuide.xml")
@@ -131,6 +133,95 @@ function A:Point(x,y)
     end
 end
 
+-- A route belongs to one target in one world. The private addon handshake
+-- advertises support, so standalone installs and older realms stay local.
+local actions={enter="Entrance",exit="Exit",pad="Pad",cross="Cross",more="Next",goal=""}
+function A:OnRoute(data)
+    local pending=self.pending
+    if not pending or type(data)~="table" or data.seq~=pending.seq or data.world~=self.world then return end
+    self.pending=nil
+    if not actions[data.action] or type(data.points)~="table" or #data.points<1 or #data.points>12 then
+        self.retryAt=pending.time+6
+        return
+    end
+    local points={}
+    for _,p in ipairs(data.points) do
+        if type(p)~="table" then return end
+        for k=1,3 do
+            if type(p[k])~="number" or not (math.abs(p[k])<=100000) then return end
+        end
+        points[#points+1]={x=p[1],y=p[2],z=p[3]}
+    end
+    self.route={points=points,at=1,from=pending.from,action=data.action}
+end
+
+-- Distance from the current walk segment, including elevation. A portal can
+-- leave x and z unchanged while moving to a different floor.
+local function offCourse(p,a,b)
+    local dx,dy,dz=b.x-a.x,b.y-a.y,b.z-a.z
+    local x,y,z=p.x-a.x,p.y-a.y,p.z-a.z
+    local t=math.max(0,math.min(1,(x*dx+y*dy+z*dz)/math.max(.01,dx*dx+dy*dy+dz*dz)))
+    return (x-t*dx)^2+(y-t*dy)^2+(z-t*dz)^2>36
+end
+
+local function reached(pos,p)
+    return (pos.x-p.x)^2+(pos.z-p.z)^2<=1.8^2 and math.abs(pos.y-p.y)<2.4
+end
+
+local function canRoute()
+    local bridge=call(Apollo.GetAddon,"NexusBugReport")
+    return bridge and bridge.bGuideRouting
+end
+
+function A:Waypoint(pos,now)
+    local target=self.target
+    if not pos.y or not target.y then return target end
+    local r=self.route
+    if r then
+        local p=r.points[r.at]
+        while r.at<#r.points and reached(pos,p) do
+            r.from,r.at=p,r.at+1
+            p=r.points[r.at]
+        end
+        local finished=r.at==#r.points and (r.action=="more" or r.action=="cross") and reached(pos,p)
+        if not finished and not offCourse(pos,r.from,p) then
+            if r.at<#r.points then return p,"Turn" end
+            -- A crossing ends with the takeoff and landing. Only prompt
+            -- on the uphill leg, after reaching the takeoff.
+            if r.action=="cross" and r.at>1 and p.y-r.from.y>2.5
+                and (p.x-r.from.x)^2+(p.z-r.from.z)^2<=9^2 then
+                return p,"Double jump"
+            end
+            return p,actions[r.action]
+        end
+        self.route=nil
+    end
+    if not now or now<(self.lastQuery or -2)+1.1 or now<(self.retryAt or 0) then return target end
+    if self.pending and now-self.pending.time<4 then return target end
+    if not canRoute() then return target end
+    self.serial=((self.serial or 0)+1)%1000000000
+    self.lastQuery=now
+    self.pending={seq=self.serial,time=now,from={x=pos.x,y=pos.y,z=pos.z}}
+    call(ChatSystemLib.Command,("/s !bugi guide %d %d %.2f %.2f %.2f"):format(
+        self.serial,self.world,target.x,target.y,target.z))
+    return target
+end
+
+-- Seconds to the indicated waypoint at the current pace. Ignore jumps
+-- caused by teleports, loading, and long pauses between samples.
+function A:Estimate(pos,now,metres)
+    if not now then return end
+    local prev=self.sample
+    local elapsed=prev and now-prev.time
+    if not elapsed or elapsed<0 or elapsed>=0.5 then
+        self.sample={x=pos.x,z=pos.z,time=now}
+        local speed=elapsed and elapsed>=0.5 and elapsed<=2
+            and math.sqrt((pos.x-prev.x)^2+(pos.z-prev.z)^2)/elapsed
+        self.speed=speed and speed>=1 and speed<=30 and speed or nil
+    end
+    if self.speed and metres>=5 then return math.ceil(metres/self.speed) end
+end
+
 function A:Navigate()
     if not self.target then return end
     local unit=GameLib.GetPlayerUnit()
@@ -140,16 +231,22 @@ function A:Navigate()
         self:OnDirty()
         return
     end
-    local m,x,y=G.bearing(pos,self.target,heading(unit,pos))
+    local now=call(GameLib.GetGameTime)
+    local waypoint,label=self:Waypoint(pos,now)
+    local m,x,y=G.bearing(pos,waypoint,heading(unit,pos))
     self:Point(x,y)
-    if self.metres~=m then
-        self.metres=m
-        self.range:SetText(m.." m")
+    local eta=self:Estimate(pos,now,m)
+    if self.metres~=m or self.label~=label or self.eta~=eta then
+        self.metres,self.label,self.eta=m,label,eta
+        local prefix=label and label~="" and label.."  " or ""
+        self.range:SetText(prefix..m.." m"..(eta and "  ~"..eta.."s" or ""))
     end
 end
 
 function A:StopNavigation()
     self.target,self.metres=nil,nil
+    self.sample,self.speed,self.lastQuery=nil,nil,nil
+    self.pending,self.route,self.retryAt=nil,nil,nil
     self.compass:Show(false,true)
     self.navTimer:Stop()
 end
@@ -165,11 +262,23 @@ function A:GuideStep(id,state,goals,caption)
     self.world=call(GameLib.GetCurrentWorldId)
     local target
     if state==2 or (state==1 and self.index~=nil) then
-        target=G.destination(read(self.selected,"GetMapRegions"),goals,self.index,self.world,
-            read(GameLib.GetPlayerUnit(),"GetPosition"))
+        -- A surface entrance can stay in GetMapRegions on both sides of
+        -- a door. Give the route planner the actual objective or receiver.
+        local destinations=book.destinations[id]
+        local point=destinations and destinations[state==2 and "turnin" or self.index]
+        if point and point.world==self.world and canRoute() then
+            target=point
+        else
+            target=G.destination(read(self.selected,"GetMapRegions"),goals,self.index,self.world,
+                read(GameLib.GetPlayerUnit(),"GetPosition"))
+        end
     elseif state==nil or state==0 or state==5 then
         local pickup=book.pickups[id]
         if pickup and pickup.world==self.world then target=pickup end
+    end
+    local old=self.target
+    if not old or not target or old.x~=target.x or old.y~=target.y or old.z~=target.z then
+        self.pending,self.route,self.retryAt=nil,nil,nil
     end
     self.range:Show(target~=nil,true)
     if target then
