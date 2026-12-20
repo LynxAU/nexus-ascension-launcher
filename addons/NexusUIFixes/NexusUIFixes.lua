@@ -136,7 +136,7 @@ for name, color in pairs({
 end
 
 local function QuestPins(map)
-    local pins, number = {}, 0
+    local pins, regions, number = {}, {}, 0
     for _, episode in ipairs(map.tEpisodes or {}) do
         for _, quest in ipairs(episode:GetTrackedQuests(0, map.bQuestTrackerByDistance)) do
             if quest:IsActiveQuest() or map.tToggledIcons.bTracked then
@@ -144,21 +144,100 @@ local function QuestPins(map)
                 local level = quest:GetConLevel()
                 local color = levelColors[quest:GetColoredDifficulty()] or "ffffffff"
                 for _, region in pairs(quest:GetMapRegions() or {}) do
+                    local pin = {quest=quest, region=region, n=number}
+                    regions[#regions+1] = pin
                     local p = region.tIndicator
                     if p and p.x and p.z and region.nWorldId and region.nWorldZoneId then
                         local zone = GameLib.GetZoneMap(region.nWorldId, region.nWorldZoneId, p)
                         if zone and zone.id then
                             pins[zone.id] = pins[zone.id] or {}
                             local group = pins[zone.id]
-                            group[#group+1] = {x=p.x, z=p.z, n=number, title=quest:GetTitle() or "",
-                                               level=level, color=color}
+                            pin.x, pin.z = p.x, p.z
+                            pin.title, pin.level, pin.color = quest:GetTitle() or "", level, color
+                            group[#group+1] = pin
                         end
                     end
                 end
             end
         end
     end
-    return pins
+    return pins, regions
+end
+
+-- Only the indicator passed to AddRegion moves. Keep the real quest, hexes,
+-- navigation destination and tracker numbers. Recompute from world coordinates
+-- at each zoom so nearby pins can return to their own positions.
+local function SpreadPins(map)
+    local wnd = map.wndZoneMap
+    local pins = map.tNexusPins and map.tNexusPins[map.idCurrentZone]
+    if not pins or #pins < 2 or not wnd.AddRegion or not wnd.RemoveRegionByType then return end
+    local mode, modes = wnd:GetDisplayMode(), ZoneMapWindow.CodeEnumDisplayMode
+    if mode ~= modes.Scaled and mode ~= modes.Panning and mode ~= modes.SuperPanning then return end
+    local x, y = math.floor(wnd:GetWidth()/2), math.floor(wnd:GetHeight()/2)
+    if x < 44 or y < 42 then return end
+    local a, b = wnd:GetWorldLocAtPoint(x,y), wnd:GetWorldLocAtPoint(x+44,y+42)
+    if not a or not b then return end
+    local width, height = math.abs(b.x-a.x), math.abs(b.z-a.z)
+    if width == 0 or height == 0 then return end
+
+    -- Pack rows left to right, sharing a slot for duplicate regions of
+    -- the same quest. Centre each run over its actual objective locations.
+    local ordered = {}
+    for i, pin in ipairs(pins) do ordered[i] = pin end
+    table.sort(ordered, function(l,r)
+        if l.x ~= r.x then return l.x < r.x end
+        if l.z ~= r.z then return l.z < r.z end
+        return l.n < r.n
+    end)
+    local placed, moved = {}, false
+    for _, pin in ipairs(ordered) do
+        local prev = placed[#placed]
+        if prev and pin.n == prev.n and pin.x == prev.x and pin.z == prev.z then
+            pin.twin = prev
+        else
+            pin.left = pin.x
+            for _, other in ipairs(placed) do
+                if math.abs(pin.z-other.z) < height then
+                    pin.left = math.max(pin.left, other.left + width)
+                end
+            end
+            placed[#placed+1] = pin
+        end
+    end
+    -- The reverse pass gives the right-to-left layout. Averaging two
+    -- non-overlapping layouts preserves spacing without favouring a side.
+    for i = #placed, 1, -1 do
+        local pin = placed[i]
+        pin.right = pin.x
+        for j = i+1, #placed do
+            local other = placed[j]
+            if math.abs(pin.z-other.z) < height then
+                pin.right = math.min(pin.right, other.right - width)
+            end
+        end
+        pin.drawX = (pin.left + pin.right)/2
+        if pin.drawX ~= pin.x then moved = true end
+    end
+    if not moved then return end
+    local sprite = map.tPOITypes[map.eObjectTypeQuestNew].strSprite
+    wnd:RemoveRegionByType(map.eObjectTypeQuest)
+    for _, pin in ipairs(map.tNexusRegions) do
+        local r, p = pin.region, pin.region.tIndicator
+        if pin.twin then pin.drawX = pin.twin.drawX end
+        if pin.drawX and pin.drawX ~= pin.x then
+            p = {x=pin.drawX, y=p.y, z=pin.z}
+        end
+        wnd:AddRegion(map.eObjectTypeQuest, r.nWorldZoneId, r.tRegions, pin.quest, p, tostring(pin.n), sprite)
+    end
+end
+
+local function UpdatePins(map)
+    if not map.wndZoneMap then
+        map.tNexusPins, map.tNexusRegions = nil, nil
+        return
+    end
+    map.tNexusPins, map.tNexusRegions = QuestPins(map)
+    SpreadPins(map)
 end
 
 -- Convert the half-width and half-height of sprMap_QuestMarker (42 x 40)
@@ -178,9 +257,18 @@ local function StackedQuests(map, x, y)
     if dx == 0 or dz == 0 then return end
     local nearest, best
     for _, pin in ipairs(pins) do
-        local u, v = math.abs(pin.x-p.x)/dx, math.abs(pin.z-p.z)/dz
+        local u, v = math.abs((pin.drawX or pin.x)-p.x)/dx, math.abs(pin.z-p.z)/dz
         local d = u*u + v*v
         if u <= 1 and v <= 1 and (not best or d < best) then nearest, best = pin, d end
+    end
+    if not nearest then
+        -- Also keep the shared tooltip in the small gap between two labels.
+        for _, pin in ipairs(pins) do
+            if pin.drawX and pin.drawX ~= pin.x and math.abs(pin.x-p.x) <= dx and math.abs(pin.z-p.z) <= dz then
+                nearest = pin
+                break
+            end
+        end
     end
     if not nearest then return end
     local rows, seen = {}, {}
@@ -226,10 +314,17 @@ function NexusUIFixes:HookQuestPins()
     local rebuild, tooltip = map.AddQuestIndicators, map.OnGenerateTooltip
     map.AddQuestIndicators = function(self, ...)
         rebuild(self, ...)
-        self.tNexusPins = self.wndZoneMap and QuestPins(self) or nil
+        UpdatePins(self)
     end
     -- The map may have drawn its indicators before CharacterCreated.
-    if map.wndZoneMap and map.tEpisodes then map.tNexusPins = QuestPins(map) end
+    if map.wndZoneMap and map.tEpisodes then UpdatePins(map) end
+    local zoom = map.OnZoomChange
+    if type(zoom) == "function" then
+        map.OnZoomChange = function(self, ...)
+            if self.wndZoneMap and self.tEpisodes then self:AddQuestIndicators() end
+            return zoom(self, ...)
+        end
+    end
     map.OnGenerateTooltip = function(self, handler, control, kind, x, y)
         if control ~= self.wndZoneMap or kind ~= Tooltip.TooltipGenerateType_Default then
             return tooltip(self, handler, control, kind, x, y)

@@ -350,7 +350,16 @@ do
 	local quests={quest("Off map",true,pin(wnd.x,wnd.z,99)), a, quest("No indicator",true,{}), b}
 	local map={wndZoneMap=wnd,idCurrentZone=1,bQuestTrackerByDistance=true,tToggledIcons={bTracked=true}}
 	local reads=0
+	function map:OnZoomChange() self.zooms=(self.zooms or 0)+1 end
 	function map:AddQuestIndicators()
+		if wnd.AddRegion then
+			wnd:RemoveRegionByType(self.eObjectTypeQuest)
+			for n,q in ipairs(quests) do
+				for _,r in ipairs(q:GetMapRegions()) do
+					wnd:AddRegion(self.eObjectTypeQuest,r.nWorldZoneId,r.tRegions,q,r.tIndicator,tostring(n),"QuestMarker")
+				end
+			end
+		end
 		self.tEpisodes={{GetTrackedQuests=function(_,_,byDistance)
 			assert_true(byDistance)
 			reads=reads+1
@@ -423,6 +432,61 @@ do
 	quests={}
 	map:AddQuestIndicators()
 	assert_eq(hover(),stock,"untracked markers removed")
+	-- Retest. Exercise native region drawing as well as the hover fallback.
+	map.eObjectTypeQuest,map.eObjectTypeQuestNew=4,5
+	map.tPOITypes={[5]={strSprite="QuestMarker"}}
+	function wnd:RemoveRegionByType(kind)
+		assert_eq(kind,4,"only quest indicators")
+		self.drawn={}
+	end
+	function wnd:AddRegion(kind,zone,hexes,q,p,label,sprite)
+		assert_eq(kind,4)
+		assert_eq(sprite,"QuestMarker")
+		table.insert(self.drawn,{zone=zone,hexes=hexes,quest=q,point=p,label=label})
+	end
+	local left,right=pin(wnd.x,wnd.z),pin(wnd.x,wnd.z)
+	left.tIndicator.y,right.tIndicator.y=-989,-990
+	left.tRegions,right.tRegions={1,2},{7,8}
+	local other=pin(wnd.x,wnd.z,99)
+	quests={quest("Off map",true,other),quest("Hounds",true,left,left),
+		quest("No indicator",true,{}),quest("Deadstar",true,right)}
+	map:AddQuestIndicators()
+	assert_eq(#wnd.drawn,5,"retain every quest region")
+	assert_eq(wnd.drawn[1].point,other.tIndicator,"other maps keep native coordinates")
+	assert_eq(wnd.drawn[2].point.x,wnd.x-22,"first label left")
+	assert_eq(wnd.drawn[3].point.x,wnd.x-22,"duplicate hex group takes one slot")
+	assert_eq(wnd.drawn[4].point,nil,"region without an indicator is valid")
+	assert_eq(wnd.drawn[5].point.x,wnd.x+22,"second label right")
+	assert_eq(wnd.drawn[5].point.y,-990)
+	assert_eq(wnd.drawn[5].point.z,wnd.z)
+	assert_eq(wnd.drawn[5].hexes,right.tRegions)
+	assert_eq(wnd.drawn[5].quest,quests[4])
+	assert_eq(wnd.drawn[5].label,"4")
+	assert_eq(left.tIndicator.x,wnd.x,"do not move navigation targets")
+	assert_eq(right.tIndicator.x,wnd.x)
+	map.fog=true
+	for _,dx in ipairs({-39,0,39}) do
+		local t=hover(dx)
+		assert_true(t:find("#2",1,true) and t:find("#4",1,true),"both labels keep the grouped tooltip")
+	end
+	map.fog=false
+	wnd.mode,wnd.scale=modes.SuperPanning,0.5
+	map:OnZoomChange()
+	assert_eq(wnd.drawn[5].point.x-wnd.drawn[2].point.x,22,"44 px apart after zoom")
+	right.tIndicator.x=wnd.x+32
+	map:AddQuestIndicators()
+	assert_eq(wnd.drawn[5].point,right.tIndicator,"separate objectives return to their own pins")
+	wnd.mode,wnd.scale=modes.Scaled,1
+	map:OnZoomChange()
+	assert_eq(wnd.drawn[5].point.x-wnd.drawn[2].point.x,44,"partial collision")
+	assert_eq(wnd.drawn[2].point.x,wnd.x-6,"only move as far as needed")
+	assert_eq(map.zooms,2,"preserve stock zoom handler")
+	wnd.mode=modes.World
+	map:OnZoomChange()
+	assert_eq(wnd.drawn[2].point,left.tIndicator,"no nudges on world map")
+	quests={}
+	map:AddQuestIndicators()
+	assert_eq(#wnd.drawn,0)
 end
 
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")
