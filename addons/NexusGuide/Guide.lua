@@ -97,6 +97,44 @@ function G.objective(list)
     return best
 end
 
+-- GetMapRegions returns a dense list in objective order. It has no objective
+-- IDs and may include several locations for one goal. Never use nIndex as
+-- an array key: it is zero-based and completed objectives drop out.
+function G.destination(regions, goals, index, world, pos)
+    if not regions or not pos or not world or world==0 then return end
+    local active,rank=0,1
+    if index~=nil then
+        for _,o in pairs(goals or {}) do
+            if o.nIndex and not o.bIsReward and (o.nCompleted or 0)<(o.nNeeded or 0) then
+                active=active+1
+                if o.nIndex<index then rank=rank+1 end
+            end
+        end
+    end
+    if active>1 and #regions~=active then return end
+    local best,dist
+    for i,r in ipairs(regions) do
+        local p=r.tIndicator
+        if (active<=1 or i==rank) and r.nWorldId==world and p and p.x and p.z then
+            local d=(p.x-pos.x)^2+(p.z-pos.z)^2
+            if not dist or d<dist then best,dist=p,d end
+        end
+    end
+    return best
+end
+
+-- In the XZ plane, looking north (-Z) puts east (+X) on screen right.
+function G.bearing(pos, target, forward)
+    local x,z=target.x-pos.x,target.z-pos.z
+    local distance=math.sqrt(x*x+z*z)
+    local metres=math.floor(distance+0.5)
+    if distance<1 or not forward then return metres end
+    local fx,fz=forward.x,forward.z
+    local scale=distance*math.sqrt(fx*fx+fz*fz)
+    if scale>0 then return metres,(z*fx-x*fz)/scale,-(x*fx+z*fz)/scale end
+    return metres
+end
+
 function G.plan(ch, p, pref, log)
     local rows = G.steps(ch,log,p.race)
     local r = {chapter=ch, rows=rows, total=#rows, done=0, skipped=0, queue={}}

@@ -31,20 +31,35 @@ for name in xml:gmatch('<Control [^>]-Name="([^"]+)"') do
         Enable=function(self,b) self.enabled=b end,
     }
 end
+local compass={Show=window.Show,FindChild=window.FindChild,
+    GetAnchorOffsets=window.GetAnchorOffsets,SetAnchorOffsets=window.SetAnchorOffsets,
+    SetStyle=function(self,key,b) self[key]=b end}
+local lines={}
+ApolloColor={new=function(color) return color end}
+function controls.Needle:AddPixie(line)
+    lines[#lines+1]=line
+    return #lines
+end
+function controls.Needle:UpdatePixie(id,line)
+    assert(self.visible and lines[id] and line.bLine)
+    lines[id]=line
+end
 Apollo={
     RegisterAddon=function(addon) A=addon end,
     RegisterEventHandler=function(ev,method) events[ev]=method end,
     RegisterSlashCommand=function(cmd,method) commands[cmd]=method end,
-    LoadForm=function(_,form) eq(form,"Guide") return window end,
+    LoadForm=function(_,form) if form=="Compass" then return compass end eq(form,"Guide") return window end,
     GetDisplaySize=function() return {nWidth=1280,nHeight=720} end
 }
-ApolloTimer={Create=function(_,_,method,obj) assert(obj[method]) return {} end}
+ApolloTimer={Create=function(_,_,method,obj) assert(obj[method])
+    return {Start=function(t) t.running=true end, Stop=function(t) t.running=false end} end}
 XmlDoc={CreateFromFile=function()
     return {RegisterCallback=function(_,fn,a) a[fn](a) end}
 end}
 GameLib={CodeEnumAddonSaveLevel={Character=2},
     GetPlayerUnit=function() return unit end,
     GetCurrentZoneId=function() return zone end,
+    GetCurrentWorldId=function() return 870 end,
     GetPlayerBaseFaction=function() return side end}
 QuestLib={
     GetAllEpisodes=function(done,hidden)
@@ -142,7 +157,32 @@ local goals={
 }
 eq(G.objective(goals).index,0)
 eq(G.objective({}),nil)
+-- Map regions form a compact list, even when objective 0 was completed.
+local here={x=10,y=5,z=100}
+local north={nWorldId=870,tIndicator={x=10,y=5,z=60}}
+local east={nWorldId=870,tIndicator={x=40,y=5,z=100}}
+local away={nWorldId=22,tIndicator={x=11,y=5,z=100}}
+eq(G.destination({north,east},goals,0,870,here),north.tIndicator)
+eq(G.destination({north,east},goals,2,870,here),east.tIndicator)
+eq(G.destination({east},goals,2,870,here),nil,"ambiguous objective")
+eq(G.destination({away},nil,nil,870,here),nil,"another world")
+eq(G.destination({away,north,east},nil,nil,870,here),east.tIndicator,"nearest turn-in")
+eq(G.destination({north},{{nIndex=3,nNeeded=1}},3,870,here),north.tIndicator)
+eq(G.destination({},nil,nil,870,here),nil)
+local function bearing(target,facing,m,x,y)
+    local d,dx,dy=G.bearing(here,target,facing)
+    eq(d,m)
+    eq(dx,x)
+    eq(dy,y)
+end
+bearing(north.tIndicator,{x=0,z=-1},40,0,-1)
+bearing(east.tIndicator,{x=0,z=-1},30,1,0)
+bearing(east.tIndicator,{x=0,z=1},30,-1,0)
+bearing(east.tIndicator,{x=-1,z=0},30,0,1)
+bearing(north.tIndicator,{x=0,z=0},40,nil,nil)
+bearing(here,{x=1,z=0},0,nil,nil)
 A:OnLoad()
+eq(compass.visible,false)
 eq(window.visible,false)
 eq(events.NexusGuide_Open,"OnSlash")
 eq(commands.guide,"OnSlash")
@@ -150,7 +190,8 @@ eq(commands.ng,"OnSlash")
 eq(scans,0)
 A:OnSlash("guide","")
 eq(controls.Action.text,"WAITING")
-unit={GetRaceId=function() return 13 end,GetLevel=function() return level end}
+unit={GetPosition=function() return here end, GetFacing=function() return {x=0,z=-1} end,
+    GetRaceId=function() return 13 end,GetLevel=function() return level end}
 A:Tick()
 eq(controls.Level.text,"LV 1   /   50% XP")
 A:OnQuest(10521,1)
@@ -160,9 +201,70 @@ eq(controls.Title.text,"Movement")
 A:OnWorld()
 level,zone=3,622
 quests={quest(5596,1,"Ordnance Recovery",goals),quest(90001,1,"Bonus"),quest(90002,2,"Hidden",{},true)}
+quests[1].GetMapRegions=function() return {north,east} end
 A:Tick()
 eq(controls.Objective.text,"Recover charges")
 eq(controls.Counts.text,"2 / 3    Q5596")
+eq(compass.visible,true)
+eq(compass.IgnoreMouse,true)
+eq(compass.left,-210)
+A:OnSlash("guide","move")
+eq(compass.IgnoreMouse,false)
+compass:SetAnchorOffsets(-120,50,300,182)
+A:OnSlash("guide","move")
+eq(compass.IgnoreMouse,true)
+local moved=A:OnSave(2)
+A:OnRestore(2,moved)
+eq(compass.left,-120)
+eq(compass.top,50)
+A:OnSlash("guide","reset")
+eq(compass.left,-210)
+eq(compass.top,34)
+eq(controls.Caption.text,"2 / 3    Recover charges")
+eq(controls.Range.text,"40 m")
+eq(controls.Needle.visible,true)
+eq(A.navTimer.running,true)
+local checks=scans
+local tip=lines[#lines-1].loc.nOffsets
+eq(tip[1],30)
+eq(tip[2],6)
+-- The camera turns to face east while the character still faces north.
+Vector3={New=function(x,y,z) return {x=x,y=y,z=z} end}
+GameLib.WorldLocToScreenPoint=function(v) return {x=640+v.z} end
+A:Navigate()
+eq(tip[1],6)
+eq(tip[2],30)
+here.z=85
+A:Navigate()
+eq(controls.Range.text,"25 m")
+eq(scans,checks,"bearing updates must not scan the log")
+here.z=60
+A:Navigate()
+eq(controls.Needle.visible,false,"at destination")
+here.z=100
+GameLib.WorldLocToScreenPoint=nil
+A:OnSize()
+eq(compass.visible,true)
+eq(controls.Needle.visible,true)
+A:OnSize()
+A:OnSlash("ng","arrow")
+eq(compass.visible,false)
+eq(A.navTimer.running,false)
+local off=A:OnSave(2)
+eq(off.arrow,false)
+A:OnRestore(2,off)
+eq(compass.visible,false)
+A:OnSlash("guide","arrow")
+eq(compass.visible,true)
+A:OnWorld()
+eq(compass.visible,false)
+eq(A.navTimer.running,false)
+A:Tick()
+eq(compass.visible,true)
+A:OnSlash("guide","hide")
+eq(compass.visible,false)
+A:OnSlash("guide","")
+eq(compass.visible,true)
 eq(shown,nil,"never auto-aim")
 A:OnArrow()
 eq(shown[1],5596)
@@ -174,6 +276,9 @@ eq(controls["Row1"].text,"L3 Bonus")
 eq(controls["Row2"].enabled,false)
 A:OnPick(nil,controls["Row1"])
 eq(controls.Title.text,"Bonus")
+eq(controls.Needle.visible,false)
+eq(controls.Range.visible,false)
+eq(A.navTimer.running,false)
 eq(controls.Skip.enabled,false)
 A:OnExplore()
 eq(controls.Title.text,"Ordnance Recovery")
@@ -187,9 +292,13 @@ eq(controls.Title.text,"Dregs and Thieves")
 A:OnUndo()
 eq(controls.Title.text,"Ordnance Recovery")
 quests[1]=quest(5596,2,"Ordnance Recovery")
+quests[1].GetMapRegions=function() return {away,east} end
 A:OnDirty()
 A:Tick()
 eq(controls.Action.text,"TURN IN")
+eq(controls.Range.text,"30 m")
+eq(controls.Needle.visible,true)
+eq(controls.Caption.text,controls.Objective.text)
 A:OnArrow()
 eq(shown[2],0,"turn-in arrow has no objective")
 quests[1]=quest(5596,3)
@@ -237,7 +346,22 @@ eq(controls.Objective.visible,false)
 eq(controls.Row1.visible,false)
 A:OnSlash("guide","reset")
 eq(window.height,260)
+eq(B.pickups[5596].world,870)
+eq(B.pickups[6887].x,-2514.7)
+eq(B.pickups[5597],nil,"communicator delivery")
+for id,pin in pairs(B.pickups) do
+    assert(B.byQuest[id] and pin.world>0 and pin.x and pin.z)
+end
+A:GuideStep(5596,5,nil,"Start with Mondo Zax.")
+eq(controls.Needle.visible,true)
+eq(controls.Caption.text,"Start with Mondo Zax.")
+A:GuideStep(6887,nil,nil,"Start with Nerissa.")
+eq(controls.Needle.visible,false)
+eq(controls.Range.visible,false)
+eq(controls.Caption.text,"Start with Nerissa.")
 A:OnClose()
+eq(compass.visible,false)
+eq(A.navTimer.running,false)
 local before=scans
 for i=1,20 do A:Tick() end
 eq(scans,before)

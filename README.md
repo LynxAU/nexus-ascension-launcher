@@ -115,8 +115,10 @@ checksums of all files (`sha256sum -c SHA256SUMS.txt`). The `-v0.6.1-` part of t
 
 `addons/NexusGuide` is copied into the game's `Addons` folder: it stays hidden until you open **Nexus Guide** from
 the Interface menu or type `/guide` (or `/ng`). It follows your active quest log through leveling chapters up to level
-20, shows the current objective and built-in hint arrow, and lets you switch chapters, take side-quest detours, or
-skip/undo steps without altering your quests.
+20, shows a persistent orange compass arrow, distance and current step for mapped destinations (with `/guide arrow` to
+toggle the compass, `/guide move` to unlock and reposition it, and `/guide reset` to restore default positions), keeps
+the built-in hint arrow, and lets you switch chapters, take side-quest detours, or skip/undo steps without altering your
+quests.
 
 `addons/AutoEnter` is copied into the game's `Addons` folder: after login it enters the world with the most recently
 played character (`/autoenter <name>` pins one).

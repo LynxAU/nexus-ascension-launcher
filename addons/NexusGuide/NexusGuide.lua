@@ -28,19 +28,22 @@ local function short(s,n)
     return s:sub(1,stop).."..."
 end
 local function defaults()
-    return {skip={}, history={}, x=36, y=194, visible=false}
+    return {skip={}, history={}, x=36, y=194, visible=false, arrow=true, ax=-210, ay=34}
 end
 A.pref = defaults()
 
 function A:OnSave(level)
     if level ~= GameLib.CodeEnumAddonSaveLevel.Character then return end
     if self.wnd then self.pref.x,self.pref.y = self.wnd:GetAnchorOffsets() end
+    if self.compass then self.pref.ax,self.pref.ay=self.compass:GetAnchorOffsets() end
     return self.pref
 end
 function A:OnRestore(level, data)
     if level ~= GameLib.CodeEnumAddonSaveLevel.Character or type(data)~="table" then return end
     local p = defaults()
     p.visible, p.small = data.visible==true, data.small==true
+    p.arrow=data.arrow~=false
+    p.ax,p.ay=tonumber(data.ax) or p.ax,tonumber(data.ay) or p.ay
     p.x, p.y = tonumber(data.x) or p.x, tonumber(data.y) or p.y
     if book.byKey[data.pin] then
         p.pin=data.pin
@@ -75,7 +78,119 @@ function A:OnMenu()
     call(Event_FireGenericEvent,"InterfaceMenuList_NewAddOn","Nexus Guide",
         {"NexusGuide_Open","","Icon_Windows32_UI_CRB_InterfaceMenu_Map"})
 end
+-- Sample screen-right at the player so orbiting the camera works even while
+-- standing still. Unit facing also works when projection is unavailable.
+local function heading(unit,pos)
+    if Vector3 and GameLib.WorldLocToScreenPoint and pos.y then
+        local function screenX(dx,dz)
+            local p=call(GameLib.WorldLocToScreenPoint,Vector3.New(pos.x+dx,pos.y,pos.z+dz))
+            return p and p.x
+        end
+        local e,w,s,n=screenX(.25,0),screenX(-.25,0),screenX(0,.25),screenX(0,-.25)
+        if e and w and s and n then
+            local x,z=e-w,s-n
+            local len=x*x+z*z
+            if len>0.001 and len<math.huge then return {x=z,z=-x} end
+        end
+    end
+    return read(unit,"GetFacing")
+end
+
+-- A two-tone pointer with a dark edge for contrast against bright terrain.
+-- The line pixies are allocated once and only move when the bearing changes.
+local function pointer(canvas)
+    local lines={}
+    local function line(x1,y1,x2,y2,width,color)
+        local pixie={loc={nOffsets={0,0,0,0}},bLine=true,fWidth=width,cr=ApolloColor.new(color)}
+        lines[#lines+1]={id=canvas:AddPixie(pixie),pixie=pixie,x1=x1,y1=y1,x2=x2,y2=y2}
+    end
+    -- Fill each facet with parallel strokes, then trim the outline.
+    for _,side in ipairs({-1,1}) do
+        for x=1,19,2 do
+            line(side*x,2*x-23,side*x,7+x/2,3,side<0 and "ffffbe37" or "fffa7809")
+        end
+    end
+    line(0,-21,0,7,2,"ffffe99a")
+    line(0,-21,-18,15,2,"ffffde74")
+    for _,side in ipairs({-1,1}) do
+        line(0,-24,side*21,18,3,"ff351a03")
+        line(0,7,side*21,18,3,"ff351a03")
+    end
+    return lines
+end
+function A:Point(x,y)
+    self.needle:Show(x~=nil,true)
+    if not x then return end
+    if self.dx and math.abs(x-self.dx)+math.abs(y-self.dy)<0.008 then return end
+    self.dx,self.dy=x,y
+    for _,l in ipairs(self.lines) do
+        local t=l.pixie.loc.nOffsets
+        t[1],t[2]=30-y*l.x1-x*l.y1,30+x*l.x1-y*l.y1
+        t[3],t[4]=30-y*l.x2-x*l.y2,30+x*l.x2-y*l.y2
+        self.needle:UpdatePixie(l.id,l.pixie)
+    end
+end
+
+function A:Navigate()
+    if not self.target then return end
+    local unit=GameLib.GetPlayerUnit()
+    local pos=read(unit,"GetPosition")
+    if not pos or call(GameLib.GetCurrentWorldId)~=self.world then
+        self:StopNavigation()
+        self:OnDirty()
+        return
+    end
+    local m,x,y=G.bearing(pos,self.target,heading(unit,pos))
+    self:Point(x,y)
+    if self.metres~=m then
+        self.metres=m
+        self.range:SetText(m.." m")
+    end
+end
+
+function A:StopNavigation()
+    self.target,self.metres=nil,nil
+    self.compass:Show(false,true)
+    self.navTimer:Stop()
+end
+
+function A:GuideStep(id,state,goals,caption)
+    if not self.pref.arrow then return self:StopNavigation() end
+    if self.moving then caption="Drag here, then type /guide move to lock." end
+    local width=call(Apollo.GetTextWidth,"CRB_InterfaceMedium_B",caption) or 400
+    local half=math.min(210,math.ceil(width/2)+12)
+    self.caption:SetAnchorOffsets(210-half,86,210+half,width>400 and 132 or 112)
+    self.caption:SetText(caption)
+    self.compass:Show(true,true)
+    self.world=call(GameLib.GetCurrentWorldId)
+    local target
+    if state==2 or (state==1 and self.index~=nil) then
+        target=G.destination(read(self.selected,"GetMapRegions"),goals,self.index,self.world,
+            read(GameLib.GetPlayerUnit(),"GetPosition"))
+    elseif state==nil or state==0 or state==5 then
+        local pickup=book.pickups[id]
+        if pickup and pickup.world==self.world then target=pickup end
+    end
+    self.range:Show(target~=nil,true)
+    if target then
+        if not self.target then self.navTimer:Start() end
+        self.target=target
+        self:Navigate()
+    else
+        self.target=nil
+        self.navTimer:Stop()
+        self:Point(nil)
+    end
+end
+
 function A:OnReady()
+    self.compass=Apollo.LoadForm(self.xml,"Compass",nil,self)
+    self.needle=self.compass:FindChild("Needle")
+    self.caption=self.compass:FindChild("Caption")
+    self.range=self.compass:FindChild("Range")
+    self.lines=pointer(self.needle)
+    self.navTimer=ApolloTimer.Create(0.1,true,"Navigate",self)
+    self:StopNavigation()
     self.wnd=Apollo.LoadForm(self.xml,"Guide",nil,self)
     self.ui={}
     for _,k in ipairs({"Steps","Routes","Level","Size","Chapter","Step","Fill","Action","Counts","Title","Objective","Hint",
@@ -98,6 +213,16 @@ function A:Layout(reset)
     x = math.max(0,math.min(x,(d.nWidth or 1920)-400))
     y = math.max(0,math.min(y,(d.nHeight or 1080)-h))
     self.wnd:SetAnchorOffsets(x,y,x+400,y+h)
+    if reset then
+        -- The compass is anchored to the top centre. Keep the entire
+        -- caption reachable after changing resolution or UI scale.
+        local half=math.floor((d.nWidth or 1920)/2)
+        local ax=math.max(-half,math.min(p.ax,half-420))
+        local ay=math.max(0,math.min(p.ay,(d.nHeight or 1080)-132))
+        self.compass:SetAnchorOffsets(ax,ay,ax+420,ay+132)
+    end
+    if not p.visible then self.moving=false end
+    self.compass:SetStyle("IgnoreMouse",not self.moving)
     self.ui.Size:SetText(p.small and "+" or "-")
     for _,key in ipairs({"Objective","Hint","Divider","Arrow","Routes","Steps","Explore","Skip","Undo"}) do
         self.wnd:FindChild(key):Show(not p.small,true)
@@ -108,9 +233,11 @@ function A:Layout(reset)
     end
     for i=1,6 do self.ui[i]:Show(expanded,true) end
     self.wnd:Show(p.visible,true)
+    if not p.visible then self:StopNavigation() end
 end
 function A:OnDirty() self.dirty=true end
 function A:OnWorld()
+    if self.compass then self:StopNavigation() end
     self.log,self.recent,self.live=nil,nil,{}
     self:OnDirty()
 end
@@ -200,6 +327,7 @@ function A:Refresh()
     for _,name in ipairs({"Routes","Explore","Prev","Next","Auto"}) do ui[name]:Enable(false) end
     ui.Steps:Enable(false)
     if not self:ReadLog() then
+        self:StopNavigation()
         self.player,self.log,self.items=nil,nil,nil
         if self.list then
             for i=1,6 do ui[i]:Enable(false) ui[i]:SetText("") end
@@ -243,6 +371,7 @@ function A:Refresh()
         end
     end
     if not s then
+        self:StopNavigation()
         read(ui.Steps,"SetTooltip","Browse chapter steps")
         ui.Action:SetText(r and "ROUTE END" or "ROUTES")
         ui.Title:SetText(r and "Choose your next chapter" or "Where to next?")
@@ -253,7 +382,8 @@ function A:Refresh()
     else
         local q=log[s.id] or {}
         local state=q.state
-        local o=state==1 and G.objective(read(q.quest,"GetVisibleObjectiveData"))
+        local goals=state==1 and read(q.quest,"GetVisibleObjectiveData")
+        local o=goals and G.objective(goals)
         local action,goal="PICK UP",s.giver and ("Start with "..s.giver..".") or ""
         if state==1 then
             action="OBJECTIVE"
@@ -283,6 +413,9 @@ function A:Refresh()
         ui.Hint:SetText(short(hint,104))
         read(ui.Steps,"SetTooltip",text(q.title or s.name).."\n"..text(goal).."\n"..text(hint).."\nBrowse chapter steps")
         self.selected,self.index=q.quest,o and o.index or nil
+        local caption=goal
+        if state~=1 and state~=2 then caption=(q.title or s.name).."  /  "..goal end
+        self:GuideStep(s.id,state,goals,progress..short(caption,83))
         ui.Arrow:Enable(state==1 or state==2)
         ui.Skip:Enable(not self.detour)
     end
@@ -410,7 +543,7 @@ function A:OnSize()
 end
 function A:OnClose()
     self.pref.visible=false
-    self.wnd:Show(false,true)
+    self:Layout()
 end
 function A:OnSlash(_,arg)
     local cmd=text(arg):lower()
@@ -418,7 +551,14 @@ function A:OnSlash(_,arg)
     self.pref.visible=true
     if cmd=="reset" then
         self.pref.x,self.pref.y,self.pref.small,self.list=36,194,false,nil
+        self.pref.ax,self.pref.ay,self.moving=-210,34,false
         self:Layout(true)
+    elseif cmd=="move" then
+        self.pref.arrow=true
+        self.moving=not self.moving
+    elseif cmd=="arrow" then
+        self.moving=false
+        self.pref.arrow=not self.pref.arrow
     elseif cmd=="auto" then self.pref.pin,self.pref.focus,self.detour,self.returnTo,self.list=nil,nil,nil,nil,nil
     elseif cmd=="routes" or cmd=="steps" or cmd=="explore" then return self:Panel(cmd)
     elseif cmd=="undo" then self:OnUndo() end
