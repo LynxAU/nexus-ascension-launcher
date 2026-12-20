@@ -65,6 +65,7 @@ local function make_vendor()
 	return v
 end
 
+Unit = {CodeEnumLevelDifferentialAttribute={Green=3, Yellow=6}}
 dofile("addons/NexusUIFixes/NexusUIFixes.lua")
 local M = NexusUIFixes_Module
 assert_true(registered ~= nil, "the addon registers itself")
@@ -134,6 +135,66 @@ do
 	assert_eq(tHandlers.ToggleAbilitiesWindow, nil, "late hook removed")
 	v:Open()
 	assert_eq(pcall(v.OnClose, v), true, "late-guarded close")
+end
+
+-- #1131. The accepted quest can precede the first appearance of its episode in
+-- the client list. Stock reuses the tree across opens and doesn't add the row
+-- when only the episode changes.
+do
+    local timer, visits, redraws = nil, 0, 0
+    ApolloTimer = {Create=function(delay, repeating, method, obj)
+        assert_true(not repeating and delay > 0 and not timer, "one deferred check per burst")
+        timer = {Stop=function() timer=nil end}
+        timer.tick = function() timer=nil; obj[method](obj) end
+        return timer
+    end}
+    local top, button = make_window(), {expanded=true}
+    function top:FindChild(k) assert_eq(k,"TopLevelBtn"); return button end
+    function button:IsChecked() return self.expanded end
+    local log = {wndMain=make_window(), arLeftTreeMap={C34=top}, tTreeQuestsById={[3889]=make_window()}}
+    tAddons.QuestLog=log
+    local quest = {active=true, visible=true}
+    function quest:GetId() return 3785 end
+    function quest:GetEpisode() return {IsWorldStory=function() return false end} end
+    function quest:GetCategory() return {GetId=function() return 34 end} end
+    function quest:IsInLog() return self.active end
+    function log:CheckLeftSideFilters(q) return q.visible end
+    function log:OnTopLevelBtnCheck(a,b)
+        assert_true(a==button and b==button and button.expanded)
+        visits=visits+1
+        if self.ready then self.tTreeQuestsById[3785]=make_window() end
+    end
+    function log:RedrawLeftTree() redraws=redraws+1; self.arLeftTreeMap.C34=top end
+    function log:ResizeTree() end
+    local function accept() fire("QuestStateChanged",quest,1) end
+    fire("QuestStateChanged",quest,3)
+    assert_eq(timer,nil,"no check on completion")
+    log:OnTopLevelBtnCheck(button,button)
+    assert_eq(log.tTreeQuestsById[3785],nil,"stock missed new episode")
+    accept(); accept()
+    log.ready=true
+    timer.tick()
+    assert_true(log.tTreeQuestsById[3785] and log.tTreeQuestsById[3889],"new and existing quests present")
+    assert_eq(visits,2)
+    accept(); timer.tick()
+    log.tTreeQuestsById[3785]:Destroy()
+    button.expanded=false
+    accept(); timer.tick()
+    button.expanded,quest.visible=true,false
+    accept(); timer.tick()
+    quest.visible,quest.active=true,false
+    accept(); timer.tick()
+    assert_eq(visits,2,"skip intact rows, collapsed groups, filtered and abandoned quests")
+    quest.active=true
+    accept(); fire("ChangeWorld")
+    assert_eq(timer,nil,"cancel before leaving world")
+    log.arLeftTreeMap.C34=nil
+    accept(); timer.tick()
+    assert_eq(redraws,1,"missing category restored")
+    assert_eq(visits,3,"invalidated row replaced")
+    tAddons.QuestLog=nil
+    accept()
+    assert_eq(timer,nil,"no stock log loaded")
 end
 
 -- #1032. Stock updates the sprite on its slow tick and rebuilds frames on option changes.
@@ -253,6 +314,115 @@ do
 	plates:OnUnitCreated(unit)
 	plates:OnUnitCreated(nil)
 	assert_eq(bar.writes, 2, "no writes for simple units, missing health or absent plates")
+end
+
+-- #1130. Build 16042 has shared objectives SW of Tremor Ridge (WL2 9324)
+-- and shared turn-ins at Emergency Station J-7 (WL2 12361).
+do
+	local modes = { Scaled=0, Panning=1, SuperPanning=2, World=3 }
+	ZoneMapWindow = { CodeEnumDisplayMode=modes }
+	Tooltip = { TooltipGenerateType_Default=1 }
+	Window = { TPT_OnCursor=7 }
+	GameLib = { GetZoneMap=function(world, zone, p)
+		if world == 51 and p then return { id=zone == 99 and 2 or 1 } end
+	end }
+	local wnd = { mode=modes.Scaled, scale=1, x=3507.407, z=-4459.2773 }
+	function wnd:GetDisplayMode() return self.mode end
+	function wnd:GetWidth() return 800 end
+	function wnd:GetHeight() return 500 end
+	function wnd:WindowPointToClientPoint(x,y) return {x=x-100, y=y-50} end
+	function wnd:GetWorldLocAtPoint(x,y)
+		if not self.offMap then return {x=self.x+(x-400)*self.scale, z=self.z+(y-250)*self.scale} end
+	end
+	function wnd:SetTooltipType(kind) self.kind=kind end
+	function wnd:SetTooltip(s) self.tip=s end
+	local function pin(x,z,zone) return { nWorldId=51, nWorldZoneId=zone or 26, tIndicator={x=x,z=z} } end
+	local function quest(title,active,...)
+		local regions={...}
+		return { IsActiveQuest=function() return active end, GetTitle=function() return title end,
+			GetConLevel=function() return title == "Station" and 7 or 9 end,
+			GetColoredDifficulty=function() return title == "Station" and 6 or 3 end,
+			GetMapRegions=function() return regions end }
+	end
+	local shared=pin(wnd.x,wnd.z)
+	local a=quest("A & <B>",true,shared,shared)
+	local b=quest("C",false,shared)
+	local quests={quest("Off map",true,pin(wnd.x,wnd.z,99)), a, quest("No indicator",true,{}), b}
+	local map={wndZoneMap=wnd,idCurrentZone=1,bQuestTrackerByDistance=true,tToggledIcons={bTracked=true}}
+	local reads=0
+	function map:AddQuestIndicators()
+		self.tEpisodes={{GetTrackedQuests=function(_,_,byDistance)
+			assert_true(byDistance)
+			reads=reads+1
+			return quests
+		end}}
+	end
+	function map:OnGenerateTooltip(_,control)
+		self.hovers=(self.hovers or 0)+1
+		if self.fog then return end
+		control:SetTooltipType(Window.TPT_OnCursor)
+		control:SetTooltip(self.details or "<P>Existing map details</P>")
+	end
+	local function hover(dx,dy)
+		map:OnGenerateTooltip(wnd,wnd,1,500+(dx or 0),300+(dy or 0))
+		return wnd.tip
+	end
+	map:AddQuestIndicators()
+	tAddons.ZoneMap=map
+	fire("CharacterCreated")
+	local hook=map.OnGenerateTooltip
+	fire("CharacterCreated")
+	assert_eq(map.OnGenerateTooltip,hook,"hook once across relogs")
+	local stock="<P>Existing map details</P>"
+	local tip=hover()
+	assert_true(tip:find("#2",1,true) and tip:find("#4",1,true),"use stock numbers, including off-map quests")
+	assert_true(tip:find("A &amp; &lt;B&gt;",1,true),"escape quest titles")
+	assert_true(not tip:find("Off map",1,true),"ignore other zones")
+	assert_eq(select(2,tip:gsub("#2","")),1,"deduplicate multiple objectives")
+	assert_eq(tip:sub(-#stock),stock,"preserve the stock tooltip")
+	assert_eq(map.hovers,1,"stock hover and highlights still run")
+	local before=reads
+	assert_eq(hover(22),stock,"outside pin width")
+	assert_eq(hover(0,21),stock,"outside pin height")
+	assert_eq(reads,before,"mouse motion does not rebuild the quest list")
+	map.fog=true
+	assert_true(hover():find("#4",1,true),"unexplored hex with no native tooltip")
+	assert_eq(select(2,wnd.tip:gsub("%(9%)","")),2,"both levels available through fog")
+	assert_eq(wnd.kind,Window.TPT_OnCursor)
+	assert_eq(hover(100),"","clear a group on leaving its hit area even over fog")
+	map.fog=false
+	map.tToggledIcons.bTracked=false
+	map:AddQuestIndicators()
+	assert_eq(hover(),stock,"active quest only, repeated regions are not a stack")
+	map.tToggledIcons.bTracked=true
+	wnd.x,wnd.z=3355.2998,-4885.797
+	quests={quest("Station",true,pin(wnd.x,wnd.z,1991)),quest("Nearby",true,pin(wnd.x+32,wnd.z,1991))}
+	map:AddQuestIndicators()
+	assert_true(hover():find("Nearby",1,true),"partially overlapping icons")
+	map.details=stock..'<P>Quests</P><P>-   <T Font="Medium">Nearby <T TextColor="green">(9)</T></T></P><P>Path info</P>'
+	local mixed=hover()
+	local gap=string.char(194,160)
+	assert_true(mixed:find('#1'..gap..'</T><T ',1,true),"added marker keeps one non-breaking gap")
+	assert_true(mixed:find('#2'..gap..'</T><T ',1,true),"stock marker keeps the same gap")
+	assert_true(mixed:find('Station <T Font="CRB_InterfaceMedium" TextColor="ffffd400">(7)</T>',1,true),
+		"added row uses its own level and difficulty")
+	assert_eq(select(2,mixed:gsub("%(9%)","")),1,"native level appears only once")
+	assert_eq(select(2,mixed:gsub("Nearby","")),1,"one row even when the hex already names the quest")
+	assert_true(mixed:find("#1",1,true)<mixed:find("#2",1,true),"keep marker order")
+	assert_true(mixed:find('TextColor="green">(9)',1,true) and mixed:find("Path info",1,true),"keep native level and other details")
+	map.details=nil
+	wnd.mode,wnd.scale=modes.SuperPanning,0.5
+	assert_eq(hover(),stock,"separated at higher zoom")
+	wnd.mode,wnd.scale=modes.Panning,1
+	assert_true(hover(32):find("Station",1,true),"hover either icon")
+	wnd.mode=modes.World
+	assert_eq(hover(),stock,"world view untouched")
+	wnd.mode,wnd.offMap=modes.Scaled,true
+	assert_eq(hover(),stock,"no world point")
+	wnd.offMap=false
+	quests={}
+	map:AddQuestIndicators()
+	assert_eq(hover(),stock,"untracked markers removed")
 end
 
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")

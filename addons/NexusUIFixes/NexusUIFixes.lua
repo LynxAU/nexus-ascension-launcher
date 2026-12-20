@@ -1,5 +1,5 @@
 -- NexusUIFixes: small guards around stock (Carbine) addons on the final client. Nothing here
--- replaces a stock addon or copies its code: each fix wraps one method of the running addon at load time.
+-- replaces a stock addon or copies its code: the guards wrap methods on the running addons.
 --
 -- AbilityVendor (the ability trainer window, e.g. 54658 M.A.C. in Settler's Reach; ticket #620). Its OnClose calls
 -- Event_CancelTraining() while the window is still up. While the client's interaction is the trainer (type 0x2A),
@@ -10,6 +10,10 @@
 -- already worked (the client ends the interaction before the event, so there is no nested call) and still does.
 
 require "Apollo"
+require "GameLib"
+require "Tooltip"
+require "Unit"
+require "Window"
 
 local NexusUIFixes = {}
 
@@ -114,9 +118,197 @@ function NexusUIFixes:HookNameplates()
     plates.bNexusHealthHook = true
 end
 
+-- #1130. Different tracked quests can have identical marker positions even
+-- when their objective hexes differ. Keep the real locations and the stock
+-- quest order, including quests without a marker on this map.
+-- Apollo drops whitespace-only text between adjacent <T> elements.
+local pinGap = string.char(194, 160) -- UTF-8 non-breaking space
+local pinLabel = '<T Font="CRB_InterfaceMedium" TextColor="UI_TextHoloTitle">#%d' .. pinGap .. '</T>'
+
+-- Match the map's difficulty palette even when a fogged hex supplies no row.
+local levelColors = {}
+for name, color in pairs({
+    Grey="ff9aaea3", Green="ff37ff00", Cyan="ff46ffff", Blue="ff3052fc", White="ffffffff",
+    Yellow="ffffd400", Orange="ffff6a00", Red="ffff0000", Magenta="fffb00ff",
+}) do
+    local key = Unit.CodeEnumLevelDifferentialAttribute[name]
+    if key then levelColors[key] = color end
+end
+
+local function QuestPins(map)
+    local pins, number = {}, 0
+    for _, episode in ipairs(map.tEpisodes or {}) do
+        for _, quest in ipairs(episode:GetTrackedQuests(0, map.bQuestTrackerByDistance)) do
+            if quest:IsActiveQuest() or map.tToggledIcons.bTracked then
+                number = number + 1
+                local level = quest:GetConLevel()
+                local color = levelColors[quest:GetColoredDifficulty()] or "ffffffff"
+                for _, region in pairs(quest:GetMapRegions() or {}) do
+                    local p = region.tIndicator
+                    if p and p.x and p.z and region.nWorldId and region.nWorldZoneId then
+                        local zone = GameLib.GetZoneMap(region.nWorldId, region.nWorldZoneId, p)
+                        if zone and zone.id then
+                            pins[zone.id] = pins[zone.id] or {}
+                            local group = pins[zone.id]
+                            group[#group+1] = {x=p.x, z=p.z, n=number, title=quest:GetTitle() or "",
+                                               level=level, color=color}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return pins
+end
+
+-- Convert the half-width and half-height of sprMap_QuestMarker (42 x 40)
+-- to world distances at the current zoom. Sample towards the map centre.
+local function StackedQuests(map, x, y)
+    local pins = map.tNexusPins and map.tNexusPins[map.idCurrentZone]
+    if not pins or #pins < 2 then return end
+    local wnd = map.wndZoneMap
+    local mode, modes = wnd:GetDisplayMode(), ZoneMapWindow.CodeEnumDisplayMode
+    if mode ~= modes.Scaled and mode ~= modes.Panning and mode ~= modes.SuperPanning then return end
+    local at = wnd:WindowPointToClientPoint(x, y)
+    local p = wnd:GetWorldLocAtPoint(at.x, at.y)
+    local corner = wnd:GetWorldLocAtPoint(at.x + (at.x < wnd:GetWidth()/2 and 21 or -21),
+                                         at.y + (at.y < wnd:GetHeight()/2 and 20 or -20))
+    if not p or not corner then return end
+    local dx, dz = math.abs(p.x-corner.x), math.abs(p.z-corner.z)
+    if dx == 0 or dz == 0 then return end
+    local nearest, best
+    for _, pin in ipairs(pins) do
+        local u, v = math.abs(pin.x-p.x)/dx, math.abs(pin.z-p.z)/dz
+        local d = u*u + v*v
+        if u <= 1 and v <= 1 and (not best or d < best) then nearest, best = pin, d end
+    end
+    if not nearest then return end
+    local rows, seen = {}, {}
+    for _, pin in ipairs(pins) do
+        if not seen[pin.n] and math.abs(pin.x-nearest.x) < 2*dx and math.abs(pin.z-nearest.z) < 2*dz then
+            seen[pin.n] = true
+            rows[#rows+1] = pin
+        end
+    end
+    if #rows > 1 then return rows end
+end
+
+-- A hex can already name some of the quests. Reuse their formatted rows
+-- (including difficulty), inserting the whole group at the first such row.
+-- With no matching native rows, put the numbered list above the map details.
+local function PinTooltip(group, details)
+    local rows, labels, index = {}, {}, {}
+    for i, pin in ipairs(group) do
+        local title = pin.title:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+        labels[i] = pinLabel:format(pin.n)
+        local level = pin.level and (' <T Font="CRB_InterfaceMedium" TextColor="%s">(%d)</T>'):format(pin.color, pin.level) or ""
+        rows[i] = '<P>' .. labels[i] .. '<T Font="CRB_InterfaceMedium" TextColor="ffffffff">' .. title .. level .. '</T></P>'
+        index[title] = i
+    end
+    local first
+    details = details:gsub("()(<P>.-</P>)", function(pos, row)
+        -- ZoneMap formats a quest as a bullet, title and a coloured (level).
+        local title = row:match(">([^<>]+) <T [^>]*>%(")
+        local i = index[title]
+        if not i or not row:find("^<P>%-") then return row end
+        first = first or pos
+        rows[i] = row:gsub("^<P>%-%s*", "<P>" .. labels[i])
+        return ""
+    end)
+    local at = first or 1
+    return details:sub(1, at-1) .. table.concat(rows) .. details:sub(at)
+end
+
+function NexusUIFixes:HookQuestPins()
+    local map = Apollo.GetAddon("ZoneMap")
+    if not map or map.bNexusPinHook or type(map.AddQuestIndicators) ~= "function"
+        or type(map.OnGenerateTooltip) ~= "function" then return end
+    local rebuild, tooltip = map.AddQuestIndicators, map.OnGenerateTooltip
+    map.AddQuestIndicators = function(self, ...)
+        rebuild(self, ...)
+        self.tNexusPins = self.wndZoneMap and QuestPins(self) or nil
+    end
+    -- The map may have drawn its indicators before CharacterCreated.
+    if map.wndZoneMap and map.tEpisodes then map.tNexusPins = QuestPins(map) end
+    map.OnGenerateTooltip = function(self, handler, control, kind, x, y)
+        if control ~= self.wndZoneMap or kind ~= Tooltip.TooltipGenerateType_Default then
+            return tooltip(self, handler, control, kind, x, y)
+        end
+        local group = StackedQuests(self, x, y)
+        if not group then
+            if self.bNexusShowingPins then
+                self.bNexusShowingPins = nil
+                control:SetTooltip("")
+            end
+            return tooltip(self, handler, control, kind, x, y)
+        end
+        -- Build 16042 uses the control only to write the tooltip. Keep the
+        -- stock highlights and details, even when GetRegionsAt returns nil
+        -- over unexplored terrain and the stock handler writes nothing.
+        local details, style = "", Window.TPT_OnCursor
+        tooltip(self, handler, {
+            SetTooltipType = function(_, t) style = t end,
+            SetTooltip = function(_, s) details = s or "" end,
+        }, kind, x, y)
+        control:SetTooltipType(style)
+        control:SetTooltip(PinTooltip(group, details))
+        self.bNexusShowingPins = true
+    end
+    map.bNexusPinHook = true
+end
+
 function NexusUIFixes:HookFrames()
     self:HookPlayerRing()
     self:HookNameplates()
+    self:HookQuestPins()
+end
+
+-- #1131. The stock log builds rows from the episode list on QuestStateChanged.
+-- A later EpisodeStateChanged only removes rows, and reopening the initialized
+-- log reuses its tree. Recheck new accepts once after the event burst.
+function NexusUIFixes:OnQuestStateChanged(quest, state)
+    if state ~= 1 or (type(quest) ~= "userdata" and type(quest) ~= "table") or not quest.GetId then return end
+    local log = Apollo.GetAddon("QuestLog")
+    if not log or not log.wndMain or not log.wndMain:IsValid() then return end
+    if not self.pendingLog then
+        self.pendingLog = {}
+        self.logTimer = ApolloTimer.Create(0.1, false, "CheckQuestRows", self)
+    end
+    self.pendingLog[quest:GetId()] = quest
+end
+
+function NexusUIFixes:ClearQuestRows()
+    if self.logTimer then self.logTimer:Stop() end
+    self.pendingLog, self.logTimer = nil, nil
+end
+
+function NexusUIFixes:CheckQuestRows()
+    local pending = self.pendingLog
+    self.pendingLog, self.logTimer = nil, nil
+    local log = Apollo.GetAddon("QuestLog")
+    if not pending or not log or not log.wndMain or not log.wndMain:IsValid()
+        or not log.tTreeQuestsById or not log.arLeftTreeMap or not log.CheckLeftSideFilters
+        or not log.OnTopLevelBtnCheck then return end
+
+    for id, quest in pairs(pending) do
+        local row = log.tTreeQuestsById[id]
+        if (not row or not row:IsValid()) and quest:IsInLog() and log:CheckLeftSideFilters(quest) then
+            local episode, category = quest:GetEpisode(), quest:GetCategory()
+            if episode and category then
+                local key = episode:IsWorldStory() and "CWorldStory" or "C"..category:GetId()
+                local top = log.arLeftTreeMap[key]
+                if (not top or not top:IsValid()) and log.RedrawLeftTree and log.ResizeTree then
+                    log:RedrawLeftTree()
+                    log:ResizeTree()
+                    top = log.arLeftTreeMap[key]
+                end
+                local button = top and top:IsValid() and top:FindChild("TopLevelBtn")
+                if button and button:IsChecked() then
+                    log:OnTopLevelBtnCheck(button, button)
+                end
+            end
+        end
+    end
 end
 
 -- Apply the ability trainer guard when its addon is available.
@@ -128,6 +320,9 @@ end
 function NexusUIFixes:OnLoad()
     self:HookFrames()
     Apollo.RegisterEventHandler("CharacterCreated", "HookFrames", self)
+
+    Apollo.RegisterEventHandler("QuestStateChanged", "OnQuestStateChanged", self)
+    Apollo.RegisterEventHandler("ChangeWorld", "ClearQuestRows", self)
 
     -- Stock addons load before this one, so the guard normally goes on here. If AbilityVendor was not up yet, the
     -- trainer window's open event (which AbilityVendor handles too) puts it on before the window can be closed.
