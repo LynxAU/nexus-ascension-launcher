@@ -2057,8 +2057,6 @@ do
 	placeChat([[hello {"allowed":true,"views":true,"postures":true}]])
 	assert_true(not A.wndPlaceScaleRow:IsShown(), "older realm hides Scale row")
 	assert_true(not A.wndPlaceTiltRow:IsShown(), "older realm hides Tilt row")
-	assert_eq(A.wndPlaceBottomSection._offsets[2], 352)
-	assert_eq(A.wndPlacement._offsets[4], 275)
 	placeChat([[select {"ok":true,"row":"s0000500","creature":500,"moving":"none","posture":0}]])
 	click(A.OnPlacePostureMenu)
 	assert_true(A.wndPlacePosturesTitle:IsShown())
@@ -2070,8 +2068,6 @@ do
 	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true}]])
 	assert_true(A.wndPlaceScaleRow:IsShown())
 	assert_true(A.wndPlaceTiltRow:IsShown())
-	assert_eq(A.wndPlaceBottomSection._offsets[2], 416)
-	assert_eq(A.wndPlacement._offsets[4], 307)
 	assert_true(not A.wndPlaceTiltControls:IsShown(), "tilt controls hidden with no target selected")
 	assert_true(A.wndPlaceTiltNotice:IsShown())
 
@@ -2290,14 +2286,10 @@ do
 	A:ResetPlacementSessionState()
 	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true}]])
 	assert_true(not A.wndPlaceDupRow:IsShown(), "no duplicate capability: Copy row hidden")
-	assert_eq(A.wndPlaceBottomSection._offsets[2], 416)
 
 	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true,"verify":false,"duplicate":true}]])
 	assert_true(A.bPlaceDuplicate)
 	assert_true(A.wndPlaceDupRow:IsShown())
-	assert_eq(A.wndPlaceDupRow._offsets[2], 414, "Copy row sits under Tilt")
-	assert_eq(A.wndPlaceBottomSection._offsets[2], 448)
-	assert_eq(A.wndPlacement._offsets[4], 323)
 	assert_true(not A.wndPlaceDupBtn._enabled, "nothing selected")
 	assert_true(not A.wndPlaceMultiplyBtn._enabled)
 
@@ -2431,18 +2423,13 @@ do
 	assert_eq(A.FormatPlacePatrolAddCommand("301"), nil)
 	assert_eq(A.FormatPlacePatrolAddCommand("abc"), nil)
 
-	-- Capability gating: older realm hides PlacePatrolRow; patrols:true shows it below PlaceBottomSection
+	-- Capability gating: older realm hides PlacePatrolRow; patrols:true makes it available in More
 	A:ResetPlacementSessionState()
 	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true}]])
 	assert_true(not A.wndPlacePatrolRow:IsShown(), "older realm hides PlacePatrolRow")
-	assert_eq(A.wndPlaceBottomSection._offsets[2], 416)
-	assert_eq(A.wndPlacement._offsets[4], 307)
 
 	placeChat([[hello {"allowed":true,"views":true,"postures":true,"script_spawns":true,"proposals":true,"queued":0,"scale":true,"tilt":true,"emotes":true,"patrols":true}]])
 	assert_true(A.wndPlacePatrolRow:IsShown(), "patrols=true shows PlacePatrolRow")
-	assert_eq(A.wndPlaceBottomSection._offsets[2], 416, "PlaceBottomSection offset stays invariant")
-	assert_eq(A.wndPlacePatrolRow._offsets[2], 606)
-	assert_eq(A.wndPlacement._offsets[4], 323)
 	assert_eq(A.wndPlacePatrolSummary:GetText(), "Patrol: none")
 
 	-- Existing NPC patrol workflow: Open -> Add WP + Dwell validation -> Mode -> Dwell cycle -> Undo -> Clear -> Submit
@@ -2536,32 +2523,26 @@ do
 	assert_true(A.wndPlaceDupRow:IsShown(), "Copy/Dup row shown")
 	assert_true(A.wndPlacePatrolRow:IsShown(), "Patrol row shown")
 
-	local scaleT, scaleB = A.wndPlaceScaleRow._offsets[2], A.wndPlaceScaleRow._offsets[4]
-	local tiltT, tiltB = A.wndPlaceTiltRow._offsets[2], A.wndPlaceTiltRow._offsets[4]
-	local dupT, dupB = A.wndPlaceDupRow._offsets[2], A.wndPlaceDupRow._offsets[4]
-	local botT, botB = A.wndPlaceBottomSection._offsets[2], A.wndPlaceBottomSection._offsets[4]
-	local patT, patB = A.wndPlacePatrolRow._offsets[2], A.wndPlacePatrolRow._offsets[4]
-	local winH = A.wndPlacement._offsets[4] - A.wndPlacement._offsets[2]
-
-	assert_eq(scaleT, 350)
-	assert_eq(scaleB, 378)
-	assert_eq(tiltT, 382)
-	assert_eq(tiltB, 410)
-	assert_eq(dupT, 414)
-	assert_eq(dupB, 442)
-	assert_eq(botT, 448)
-	assert_eq(botB, 638)
-	assert_eq(patT, 638)
-	assert_eq(patB, 666)
-	assert_eq(winH, 678)
-
-	-- Strict non-overlap and zero clipping inside PlacementForm
-	assert_true(344 < scaleT, "Scale row below Turn row (344)")
-	assert_true(scaleB < tiltT, "Scale row does not overlap Tilt row")
-	assert_true(tiltB < dupT, "Tilt row does not overlap Copy/Dup row")
-	assert_true(dupB < botT, "Copy/Dup row does not overlap BottomSection")
-	assert_true(botB <= patT, "BottomSection does not overlap Patrol row")
-	assert_true(patB < winH, "Patrol row fits inside PlacementForm without clipping")
+	-- The task panels share one fixed footprint. Only the active page can receive clicks.
+	local function bounds(name)
+		local tag = find_control_tag(name)
+		return tonumber(tag:match('TAnchorOffset="(%-?%d+)"')), tonumber(tag:match('BAnchorOffset="(%-?%d+)"'))
+	end
+	local function inside(name, top, bottom)
+		local y, b = bounds(name)
+		assert_true(y >= top and b <= bottom and y < b, name .. " fits inside its panel")
+	end
+	local height = tonumber(place_form_tag:match('BAnchorOffset="(%-?%d+)"')) - tonumber(place_form_tag:match('TAnchorOffset="(%-?%d+)"'))
+	assert_eq(height, 654, "fixed placement height fits 720p at default scale")
+	inside("PlaceBottomSection", 0, height)
+	inside("PlaceScaleRow", 215, 502)
+	inside("PlaceTiltRow", 350, 502)
+	inside("PlaceDupRow", 333, 449)
+	inside("PlacePatrolRow", 450, 502)
+	inside("PlaceNoteInput", 502, 545)
+	inside("PlaceStatusText", 545, 595)
+	inside("PlaceStageBtn", 596, height)
+	inside("PlaceSubmitBtn", 596, height)
 
 	-- Selecting an object enables both Copy/Dup controls and Patrol Route button together
 	placeChat([[select {"ok":true,"row":"s0000802","row_id":802,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
@@ -3156,6 +3137,135 @@ do
 	ChatSystemLib.PostOnChannel = orig_post_channel
 	Apollo.RegisterSlashCommand = orig_reg_slash_loc
 	_G.Print = orig_print
+end
+
+-- Studio navigation, preview recovery and non-destructive report handoff.
+do
+	local function w(name) return A.wndPlacement:FindChild(name) end
+	local function click(name)
+		fake_time = fake_time + 0.2
+		A:OnStudioAction(w(name))
+	end
+	local function page(active)
+		for _,name in ipairs({"Move","Rotate","Scale","More","Align","Choose","Recover","Details","Reset","Review","Proposals"}) do
+			assert_eq(w("Page"..name):IsShown(),name == active,"while on "..active.." check "..name)
+		end
+	end
+	local function last() return sent_commands[#sent_commands] end
+	for fn in xml_src:gmatch('<Event[^>]+Function="([^"]+)"') do
+		assert_true(type(A[fn]) == "function", fn .. " is wired")
+	end
+	A:ResetPlacementSessionState()
+	sent_commands = {}
+	w("CreatureId"):SetText("56803")
+	click("Spawn")
+	assert_eq(#sent_commands,0)
+	A:HandlePlacePayload("hello",{allowed=true})
+	A:OpenPlacementWindow()
+	page("Choose")
+	assert_true(not w("SpawnTools"):IsShown())
+	click("Spawn")
+	assert_eq(#sent_commands,0)
+	A:HandlePlacePayload("hello",{allowed=true,scale=true,tilt=true,proposals=true,views=true})
+	assert_true(w("SpawnTools"):IsShown())
+	for _,value in ipairs({"","0","-5","1.2","56803 /s !place reset","2147483648","4294967295","4294967296"}) do
+		w("CreatureId"):SetText(value)
+		click("Spawn")
+		assert_eq(#sent_commands,0)
+	end
+	w("CreatureId"):SetText(" 56803 ")
+	click("Spawn")
+	assert_eq(last(),"/s !place new 56803")
+	page("Choose")
+	A:HandlePlacePayload("new",{ok=true,unit=13,creature=56803,name="Eldan Force Field",x=1,y=2,z=3,yaw=0,scale=0.6})
+	page("Move")
+	assert_eq(w("ObjectName"):GetText(),"Eldan Force Field")
+	assert_true(not w("Undo")._enabled)
+	click("ModeRotate")
+	page("Rotate")
+	click("Face")
+	page("Align")
+	click("Back")
+	page("Rotate")
+	click("ModeScale")
+	page("Scale")
+	assert_true(w("ScaleCursor")._offsets[1] < 212, "0.6x appears below the 1x center mark")
+	click("ModeMore")
+	page("More")
+	assert_true(A.wndPlaceNote:IsShown())
+	assert_true(not w("Help"):IsShown() and not w("Reset"):IsShown() and not w("Undo"):IsShown(), "note field has its own row")
+	click("Details")
+	page("Details")
+	click("ModeMove")
+	local snapshot = A.ReadLocationSnapshot
+	A.ReadLocationSnapshot = function() return {player={x=1,y=6,z=6}} end
+	click("Help")
+	page("Recover")
+	assert_true(w("Distance"):GetText():find("5.0 m away",1,true) ~= nil)
+	A.ReadLocationSnapshot = function() return {} end
+	click("CheckDistance")
+	assert_eq(w("Distance"):GetText(),"Distance unavailable")
+	A.ReadLocationSnapshot = snapshot
+	click("Return")
+	assert_eq(last(),"/s !place to_me")
+	click("Forward")
+	assert_eq(last(),"/s !place nudge 2 0 0")
+	click("Ground")
+	assert_eq(last(),"/s !place ground")
+	click("Raise")
+	assert_eq(last(),"/s !place nudge 0 0 1")
+	click("Normal")
+	assert_eq(last(),"/s !place scale 1")
+	A:HandlePlacePayload("state",{ok=true,x=9,y=8,z=7,yaw=1,scale=1})
+	page("Recover")
+	click("Back")
+	assert_true(w("Undo")._enabled)
+	click("Undo")
+	assert_eq(last(),"/s !place set 1.000 2.000 3.000 0.0000")
+	click("GoProposals")
+	page("Proposals")
+	click("GoPlacement")
+	page("Move")
+	local count = #sent_commands
+	click("Reset")
+	page("Reset")
+	click("Keep")
+	page("Move")
+	click("Review")
+	page("Review")
+	assert_eq(#sent_commands,count,"navigation must not send a proposal or reset")
+	assert_true(A.wndPlaceSubmitBtn:IsShown() and A.wndPlaceStageBtn:IsShown())
+	click("Back")
+	assert_true(not A.wndPlaceSubmitBtn:IsShown() and not A.wndPlaceStageBtn:IsShown())
+	A.wndDescription:SetText(string.rep("x",8000))
+	click("Help")
+	click("Evidence")
+	assert_eq(A.wndDescription:GetText(),string.rep("x",8000))
+	A.wndDescription:SetText("Existing notes")
+	click("Evidence")
+	assert_true(A.wndMain:IsShown())
+	assert_true(A.wndDescription:GetText():find("Existing notes",1,true) == 1)
+	assert_true(A.wndDescription:GetText():find("Eldan Force Field (#56803)",1,true) ~= nil)
+	for i=count+1,#sent_commands do assert_eq(sent_commands[i],"/s !bugi hello","only handshake allowed for draft") end
+	A:OnPlacementModeBtn()
+	page("Move")
+	A:HandlePlacePayload("select",{ok=true,row="s0000009",name="Another object",x=10,y=20,z=30,yaw=0})
+	assert_true(not w("Undo")._enabled)
+	click("QuickStage")
+	assert_true(last():find("^/s !place stage ") ~= nil)
+	A:HandlePlacePayload("select",{ok=true,row="s0000009",editing_staged=true,name="Staged crate",x=10,y=20,z=30,yaw=0})
+	local pending = #sent_commands
+	click("Choose")
+	click("Spawn")
+	assert_eq(#sent_commands,pending,"cannot replace an in-progress staged edit")
+	click("GoReport")
+	assert_true(A:IsEditingStaged() and A.wndPlacement:IsShown(), "report handoff preserves staged editing")
+	assert_true(last() ~= "/s !place batch cancel")
+	A:OnPlacementModeBtn()
+	page("Move")
+	A:HandlePlacePayload("hello",{allowed=false})
+	assert_true(not A.wndPlacement:IsShown())
+	assert_true(not A.wndMain:FindChild("DeskProposals"):IsShown())
 end
 
 GameLib.GetGameTime = orig_get_game_time

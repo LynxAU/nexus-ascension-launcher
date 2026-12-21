@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.1","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.2","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.1"
+local kAddonVersion  = "0.9.2"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -1583,7 +1583,10 @@ function NexusBugReport:RefreshCoords(tSnapOverride)
 	local strReadout = FormatLocationReadout(tSnap)
 	if strReadout ~= self.strLastCoordsReadout then
 		self.strLastCoordsReadout = strReadout
-		if self.wndCoordsReadout then self.wndCoordsReadout:SetText(strReadout) end
+		if self.wndCoordsReadout then
+			self.wndCoordsReadout:SetText(strReadout)
+			self.wndCoordsReadout:SetTooltip(strReadout .. "\nClick and press Ctrl+C to copy.")
+		end
 		if self.wndReplyCoordsReadout then self.wndReplyCoordsReadout:SetText(strReadout) end
 	end
 
@@ -2127,6 +2130,8 @@ function NexusBugReport:SwitchTab(strTab)
 	self.strActiveTab = strTab
 	self:OnCloseReportTools()
 	local bTickets = (strTab == "tickets")
+	self.wndMain:FindChild("DeskActive0"):Show(not bTickets)
+	self.wndMain:FindChild("DeskActive1"):Show(bTickets)
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
 	if self.wndQuestList then self.wndQuestList:Show(false) end
@@ -3109,6 +3114,7 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlacement = self.xmlDoc and Apollo.LoadForm(self.xmlDoc, "PlacementForm", nil, self) or nil
 	if not self.wndPlacement then return end
 	self.wndPlacement:Show(false, true)
+	self.tStudioControls = {}
 
 	self.wndPlaceRowText = self.wndPlacement:FindChild("PlaceRowText")
 	self.wndPlaceWorldText = self.wndPlacement:FindChild("PlaceWorldText")
@@ -3203,6 +3209,8 @@ function NexusBugReport:PrintPlaceNotice(strMsg)
 end
 
 function NexusBugReport:ResetPlacementSessionState()
+	self.strStudioPage, self.strStudioMode = "Choose", "Move"
+	if self.wndPlacement then self.wndPlacement:FindChild("CreatureId"):SetText("") end
 	self:StopPlaceDrag()
 	self.fPlaceDragLastSent = nil
 	self.bPlacementAllowed = false
@@ -3254,6 +3262,21 @@ function NexusBugReport:UpdatePlacementGateUI()
 	local bAllowed = (self.bPlacementAllowed == true)
 	if self.wndPlacementBtn then
 		self.wndPlacementBtn:Show(bAllowed)
+		local proposals = self:HasStudioProposals()
+		self.wndMain:FindChild("DeskProposals"):Show(proposals)
+		-- Distribute only the tabs this account can use.
+		local count = (proposals and 4) or (bAllowed and 3) or 2
+		local width = math.floor(555 / count)
+		local tabs = { self.wndTabTickets, self.wndTabNew, self.wndMain:FindChild("DeskProposals"), self.wndPlacementBtn }
+		for i, tab in ipairs(tabs) do
+			if i <= 2 or (i == 3 and proposals) or (i == 4 and bAllowed) then
+				local left = 600 - math.min(i, count) * width
+				tab:SetAnchorOffsets(left, 50, left + width - 5, 91)
+				if i <= 2 then
+					self.wndMain:FindChild("DeskActive" .. (2-i)):SetAnchorOffsets(left, 91, left + width - 5, 94)
+				end
+			end
+		end
 	end
 	if not bAllowed and self.wndPlacement then
 		self:ClosePlaceMine()
@@ -3334,6 +3357,10 @@ end
 function NexusBugReport:ShowPlacementStatus(strText, strTone)
 	if not self.wndPlaceStatusText then return end
 	self.wndPlaceStatusText:SetText(strText or "")
+	self.wndPlaceStatusText:SetTooltip(strText or "")
+	if self.tPlaceDrag and self.wndPlaceDrag then
+		self.wndPlaceDrag:FindChild("DragFeedback"):SetText(self.wndPlaceCoordsText:GetText() .. "\n" .. (strText or ""))
+	end
 	local strColor = ktPlaceStatusColors[strTone] or ktPlaceStatusColors.info
 	self.wndPlaceStatusText:SetTextColor(ApolloColor.new(strColor))
 end
@@ -3386,47 +3413,257 @@ function NexusBugReport:RefreshPlacementSource(tTarget)
 	wnd:Show(true)
 end
 
+-- Placement Studio uses mutually exclusive task pages. The existing controls
+-- inside each page still own their capability checks and server commands.
+function NexusBugReport:HasStudioProposals()
+	return self.bPlacementAllowed == true and (self.bPlaceProposals or self.bPlaceViews or self.bPlaceScriptSpawns) == true
+end
+
+function NexusBugReport:CanPreviewNewObject()
+	-- Matches the realms that understand the "new" response.
+	return self.bPlacementAllowed == true and (self.bPlacePostures or self.bPlaceScale or self.bPlaceTilt or self.bPlaceEmotes) == true
+end
+
 function NexusBugReport:RefreshPlacementLayout()
 	if not self.wndPlacement then return end
-	local nY = 350
-	if self.wndPlaceScaleRow then
-		if self.bPlaceScale == true then
-			self.wndPlaceScaleRow:Show(true)
-			self.wndPlaceScaleRow:SetAnchorOffsets(12, nY, -12, nY + 28)
-			nY = nY + 32
-		else
-			self.wndPlaceScaleRow:Show(false)
+	self.wndPlaceScaleRow:Show(self.bPlaceScale == true)
+	self.wndPlaceTiltRow:Show(self.bPlaceTilt == true)
+	self.wndPlaceDupRow:Show(self.bPlaceDuplicate == true)
+	self.wndPlacePatrolRow:Show(self.bPlacePatrols == true)
+end
+
+function NexusBugReport:StudioDistance(t)
+	local snap = self:ReadLocationSnapshot()
+	local p = snap.player
+	if not p or not t or not t.x or not t.y or not t.z then return "Distance unavailable" end
+	if snap.world_id and t.world and t.world ~= tonumber(snap.world_id) then
+		return "Different world. Select a nearby object."
+	end
+	local dy = t.y - p.y
+	local dist = math.sqrt((t.x - p.x)^2 + dy^2 + (t.z - p.z)^2)
+	return string.format("Last check    %.1f m away    /    %+.1f m vertically", dist, dy)
+end
+
+function NexusBugReport:RefreshStudioPage(bCanSubmit)
+	local wnd = self.wndPlacement
+	-- The static controls survive for the lifetime of this form. Avoid
+	-- repeatedly walking its hierarchy during precision drag updates.
+	local controls = self.tStudioControls
+	local function child(n)
+		if not controls[n] then controls[n] = wnd:FindChild(n) end
+		return controls[n]
+	end
+	local t = self.tPlaceTarget
+	local mode = self.strStudioMode or "Move"
+	local page = self.strStudioPage or (t and mode or "Choose")
+	local proposals = self:HasStudioProposals()
+	if mode == "Scale" and not self.bPlaceScale then mode = "Move" end
+	if (page == "Scale" and not self.bPlaceScale) or (page == "Proposals" and not proposals) then
+		page = t and mode or "Choose"
+	end
+	if not t and page ~= "Proposals" then page = "Choose" end
+	if page == "Choose" and self:IsEditingStaged() then page = mode end
+	self.strStudioMode, self.strStudioPage = mode, page
+	local editing = page == "Move" or page == "Rotate" or page == "Scale" or page == "More"
+	local review = page == "Review"
+	local queue = page == "Proposals"
+	local busy = self.bPlaceSubmitPending or self.tPlaceDrag ~= nil
+	local canMove = self:CanMovePlacementTarget() and not busy
+	local canChoose = not self:IsEditingStaged() and not busy
+	for _, name in ipairs({"Move","Rotate","Scale","More","Align","Choose","Details","Recover","Review","Proposals","Reset"}) do
+		child("Page" .. name):Show(page == name)
+	end
+	for _, name in ipairs({"Move","Rotate","Scale","More"}) do
+		local tab = child("Mode" .. name)
+		tab:Show(not queue and page ~= "Choose")
+		tab:Enable(t ~= nil and (name ~= "Scale" or self.bPlaceScale == true))
+		child("Line" .. name):Show(page == name)
+	end
+	for i, step in ipairs({0.1, 0.5, 2}) do
+		child("StepMark" .. (i - 1)):Show(math.abs((self.nPlaceStep or 0.5) - step) < 1e-6)
+	end
+	child("ActivePlacement"):Show(not queue)
+	child("ActiveProposals"):Show(queue)
+	child("GoProposals"):Show(proposals)
+	child("QueueHelp"):Show(self.bPlaceProposals or self.bPlaceScriptSpawns)
+	child("MineHelp"):Show(self.bPlaceProposals == true)
+	child("SuggestHelp"):Show(self.bPlaceViews == true)
+	child("ViewsHelp"):Show(self.bPlaceViews == true)
+	local visible = t and (t.swap or t)
+	local name = visible and visible.name or "Choose an object"
+	local kind = not t and "GET STARTED" or not self:CanEditPlacementTarget() and "READ ONLY"
+		or self:IsEditingStaged() and "STAGED EDIT" or t.add and "NEW PREVIEW" or "PRIVATE PREVIEW"
+	child("ObjectKind"):SetText(queue and "PROPOSALS" or kind)
+	child("ObjectName"):SetText(queue and "Edits and previews" or (not t and "Placement Studio" or name))
+	child("ObjectName"):SetTooltip(queue and "Staged edits, submissions and active previews" or name)
+	local meta = t and ("#" .. tostring(visible.creature or "?")) or "Select a target or search nearby."
+	if t and t.scale then meta = meta .. string.format("     /     %.2fx", t.scale) end
+	if t and t.yaw then meta = meta .. string.format("     /     %.0f°", RadToDeg(t.yaw)) end
+	child("ObjectMeta"):SetText(queue and (t and name or "No object selected") or meta)
+	child("Choose"):Show(page ~= "Choose")
+	child("Details"):Show(t ~= nil)
+	child("Choose"):Enable(canChoose)
+	child("Details"):Enable(t ~= nil)
+	child("SpawnTools"):Show(self:CanPreviewNewObject())
+	child("StartPatrol"):Show(self.bPlacePatrols == true)
+	child("StartPatrol"):Enable(not self:IsEditingStaged() and not busy)
+	self.wndPlaceCreatureText:SetTooltip(self.wndPlaceCreatureText:GetText())
+	self.wndPlaceDeltaText:SetTooltip(self.wndPlaceDeltaText:GetText())
+	child("Spawn"):Enable(canChoose)
+	self.wndPlaceSelectBtn:Enable(canChoose)
+	self.wndPlaceNearbyBtn:Enable(canChoose)
+	child("Align"):Enable(canMove)
+	child("Face"):Enable(canMove)
+	child("Help"):Show(editing and page ~= "More")
+	child("Undo"):Show(editing and page ~= "More")
+	child("Undo"):Enable(canMove and t.studioUndo ~= nil)
+	child("Reset"):Show(editing and page ~= "More")
+	child("Reset"):Enable(self:CanEditPlacementTarget() and not busy)
+	child("PlaceNoteLabel"):Show(review or page == "More")
+	self.wndPlaceNote:Show(review or page == "More")
+	child("Back"):Show(not editing and (t ~= nil or queue))
+	child("ToQueue"):Show(editing and proposals)
+	child("QuickStage"):Show(editing and self.bPlaceProposals == true and not self.bPlaceFlagDup)
+	child("QuickStage"):SetText(self:IsEditingStaged() and "Update" or "Stage")
+	child("QuickStage"):Enable(bCanSubmit == true)
+	child("Review"):Show(editing)
+	child("Review"):Enable(bCanSubmit == true)
+	child("GoldRail"):Show(editing or review)
+	self.wndPlaceSubmitBtn:Show(review)
+	self.wndPlaceStageBtn:Show(review and self.bPlaceProposals == true)
+	if page == "Choose" then
+		child("IntroHelp"):SetText(t and "Changing objects replaces this preview. Save your edit first."
+			or "Only you can see your preview.")
+		child("IntroFooter"):SetText(t and "" or "Select an object to unlock the controls. You can check your changes before submitting.")
+	elseif page == "More" then
+		child("MoreTip"):Show(t.add == true)
+		child("MoreTip"):SetText(self.bPlaceDuplicate and self.bPlaceProposals and "Use Stage & Dup to keep this edit and start a copy."
+			or "Use Review edit to check this new placement.")
+	elseif page == "Scale" then
+		-- Equal visual space on either side of normal size (0.1x to 10x).
+		local scale = ClampPlaceScale(t.scale)
+		local x = 216 + math.floor(203 * math.log(scale) / math.log(10) + 0.5)
+		child("ScaleCursor"):SetAnchorOffsets(x-4, 79, x+4, 92)
+	elseif page == "Recover" then
+		child("Distance"):SetText(self:StudioDistance(t))
+		for _, name in ipairs({"Return","Forward","Raise","Ground"}) do child(name):Enable(canMove) end
+		child("Normal"):Enable(self:CanScalePlacementTarget() and not busy)
+	elseif review then
+		local body = string.format("%s   /   #%s\nX %.2f     Y %.2f     Z %.2f\nMoved %.2f m     /     Turned %+.1f°",
+			name, tostring(visible.creature or "?"), t.x, t.y, t.z, t.dist or 0, t.dyaw_deg or 0)
+		if t.scale then body = body .. string.format("     /     %.2fx", t.scale) end
+		if t.supports_3d then body = body .. string.format("\nPitch %+.1f°    /    Roll %+.1f°", t.pitch_deg or 0, t.roll_deg or 0) end
+		if HasPlaceEmoteChange(t) then body = body .. "\nEmote   " .. FormatPlaceEmote(t.emote or 0)
+		elseif HasPlacePostureChange(t) then body = body .. "\nPosture   " .. (ktPlacePostureLabels[t.posture] or tostring(t.posture)) end
+		child("ReviewBody"):SetText(body)
+		child("ReviewBody"):SetTooltip(body)
+		child("ReviewTip"):SetText(self:IsEditingStaged() and "Update the staged version or cancel to leave it unchanged."
+			or self.bPlaceFlagDup and "You are reporting this object as a duplicate."
+			or self.bPlaceProposals and "Stage to include this edit in a batch, or submit it now for review."
+			or "Submit this edit for review.")
+	elseif page == "Reset" then
+		local discard = t.add and not self:IsEditingStaged()
+		self.wndPlaceResetBtn:SetTooltip(discard and "Remove this new preview." or "Reset the preview.")
+		child("ResetInfo"):SetText(discard and "This removes the new preview. You will need to create it again."
+			or self:IsEditingStaged() and "Restore the last staged version." or "Restore the original placement and clear preview changes.")
+		self.wndPlaceResetBtn:SetText(discard and "Discard preview" or "Restore preview")
+	end
+end
+
+function NexusBugReport:StudioReport(tab)
+	-- Closing the placement form would cancel a staged edit.
+	if not self:IsEditingStaged() then self.wndPlacement:Show(false) end
+	self:OpenWindow(tab)
+	self.wndMain:ToFront()
+end
+
+function NexusBugReport:DraftPreviewReport()
+	local t = self.tPlaceTarget
+	if not t then return end
+	local obj = t.swap or t
+	local body = self.wndDescription:GetText() or ""
+	local details = string.format("Preview not visible: %s (#%s)\n%s\nX %.3f  Y %.3f  Z %.3f",
+		obj.name or "Unknown", tostring(obj.creature or "?"), FormatPlaceWorldZone(t.world,t.zone), t.x,t.y,t.z)
+	if t.scale then details = details .. string.format("  Scale %.2fx",t.scale) end
+	if not body:find(details,1,true) then
+		body = body .. (body ~= "" and "\n\n" or "") .. details
+	end
+	if Utf8Len(body) > kMaxChars then
+		self:ShowPlacementStatus("Your report is full. Shorten it before adding preview details.", "warn")
+		return
+	end
+	self.wndDescription:SetText(body)
+	self:StudioReport("new")
+	self:ShowStatus("Preview details added. Check the target and add what you tried.", true)
+end
+
+function NexusBugReport:OnStudioAction(button)
+	if not self.bPlacementAllowed or not self.wndPlacement or self.tPlaceDrag then return end
+	local action = button:GetName()
+	local t = self.tPlaceTarget
+	local page = self.strStudioMode or "Move"
+	if action == "GoReport" or action == "GoTickets" then
+		self:ClosePlaceNearby()
+		self:ClosePlaceSimilar()
+		self:ClosePlacePostures()
+		self:ClosePlaceSuggestions()
+		self:ClosePlaceMine()
+		self:ClosePlacePatrol()
+		return self:StudioReport(action == "GoReport" and "new" or "tickets")
+	end
+	if action == "DeskProposals" or action == "GoProposals" or action == "ToQueue" then
+		if not self:HasStudioProposals() then return end
+		page = "Proposals"
+	elseif action == "Choose" then
+		if self:IsEditingStaged() or self.bPlaceSubmitPending then return end
+		page = "Choose"
+	elseif action == "Spawn" then
+		if not self:CanPreviewNewObject() or self:IsEditingStaged() or self.bPlaceSubmitPending then return end
+		local value = TrimText(self.wndPlacement:FindChild("CreatureId"):GetText() or "")
+		local id = value:match("^%d+$") and tonumber(value)
+		if not id or id < 1 or id > 2147483647 then
+			self:ShowPlacementStatus("Enter a creature ID from 1 to 2147483647.", "warn")
+		elseif self:SendPlaceCommand(string.format("/s !place new %.0f",id)) then
+			self:ShowPlacementStatus("Requesting a private preview...", "info")
 		end
-	end
-	if self.wndPlaceTiltRow then
-		if self.bPlaceTilt == true then
-			self.wndPlaceTiltRow:Show(true)
-			self.wndPlaceTiltRow:SetAnchorOffsets(12, nY, -12, nY + 28)
-			nY = nY + 32
-		else
-			self.wndPlaceTiltRow:Show(false)
-		end
-	end
-	nY = self:LayoutPlaceDupRow(nY)
-	local nBottomTop = nY + 2
-	if self.wndPlaceBottomSection then
-		self.wndPlaceBottomSection:SetAnchorOffsets(0, nBottomTop, 0, nBottomTop + 190)
-	end
-	local nExtra = nBottomTop - 352
-	if self.wndPlacePatrolRow then
-		if self.bPlacePatrols == true then
-			self.wndPlacePatrolRow:Show(true)
-			self.wndPlacePatrolRow:SetAnchorOffsets(12, nBottomTop + 190, -12, nBottomTop + 218)
-			nExtra = nExtra + 32
-		else
-			self.wndPlacePatrolRow:Show(false)
-		end
-	end
-	if self.wndPlacement.GetAnchorOffsets then
-		local l, t, r, _ = self.wndPlacement:GetAnchorOffsets()
-		self.wndPlacement:SetAnchorOffsets(l, t, r, t + 550 + nExtra)
+		return
+	elseif action == "ModeMove" or action == "ModeRotate" or action == "ModeScale" or action == "ModeMore" then
+		page = action:sub(5)
+		if page == "Scale" and not self.bPlaceScale then return end
+		self.strStudioMode = page
+	elseif action == "Help" or action == "CheckDistance" then page = "Recover"
+	elseif action == "Align" or action == "Face" then page = "Align"
+	elseif action == "Details" or action == "Reset" or action == "Review" then page = action
+	elseif action == "QuickStage" then
+		if self.bPlaceFlagDup then page = "Review"
+		else return self:OnPlaceSubmit(self.wndPlaceStageBtn) end
+	elseif action == "Evidence" then return self:DraftPreviewReport()
+	elseif action == "Normal" then
+		if self:CanScalePlacementTarget() and not self.bPlaceSubmitPending then self:SendPlaceCommand("/s !place scale 1") end
+		return
+	elseif action == "Undo" or action == "Return" or action == "Ground" or action == "Raise" or action == "Forward" then
+		if not self:CanMovePlacementTarget() or self.bPlaceSubmitPending then return end
+		if action == "Undo" then
+			local p = t.studioUndo
+			if p then self:SendPlaceCommand(string.format("/s !place set %.3f %.3f %.3f %.4f",p.x,p.y,p.z,p.yaw)) end
+		elseif action == "Return" then self:OnPlaceAlign(self.wndPlacement:FindChild("AlignToMeBtn"))
+		elseif action == "Ground" then self:OnPlaceAlign(self.wndPlacement:FindChild("AlignGroundBtn"))
+		elseif action == "Raise" then self:SendPlaceCommand(FormatPlaceNudgeCommand(0,0,1))
+		else self:SendPlaceCommand(FormatPlaceNudgeCommand(2,0,0)) end
+		return
+	elseif action ~= "GoPlacement" and action ~= "Keep" and action ~= "Back" then return end
+	self:ClosePlaceNearby()
+	self:ClosePlaceSimilar()
+	self:ClosePlacePostures()
+	self:ClosePlaceSuggestions()
+	self:ClosePlaceMine()
+	self:ClosePlacePatrol()
+	self.strStudioPage = page
+	if action == "DeskProposals" then
+		self:CloseWindow()
+		self:OpenPlacementWindow()
 	else
-		self.wndPlacement:SetAnchorOffsets(-460, -(275 + nExtra / 2), -20, 275 + nExtra / 2)
+		self:RefreshPlacementControls()
 	end
 end
 
@@ -3597,8 +3834,6 @@ function NexusBugReport:RefreshPlacementControls()
 
 	self.wndPlaceResetBtn:Enable(bCanEdit)
 	self.wndPlaceResetBtn:SetTooltip(bEditingStaged and "Restore the last staged pose." or "Reset the preview.")
-	self.wndPlaceSelectBtn:Enable(not bEditingStaged)
-	self.wndPlaceNearbyBtn:Enable(not bEditingStaged)
 	self.wndPlaceSimilarBtn:Enable(self:CanComparePlacementTarget())
 	self.wndPlaceOriginalBtn:Show(bSwap)
 	self.wndPlaceOriginalBtn:Enable(bSwap)
@@ -3661,6 +3896,7 @@ function NexusBugReport:RefreshPlacementControls()
 		end
 	end
 	self:RefreshPlacePatrolSummary()
+	self:RefreshStudioPage(bCanSubmit)
 end
 
 function NexusBugReport:OpenPlacementWindow()
@@ -3692,7 +3928,9 @@ function NexusBugReport:OnPlacementModeBtn()
 		self:UpdatePlacementGateUI()
 		return
 	end
-	self:TogglePlacementWindow()
+	self:CloseWindow()
+	self.strStudioPage = self.strStudioMode or "Move"
+	self:OpenPlacementWindow()
 end
 
 function NexusBugReport:OnPlaceClose()
@@ -3714,6 +3952,10 @@ function NexusBugReport:OnPlacementClosed()
 	self:ClosePlacePatrol()
 	if self.wndPlaceNote and self.wndPlaceNote.ClearFocus then
 		pcall(self.wndPlaceNote.ClearFocus, self.wndPlaceNote)
+	end
+	local wndCreatureId = self.wndPlacement and self.wndPlacement:FindChild("CreatureId")
+	if wndCreatureId and wndCreatureId.ClearFocus then
+		pcall(wndCreatureId.ClearFocus, wndCreatureId)
 	end
 end
 
@@ -3796,7 +4038,7 @@ function NexusBugReport:StopPlaceDrag()
 	self.tPlaceDrag = nil
 	self:StopPlaceDragTimer()
 	self.wndPlaceDrag:Show(false)
-	self:RefreshPlaceDragButton()
+	self:RefreshPlacementControls()
 end
 
 function NexusBugReport:OnPlaceDragOpen()
@@ -3819,6 +4061,7 @@ function NexusBugReport:OnPlaceDragOpen()
 		zone = GameLib.GetCurrentZoneId(),
 	}
 	self:RefreshPlaceDragButton()
+	self.wndPlaceDrag:FindChild("DragFeedback"):SetText(self.wndPlaceCoordsText:GetText())
 	self.wndPlaceDrag:Show(true)
 	self.wndPlaceDrag:ToFront()
 end
@@ -4085,7 +4328,7 @@ function NexusBugReport:RefreshPlaceSuggestionButtons()
 	local bProposals = self.bPlacementAllowed and self.bPlaceProposals == true
 	self.wndPlaceQueueBtn:Show(bProposals or self.bPlaceScriptSpawns == true)
 	self.wndPlaceQueueBtn:SetText(bProposals and string.format("Staged (%d)", self.nPlaceStageCount or 0) or "Queue")
-	self.wndPlaceStageBtn:Show(bProposals)
+	self.wndPlacement:FindChild("ToQueue"):SetText(bProposals and string.format("Staged (%d)", self.nPlaceStageCount or 0) or "Proposals")
 	self.wndPlaceMineBtn:Show(bProposals)
 	self.wndPlaceSuggestionsBtn:SetText(tPending and ("Suggestions (" .. #tPending .. ")") or "Suggestions")
 	self.wndPlaceViewingBtn:SetText("Viewing (" .. #(self.tPlaceViews or {}) .. ")")
@@ -4559,7 +4802,7 @@ function NexusBugReport:RenderPlacePosturePicker()
 		self.wndPlaceEmoteClearBtn:Enable(self:CanSetPlaceEmote() and (tonumber(t.emote) or 0) > 0)
 	end
 	if self.wndPlacePosturesList and self.wndPlacePosturesList.SetAnchorOffsets then
-		local nListTop = bEmoteTab and 116 or bEmotesCap and 34 or 30
+		local nListTop = bEmoteTab and 116 or 36
 		self.wndPlacePosturesList:SetAnchorOffsets(4, nListTop, -4, -4)
 	end
 
@@ -4916,18 +5159,6 @@ function NexusBugReport:InitPlaceDupRow()
 	self.wndPlaceMultiplyBtn = self.wndPlaceDupRow:FindChild("PlaceMultiplyBtn")
 	self.nPlaceMultiplyCount = self.nPlaceMultiplyCount or 3
 	self.nPlaceMultiplySpacing = self.nPlaceMultiplySpacing or 2
-end
-
--- The Copy row sits under Scale / Tilt; returns the next free y.
-function NexusBugReport:LayoutPlaceDupRow(nY)
-	if not self.wndPlaceDupRow then return nY end
-	if self.bPlaceDuplicate == true then
-		self.wndPlaceDupRow:Show(true)
-		self.wndPlaceDupRow:SetAnchorOffsets(12, nY, -12, nY + 28)
-		return nY + 32
-	end
-	self.wndPlaceDupRow:Show(false)
-	return nY
 end
 
 function NexusBugReport:CanDuplicatePlacementTarget()
@@ -5367,7 +5598,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		return
 	end
 
-	if strKind == "select" or (strKind == "new" and (self.bPlacePostures or self.bPlaceScale or self.bPlaceTilt or self.bPlaceEmotes)) then
+	if strKind == "select" or (strKind == "new" and self:CanPreviewNewObject()) then
 		if not self.bPlacementAllowed then return end
 		self:ClearPlaceSubmitPending()
 		self:ClosePlaceSimilar()
@@ -5393,6 +5624,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 				self:RefreshPlacementControls()
 				return
 			end
+			self.strStudioPage, self.strStudioMode = "Move", "Move"
 			local strRow = bAdd and "s0000000" or vData.row or (vData.row_id and string.format("s%07d", tonumber(vData.row_id) or 0)) or "?"
 			local fX = tonumber(vData.x) or 0
 			local fY = tonumber(vData.y) or 0
@@ -5465,6 +5697,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 				self:ShowPlacementStatus(string.format("Selected %s (%s).", strRow, self.tPlaceTarget.name), "ok")
 			end
 		elseif vData.reason == "script_spawn" or bRowless then
+			self.strStudioPage = "Details"
 			self.tPlaceTarget = {
 				editable = false,
 				script_spawn = true,
@@ -5505,6 +5738,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		end
 		local t = self.tPlaceTarget
 		if vData.row ~= nil and t.row ~= "?" and t.row ~= vData.row then return end
+		local before = { x=t.x, y=t.y, z=t.z, yaw=t.yaw }
 		if vData.x ~= nil then t.x = tonumber(vData.x) or t.x end
 		if vData.y ~= nil then t.y = tonumber(vData.y) or t.y end
 		if vData.z ~= nil then t.z = tonumber(vData.z) or t.z end
@@ -5523,9 +5757,12 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		t.dist = tonumber(vData.dist) or 0
 		t.dyaw_deg = tonumber(vData.dyaw_deg) or 0
 		t.moved = vData.moved == true
+		if before.x ~= t.x or before.y ~= t.y or before.z ~= t.z or before.yaw ~= t.yaw then
+			t.studioUndo = before
+		end
 		self:RefreshPlacementReadout()
 		self:RefreshPlacementControls()
-		self:ShowPlacementStatus(string.format("Preview: dDist %.3f m, dYaw %+.1f°", t.dist, t.dyaw_deg), "info")
+		self:ShowPlacementStatus(string.format("Moved %.2f m from start    /    Turned %+.1f°", t.dist, t.dyaw_deg), "info")
 		return
 	end
 
@@ -5568,6 +5805,8 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			t.dist = 0
 			t.dyaw_deg = 0
 			t.moved = false
+			t.studioUndo = nil
+			self.strStudioPage = self.strStudioMode or "Move"
 		end
 		local strRow = t and t.script_spawn and "script spawn" or tostring(vData.row or (t and t.row) or "target")
 		self:RefreshPlacementReadout()
