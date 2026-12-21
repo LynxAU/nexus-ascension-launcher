@@ -46,6 +46,7 @@ public sealed class FakeAuthd : IDisposable
     /// challenge, the redirect and the nonce of the authorization request). A code works once.
     /// </summary>
     public ConcurrentDictionary<string, (string Challenge, string Redirect, string Nonce)> GoogleCodes { get; } = new();
+    public ConcurrentDictionary<string, (string Challenge, bool Signup)> DiscordCodes { get; } = new();
     public string? GoogleErrorCode { get; set; }
     public int GoogleErrorStatus { get; set; } = 401;
 
@@ -175,6 +176,9 @@ public sealed class FakeAuthd : IDisposable
                 case "/v1/launcher/sign-up":
                     SignUp(ctx, req!);
                     break;
+                case "/v1/launcher/discord/exchange":
+                    DiscordExchange(ctx, req!);
+                    break;
                 case "/v1/launcher/sign-in/google":
                     GoogleSignIn(ctx, req!);
                     break;
@@ -263,11 +267,31 @@ public sealed class FakeAuthd : IDisposable
             Reply(ctx, 401, "{\"error\":\"bad_credentials\"}");
             return;
         }
+        ProviderDevice(ctx, "Player_google1", true);
+    }
+
+    void DiscordExchange(HttpListenerContext ctx, JsonObject req)
+    {
+        if (!DiscordCodes.TryRemove((string?)req["code"] ?? "", out var grant)
+            || Core.Pkce.Challenge((string?)req["code_verifier"] ?? "") != grant.Challenge
+            || grant.Signup != (req["account"] != null))
+        {
+            Reply(ctx, 401, """{"error":"discord_expired"}""");
+            return;
+        }
+        if (req["account"] is JsonObject signup)
+            SignUp(ctx, signup);
+        else
+            ProviderDevice(ctx, "Orbit", false);
+    }
+
+    void ProviderDevice(HttpListenerContext ctx, string name, bool created)
+    {
         string id = Base32(26), secret = Base32(52);
-        _devices[id] = new Device { Account = "Player_google1", Secret = secret };
+        _devices[id] = new Device { Account = name, Secret = secret };
         Reply(ctx, 200, JsonSerializer.Serialize(new Dictionary<string, object>
         {
-            ["account_name"] = "Player_google1", ["device_id"] = id, ["device_secret"] = secret, ["created"] = true,
+            ["account_name"] = name, ["device_id"] = id, ["device_secret"] = secret, ["created"] = created,
             ["expires_at"] = DateTimeOffset.UtcNow.AddDays(90).ToString("yyyy-MM-ddTHH:mm:ssZ"),
         }));
     }

@@ -117,7 +117,7 @@ public sealed class AccountService(ServerProfile profile, SignInStore store, Tim
             return new(false, "This server doesn't offer Google sign-in.");
         var flow = new GoogleLoopbackFlow(profile.GoogleClientId, openBrowser ?? SystemBrowser.Open, timeout,
             authorizationEndpoint ?? GoogleLoopbackFlow.AuthorizationEndpoint);
-        GoogleFlowResult browser = await flow.RunAsync(ct);
+        BrowserFlowResult browser = await flow.RunAsync(ct);
         if (browser.Code is not { } code)
             return new(false, browser.Error ?? "Google sign-in failed.");
         AscensionResult<AscensionDevice> result;
@@ -135,6 +135,30 @@ public sealed class AccountService(ServerProfile profile, SignInStore store, Tim
                 ? "Google sign-in was refused by the login server. Try again."
                 : result.Error ?? "Google sign-in failed.");
         return await CompleteSignInAsync(device, device.AccountName, remember, saveLastLogin: false, ct);
+    }
+
+    /// <summary>Discord uses the login server's configured web callback. The local listener only receives
+    /// a one-use handoff code. The launcher keeps the proof verifier and never handles a Discord token.</summary>
+    public async Task<SignInResult> SignInWithDiscordAsync(bool remember, DiscordRegistration? registration = null,
+        Func<Uri, bool>? openBrowser = null, TimeSpan? timeout = null, CancellationToken ct = default)
+    {
+        if (profile.Problem() is { } problem)
+            return new(false, problem);
+        if (registration is { } r && (SignUpValidation.Name(r.Name) ?? SignUpValidation.Email(r.Email)
+            ?? SignUpValidation.Password(r.Password)) is { } invalid)
+            return new(false, invalid);
+        using var client = NewClient();
+        var mode = registration == null ? "login" : "signup";
+        var flow = new BrowserLoopbackFlow("Discord", openBrowser ?? SystemBrowser.Open,
+            timeout ?? GoogleLoopbackFlow.DefaultTimeout, (redirect, state, _, challenge) =>
+                new Uri(client.BaseUri, $"v1/launcher/discord/start?mode={mode}&port={new Uri(redirect).Port}&state={state}&code_challenge={challenge}"));
+        var browser = await flow.RunAsync(ct);
+        if (browser.Code is not { } code || ct.IsCancellationRequested)
+            return new(false, browser.Error ?? "Discord sign-in cancelled.");
+        var result = await client.DiscordExchangeAsync(code.Code, code.Verifier, DeviceName(), registration, ct);
+        if (result.Value is not { } device)
+            return new(false, result.Error ?? "Discord sign-in failed.");
+        return await CompleteSignInAsync(device, device.AccountName, remember, saveLastLogin: registration != null, ct);
     }
 
     async Task<SignInResult> CompleteSignInAsync(AscensionDevice device, string login, bool remember, bool saveLastLogin, CancellationToken ct)

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Web;
+using System.Text.Json.Nodes;
+using NexusAscension.Launcher.Api;
 using NexusAscension.Launcher.Core;
 
 namespace NexusAscension.Launcher.Tests;
@@ -64,7 +66,7 @@ public class GoogleSignInTests
     }
 
     /// <summary>Run the flow with a "browser" that does what <paramref name="browser"/> says on its own task.</summary>
-    static async Task<(GoogleFlowResult Result, Auth Auth)> RunAsync(Func<Auth, Task> browser, TimeSpan? timeout = null, CancellationToken ct = default)
+    static async Task<(BrowserFlowResult Result, Auth Auth)> RunAsync(Func<Auth, Task> browser, TimeSpan? timeout = null, CancellationToken ct = default)
     {
         Auth? auth = null;
         Task? work = null;
@@ -74,7 +76,7 @@ public class GoogleSignInTests
             work = Task.Run(() => browser(auth));
             return true;
         }, timeout ?? TimeSpan.FromSeconds(10));
-        GoogleFlowResult r = await flow.RunAsync(ct);
+        BrowserFlowResult r = await flow.RunAsync(ct);
         if (work is not null)
             await work;
         return (r, auth!);
@@ -109,7 +111,7 @@ public class GoogleSignInTests
     [Fact]
     public async Task Each_Attempt_Uses_A_Fresh_Port_State_Nonce_And_Verifier()
     {
-        var seen = new List<(Auth, GoogleFlowResult)>();
+        var seen = new List<(Auth, BrowserFlowResult)>();
         for (int i = 0; i < 3; i++)
         {
             var (r, a) = await RunAsync(async a =>
@@ -192,7 +194,7 @@ public class GoogleSignInTests
         {
             using var _ = await Get(a.Redirect, $"?error=access_denied&state={Uri.EscapeDataString(a.State)}");
         });
-        Assert.Equal(GoogleFlowOutcome.Denied, r.Outcome);
+        Assert.Equal(BrowserFlowOutcome.Denied, r.Outcome);
         Assert.Null(r.Code);
         Assert.Contains("cancelled", r.Error);
     }
@@ -204,7 +206,7 @@ public class GoogleSignInTests
         {
             using var _ = await Get(a.Redirect, $"?error=server_error&state={Uri.EscapeDataString(a.State)}");
         });
-        Assert.Equal(GoogleFlowOutcome.Failed, r.Outcome);
+        Assert.Equal(BrowserFlowOutcome.Failed, r.Outcome);
         Assert.Null(r.Code);
     }
 
@@ -212,7 +214,7 @@ public class GoogleSignInTests
     public async Task No_Answer_Times_Out_And_Frees_The_Port()
     {
         var (r, a) = await RunAsync(_ => Task.CompletedTask, timeout: TimeSpan.FromMilliseconds(400));
-        Assert.Equal(GoogleFlowOutcome.TimedOut, r.Outcome);
+        Assert.Equal(BrowserFlowOutcome.TimedOut, r.Outcome);
         await Assert.ThrowsAsync<HttpRequestException>(() => Get(a.Redirect, "?state=x&code=late"));
     }
 
@@ -221,15 +223,15 @@ public class GoogleSignInTests
     {
         using var cts = new CancellationTokenSource();
         var (r, _) = await RunAsync(async _ => { await Task.Delay(150); cts.Cancel(); }, ct: cts.Token);
-        Assert.Equal(GoogleFlowOutcome.Cancelled, r.Outcome);
+        Assert.Equal(BrowserFlowOutcome.Cancelled, r.Outcome);
     }
 
     [Fact]
     public async Task A_Browser_That_Cannot_Open_Fails_At_Once()
     {
         var flow = new GoogleLoopbackFlow(ClientId, _ => false, TimeSpan.FromSeconds(10));
-        GoogleFlowResult r = await flow.RunAsync();
-        Assert.Equal(GoogleFlowOutcome.Failed, r.Outcome);
+        BrowserFlowResult r = await flow.RunAsync();
+        Assert.Equal(BrowserFlowOutcome.Failed, r.Outcome);
         Assert.Contains("browser", r.Error);
     }
 
@@ -351,5 +353,70 @@ public class GoogleSignInTests
         Assert.Null((p with { GoogleClientId = "" }).Problem());
         Assert.NotNull((p with { GoogleClientId = "has space.apps.googleusercontent.com" }).Problem());
         Assert.NotNull((p with { GoogleClientId = "x\"y" }).Problem());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Discord_Sends_Only_The_Challenge_To_The_Browser_And_Gets_A_Playable_Device(bool signup)
+    {
+        using var srv = new FakeAuthd();
+        using var dir = new TempDir();
+        var (_, store) = Folder(dir);
+        var account = new AccountService(ProfileFor(srv, ""), store);
+        var registration = new DiscordRegistration("Orbit", "orbit@example.invalid", "PolarMoon43", false);
+        var code = new string('c', 52);
+        Task<HttpResponseMessage>? callback = null;
+        var result = await account.SignInWithDiscordAsync(true, signup ? registration : null, url =>
+        {
+            var q = HttpUtility.ParseQueryString(url.Query);
+            Assert.Equal(new Uri(srv.Url + "v1/launcher/discord/start"), new Uri(url.GetLeftPart(UriPartial.Path)));
+            Assert.Equal(4, q.Count);
+            Assert.Equal(signup ? "signup" : "login", q["mode"]);
+            Assert.Equal(32, q["state"]!.Length);
+            Assert.Equal(43, q["code_challenge"]!.Length);
+            srv.DiscordCodes[code] = (q["code_challenge"]!, signup);
+            callback = Get(new Uri($"http://127.0.0.1:{q["port"]}/cb"), $"?state={q["state"]}&code={code}");
+            return true;
+        }, TimeSpan.FromSeconds(6));
+        Assert.True(result.Ok, result.Error);
+        using var page = await callback!;
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal("Orbit", account.AccountName);
+        var (path, body) = Assert.Single(srv.Requests);
+        Assert.Equal("/v1/launcher/discord/exchange", path);
+        var payload = JsonNode.Parse(body)!;
+        Assert.Equal(signup ? registration.Password : null, (string?)payload["account"]?["password"]);
+        Assert.Equal(signup ? false : (bool?)null, (bool?)payload["visible"]);
+        Assert.Empty(srv.DiscordCodes);
+        var saved = dir.AllText();
+        Assert.DoesNotContain(code, saved);
+        Assert.DoesNotContain((string)payload["code_verifier"]!, saved);
+        Assert.DoesNotContain(registration.Password, saved);
+        var login = await account.RequestGameLoginAsync();
+        Assert.True(login.Ok, login.Warning);
+        Assert.StartsWith("Orbit#l", login.Login);
+    }
+
+    [Fact]
+    public async Task Discord_Denial_And_Invalid_Registration_Do_Not_Exchange_A_Code()
+    {
+        using var srv = new FakeAuthd();
+        using var dir = new TempDir();
+        var (_, store) = Folder(dir);
+        var account = new AccountService(ProfileFor(srv), store);
+        var invalid = await account.SignInWithDiscordAsync(false, new DiscordRegistration("","","", false),
+            _ => throw new InvalidOperationException());
+        Assert.False(invalid.Ok);
+        var denied = await account.SignInWithDiscordAsync(false, openBrowser: url =>
+        {
+            var q = HttpUtility.ParseQueryString(url.Query);
+            _ = Get(new Uri($"http://127.0.0.1:{q["port"]}/cb"), $"?state={q["state"]}&error=access_denied");
+            return true;
+        }, timeout: TimeSpan.FromSeconds(6));
+        Assert.False(denied.Ok);
+        Assert.Contains("Discord", denied.Error);
+        Assert.Empty(srv.Requests);
+        Assert.Empty(srv.Devices);
     }
 }

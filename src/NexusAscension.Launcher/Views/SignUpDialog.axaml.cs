@@ -22,8 +22,8 @@ public partial class SignUpDialog : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        // closing the dialog abandons a Google sign-up that is waiting for the browser
-        (DataContext as SignUpViewModel)?.CancelGoogle();
+        // closing the dialog abandons a sign-up that is waiting for the browser
+        (DataContext as SignUpViewModel)?.CancelBrowser();
         base.OnClosed(e);
     }
 

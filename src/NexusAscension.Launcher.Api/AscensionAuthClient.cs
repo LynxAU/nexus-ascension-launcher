@@ -148,6 +148,22 @@ public sealed partial class AscensionAuthClient : IDisposable
         return new(new AscensionDevice(reply.AccountName, reply.DeviceId, reply.DeviceSecret, reply.ExpiresAt), null);
     }
 
+    /// <summary>Exchange authd's short-lived, proof-bound Discord grant for a normal device.</summary>
+    public async Task<AscensionResult<AscensionDevice>> DiscordExchangeAsync(string code, string verifier, string deviceName,
+        DiscordRegistration? registration, CancellationToken ct = default)
+    {
+        object body = registration is null
+            ? new { code, code_verifier = verifier, device_name = deviceName }
+            : new { code, code_verifier = verifier, visible = registration.Visible,
+                    account = new SignUpRequest(registration.Name, registration.Email, registration.Password, deviceName) };
+        var (reply, error, revoked) = await PostAsync<SignInReply>("v1/launcher/discord/exchange", body, ct, signUp: registration != null);
+        if (reply is null)
+            return new(null, error, revoked);
+        if (string.IsNullOrEmpty(reply.DeviceId) || string.IsNullOrEmpty(reply.DeviceSecret) || string.IsNullOrEmpty(reply.AccountName))
+            return new(null, "The login server's sign-in reply is missing the device credential.");
+        return new(new AscensionDevice(reply.AccountName, reply.DeviceId, reply.DeviceSecret, reply.ExpiresAt), null);
+    }
+
     /// <summary>A one-time game login for this device. POST v1/launcher/launch.</summary>
     public async Task<AscensionResult<AscensionLaunchLogin>> RequestLaunchAsync(string deviceId, string deviceSecret,
         CancellationToken ct = default)
@@ -317,6 +333,8 @@ public sealed partial class AscensionAuthClient : IDisposable
             ErrorReply? err = null;
             try { err = await resp.Content.ReadFromJsonAsync<ErrorReply>(ct); }
             catch { /* not JSON: describe by status */ }
+            if ((int)resp.StatusCode == 404 && path == "v1/launcher/discord/exchange")
+                return (null, "This server doesn't offer Discord sign-in.", false);
             return (null, Describe((int)resp.StatusCode, err, signUp), err?.Error is "device_revoked" or "device_expired");
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
@@ -360,6 +378,9 @@ public sealed partial class AscensionAuthClient : IDisposable
         "name_invalid" => "That account name isn't allowed. Use letters and numbers, without spaces, and try again.",
         "email_invalid" => "That doesn't look like a valid email address.",
         "password_weak" => "That password is too easy to guess. Use at least 10 characters that aren't a common password.",
+        "discord_expired" => "Discord approval expired. Please try again.",
+        "discord_not_linked" => "This Discord isn't linked. Create an account or link Discord in Account Center first.",
+        "discord_taken" => "This Discord is already linked. Choose Sign in with Discord instead.",
         "signup_closed" => "New accounts aren't being created on this server right now.",
         "report_closed" => "That bug report is already closed and can't take new screenshots.",
         "report_too_old" => "That bug report is too old to attach new screenshots.",
@@ -450,4 +471,10 @@ public sealed partial class AscensionAuthClient : IDisposable
     {
         public static readonly Empty Value = new();
     }
+}
+
+/// <summary>New game account details. Sent only to authd, after Discord approval.</summary>
+public sealed record DiscordRegistration(string Name, string Email, string Password, bool Visible)
+{
+    public override string ToString() => "DiscordRegistration { (redacted) }";
 }

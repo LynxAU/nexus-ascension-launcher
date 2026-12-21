@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:NexusAscension.Launcher.ViewModels"
+             x:Class="NexusAscension.Launcher.Views.BrowserSignInButtons"
+             x:DataType="vm:IBrowserSignIn">
+    <StackPanel>
+        <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding !WaitingForBrowser}">
+            <Button Theme="{StaticResource NxGlassButton}" Command="{Binding DiscordSignInCommand}"
+                    IsVisible="{Binding DiscordAvailable}" IsEnabled="{Binding !Busy}"
+                    AutomationProperties.Name="{Binding DiscordLabel}" Margin="0,0,10,0"
+                    Width="197" Height="40" Padding="6,0" CornerRadius="4">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Width="20" Height="16" Stretch="Uniform" Fill="#EAF4F7" VerticalAlignment="Center"
+                          Data="M20.3 4.5A19.5 19.5 0 0 0 15.4 3l-.6 1.2a19 19 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-5 1.5C.6 9 .1 13.4.4 17.6a20 20 0 0 0 6 3.1l1.2-2a12 12 0 0 1-1.9-.9l.5-.4a14 14 0 0 0 11.6 0l.5.4-1.9.9 1.2 2a20 20 0 0 0 6-3.1c.4-4.9-.9-9.2-3.3-13.1ZM8.1 15.1C5.3 15.1 5.3 10 8.1 10s2.9 5.1 0 5.1Zm7.8 0C13 15.1 13 10 15.9 10s2.8 5.1 0 5.1Z"/>
+                    <TextBlock Text="{Binding DiscordLabel}" FontWeight="Medium" FontSize="14"
+                               Foreground="{StaticResource NxTextBrush}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+            <Button Grid.Column="1" Theme="{StaticResource NxGoogleButton}" Command="{Binding GoogleSignInCommand}"
+                    IsVisible="{Binding GoogleAvailable}" IsEnabled="{Binding !Busy}"
+                    Content="{Binding GoogleLabel}" AutomationProperties.Name="{Binding GoogleLabel}"/>
+        </Grid>
+        <StackPanel IsVisible="{Binding WaitingForBrowser}" Spacing="8">
+            <TextBlock Text="{Binding BrowserPrompt}" FontSize="12" TextWrapping="Wrap"
+                       HorizontalAlignment="Center" Foreground="{StaticResource NxTextSecondaryBrush}"/>
+            <Button Command="{Binding CancelBrowserCommand}" HorizontalAlignment="Stretch" Height="36"
+                    HorizontalContentAlignment="Center" Content="Cancel"/>
+        </StackPanel>
+        <TextBlock Text="Google shares only your account ID and email with us." FontSize="11" TextWrapping="Wrap"
+                   HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"
+                   Foreground="{StaticResource NxTextMutedBrush}" IsVisible="{Binding GoogleAvailable}"/>
+    </StackPanel>
+</UserControl>

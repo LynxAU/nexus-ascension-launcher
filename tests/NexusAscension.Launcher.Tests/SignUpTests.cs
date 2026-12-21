@@ -81,6 +81,41 @@ public class SignUpTests
         Assert.Throws<ArgumentException>(() => new AscensionAuthClient(new Uri("http://example.com/")));
     }
 
+    [Fact]
+    public void Login_Reset_Opens_The_Public_Form_Only_For_The_Public_Server()
+    {
+        using var dir = new TempDir();
+        var home = new LauncherHome(dir.Sub("home"));
+        var store = new SignInStore(home, new FileSecretStore(home.SecretsFallbackPath));
+        LoginViewModel Login(ServerProfile profile) =>
+            new(new AccountService(profile, store), (_, _) => Task.CompletedTask);
+
+        Assert.True(Login(ServerProfiles.Public).DiscordAvailable);
+        Assert.False(Login(ServerProfiles.Local).DiscordAvailable);
+        Assert.True(Login(ServerProfiles.Public).PasswordResetAvailable);
+        Assert.False(Login(ServerProfiles.Local).PasswordResetAvailable);
+        Assert.False(Login(ServerProfiles.Public with { AuthApiUrl = ServerProfiles.Local.AuthApiUrl }).PasswordResetAvailable);
+        Assert.Equal("https://nexusascension.com/account#account/forgot", LoginViewModel.PasswordResetUri.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Discord_Requires_Valid_New_Account_Fields_Before_Opening_The_Browser()
+    {
+        using var dir = new TempDir();
+        var home = new LauncherHome(dir.Sub("home"));
+        var account = new AccountService(ServerProfiles.Public, new SignInStore(home, new FileSecretStore(home.SecretsFallbackPath)));
+        var vm = new SignUpViewModel(account, (_, _) => throw new InvalidOperationException());
+        Assert.True(vm.DiscordAvailable);
+        Assert.False(vm.ShowOnLeaderboard);
+        await vm.DiscordSignInCommand.ExecuteAsync(null);
+        Assert.True(vm.Submitted);
+        Assert.NotNull(vm.NameError);
+        Assert.NotNull(vm.EmailError);
+        Assert.NotNull(vm.PasswordError);
+        Assert.False(vm.Busy);
+        Assert.False(vm.WaitingForBrowser);
+    }
+
     // ---- "Sign up with Google" in the Create account dialog ----
 
     static SignUpViewModel GoogleVm(string clientId, Func<string, string?, Task>? onSuccess = null)
@@ -117,7 +152,7 @@ public class SignUpTests
         Assert.False(vm.Busy);
         Assert.False(vm.WaitingForBrowser);
         Assert.False(signedIn);
-        vm.CancelGoogleCommand.Execute(null); // nothing waiting: harmless
+        vm.CancelBrowserCommand.Execute(null); // nothing waiting: harmless
     }
 
     [Fact]

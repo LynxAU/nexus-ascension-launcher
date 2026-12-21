@@ -3,12 +3,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using NexusAscension.Launcher.Api;
 using NexusAscension.Launcher.Core;
 
 namespace NexusAscension.Launcher.ViewModels;
 
 /// <summary>The "Create account" form: name, email, password and confirm, checked inline before anything is sent.</summary>
-public partial class SignUpViewModel : ObservableObject
+public partial class SignUpViewModel : ObservableObject, IBrowserSignIn
 {
     /// <summary>The page that says what we store (the project site's privacy note).</summary>
     public static readonly Uri PrivacyUri = new("https://nexusascension.com/privacy");
@@ -47,11 +48,19 @@ public partial class SignUpViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(NameError), nameof(EmailError), nameof(PasswordError), nameof(ConfirmError))]
     bool submitted;
 
-    /// <summary>The browser leg of "Sign up with Google" is running: the button turns into Cancel.</summary>
     [ObservableProperty]
     bool waitingForBrowser;
 
-    CancellationTokenSource? _google;
+    [ObservableProperty]
+    string browserPrompt = "";
+
+    CancellationTokenSource? _browser;
+    public bool DiscordAvailable => _account is null ? PreviewGoogle : _account.Profile == ServerProfiles.Public;
+    public string DiscordLabel => "Sign up with Discord";
+    public string GoogleLabel => "Sign up with Google";
+
+    [ObservableProperty]
+    bool showOnLeaderboard;
 
     /// <summary>Whether this server's profile has a Google client id (otherwise the button is hidden).</summary>
     public bool GoogleAvailable => PreviewGoogle || _account?.Profile.GoogleClientId.Length > 0;
@@ -120,33 +129,56 @@ public partial class SignUpViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// "Sign up with Google": the same browser flow as signing in; the login server creates the account on first
-    /// use, so there is nothing to type here.
-    /// </summary>
     [RelayCommand]
-    public async Task GoogleSignIn()
+    public Task GoogleSignIn() => BrowserSignIn(discord: false);
+
+    [RelayCommand]
+    public Task DiscordSignIn() => BrowserSignIn(discord: true);
+
+    async Task BrowserSignIn(bool discord)
     {
-        if (Busy || _account is null || !GoogleAvailable)
+        if (Busy || _account is null || !(discord ? DiscordAvailable : GoogleAvailable))
             return;
+        if (discord)
+        {
+            Submitted = true;
+            if (!IsValid)
+            {
+                Error = "Complete the account fields above before approving Discord.";
+                return;
+            }
+        }
+        BrowserPrompt = discord ? "Approve Discord in your browser…" : "Continue with Google in your browser…";
         Busy = true;
         WaitingForBrowser = true;
         Error = null;
-        var cts = _google = new CancellationTokenSource();
+        var cts = _browser = new CancellationTokenSource();
         try
         {
-            SignInResult r = await _account.SignInWithGoogleAsync(Remember, ct: cts.Token);
+            SignInResult r = discord
+                ? await _account.SignInWithDiscordAsync(Remember, new DiscordRegistration(
+                    Name.Trim(), Email.Trim(), Password, ShowOnLeaderboard), ct: cts.Token)
+                : await _account.SignInWithGoogleAsync(Remember, ct: cts.Token);
+            if (discord)
+            {
+                Password = "";
+                Confirm = "";
+            }
             if (r.Ok)
             {
                 Done?.Invoke();
                 await _onSuccess(_account.AccountName ?? "", r.Notice);
             }
             else if (!cts.IsCancellationRequested)
-                Error = r.Error ?? "Google sign-up failed.";
+                Error = r.Error ?? "Sign-up failed.";
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // The dialog may close while the server is exchanging the browser code.
         }
         finally
         {
-            _google = null;
+            _browser = null;
             cts.Dispose();
             WaitingForBrowser = false;
             Busy = false;
@@ -155,9 +187,9 @@ public partial class SignUpViewModel : ObservableObject
 
     /// <summary>Stops waiting for the browser (the Cancel button, or the dialog closing).</summary>
     [RelayCommand]
-    public void CancelGoogle()
+    public void CancelBrowser()
     {
-        try { _google?.Cancel(); }
+        try { _browser?.Cancel(); }
         catch (ObjectDisposedException) { }
     }
 }

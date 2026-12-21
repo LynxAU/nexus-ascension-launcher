@@ -22,21 +22,21 @@ public static class Pkce
 }
 
 /// <summary>What the browser leg hands to authd: the authorization code and the secrets that go with it.</summary>
-/// <param name="Code">Google's one-time authorization code.</param>
+/// <param name="Code">One-time authorization code.</param>
 /// <param name="Verifier">The PKCE verifier whose challenge went in the authorization request.</param>
 /// <param name="RedirectUri">The exact loopback redirect that was used (Google and authd both check it).</param>
-/// <param name="Nonce">The nonce sent in the authorization request; the ID token must echo it.</param>
-public sealed record GoogleAuthCode(string Code, string Verifier, string RedirectUri, string Nonce)
+/// <param name="Nonce">The nonce sent in the authorization request; used by Google only.</param>
+public sealed record BrowserAuthCode(string Code, string Verifier, string RedirectUri, string Nonce)
 {
     // Never print the code or the verifier.
-    public override string ToString() => "GoogleAuthCode { (redacted) }";
+    public override string ToString() => "BrowserAuthCode { (redacted) }";
 }
 
-public enum GoogleFlowOutcome { Ok, Cancelled, TimedOut, Denied, Failed }
+public enum BrowserFlowOutcome { Ok, Cancelled, TimedOut, Denied, Failed }
 
-public sealed record GoogleFlowResult(GoogleFlowOutcome Outcome, GoogleAuthCode? Code, string? Error)
+public sealed record BrowserFlowResult(BrowserFlowOutcome Outcome, BrowserAuthCode? Code, string? Error)
 {
-    public bool Ok => Outcome == GoogleFlowOutcome.Ok && Code is not null;
+    public bool Ok => Outcome == BrowserFlowOutcome.Ok && Code is not null;
 }
 
 /// <summary>
@@ -85,25 +85,35 @@ public sealed class GoogleLoopbackFlow
         return new Uri($"{endpoint}?{q}");
     }
 
-    public async Task<GoogleFlowResult> RunAsync(CancellationToken ct = default)
+    public Task<BrowserFlowResult> RunAsync(CancellationToken ct = default) =>
+        new BrowserLoopbackFlow("Google", _openBrowser, _timeout,
+            (redirect, state, nonce, challenge) => BuildAuthorizationUri(_authEndpoint, _clientId, redirect, state, nonce, challenge))
+            .RunAsync(ct);
+}
+
+/// <summary>Common single-use loopback listener. Providers choose only the outbound authorization URL.</summary>
+internal sealed class BrowserLoopbackFlow(string provider, Func<Uri, bool> openBrowser, TimeSpan timeout,
+    Func<string, string, string, string, Uri> authorize)
+{
+    public async Task<BrowserFlowResult> RunAsync(CancellationToken ct)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         try { listener.Start(1); }
-        catch (SocketException) { return Fail(GoogleFlowOutcome.Failed, "Couldn't listen on this computer for the browser's answer."); }
+        catch (SocketException) { return Fail(BrowserFlowOutcome.Failed, "Couldn't listen on this computer for the browser's answer."); }
         try
         {
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             string redirect = $"http://127.0.0.1:{port}/cb";
             string verifier = Pkce.NewVerifier(), state = Pkce.NewToken(24), nonce = Pkce.NewToken(24);
-            Uri url = BuildAuthorizationUri(_authEndpoint, _clientId, redirect, state, nonce, Pkce.Challenge(verifier));
+            Uri url = authorize(redirect, state, nonce, Pkce.Challenge(verifier));
 
-            using var timeoutCts = new CancellationTokenSource(_timeout);
+            using var timeoutCts = new CancellationTokenSource(timeout);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
             bool opened;
-            try { opened = _openBrowser(url); }
+            try { opened = openBrowser(url); }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException) { opened = false; }
             if (!opened)
-                return Fail(GoogleFlowOutcome.Failed, "Couldn't open your web browser.");
+                return Fail(BrowserFlowOutcome.Failed, "Couldn't open your web browser.");
 
             try
             {
@@ -114,11 +124,13 @@ public sealed class GoogleLoopbackFlow
                     switch (o.Kind)
                     {
                         case CallbackKind.Code:
-                            return new(GoogleFlowOutcome.Ok, new GoogleAuthCode(o.Value!, verifier, redirect, nonce), null);
+                            return new(BrowserFlowOutcome.Ok, new BrowserAuthCode(o.Value!, verifier, redirect, nonce), null);
                         case CallbackKind.Denied:
-                            return Fail(GoogleFlowOutcome.Denied, "Google sign-in was cancelled in the browser.");
+                            return Fail(BrowserFlowOutcome.Denied, $"{provider} sign-in was cancelled in the browser.");
+                        case CallbackKind.Error when provider == "Discord" && o.Value == "signup_closed":
+                            return Fail(BrowserFlowOutcome.Failed, "New accounts aren't being created on this server right now.");
                         case CallbackKind.Error:
-                            return Fail(GoogleFlowOutcome.Failed, "Google couldn't complete the sign-in. Try again.");
+                            return Fail(BrowserFlowOutcome.Failed, $"{provider} couldn't complete the sign-in. Try again.");
                         // Ignored: not ours (favicon, a wrong state, junk). Keep waiting.
                     }
                 }
@@ -126,8 +138,8 @@ public sealed class GoogleLoopbackFlow
             catch (OperationCanceledException)
             {
                 return ct.IsCancellationRequested
-                    ? Fail(GoogleFlowOutcome.Cancelled, "Google sign-in was cancelled.")
-                    : Fail(GoogleFlowOutcome.TimedOut, "Google sign-in timed out waiting for the browser. Try again.");
+                    ? Fail(BrowserFlowOutcome.Cancelled, $"{provider} sign-in was cancelled.")
+                    : Fail(BrowserFlowOutcome.TimedOut, $"{provider} sign-in timed out waiting for the browser. Try again.");
             }
         }
         finally
@@ -136,7 +148,7 @@ public sealed class GoogleLoopbackFlow
         }
     }
 
-    static GoogleFlowResult Fail(GoogleFlowOutcome outcome, string error) => new(outcome, null, error);
+    static BrowserFlowResult Fail(BrowserFlowOutcome outcome, string error) => new(outcome, null, error);
 
     enum CallbackKind { Ignored, Code, Denied, Error }
 
@@ -165,7 +177,7 @@ public sealed class GoogleLoopbackFlow
             {
                 case 200:
                     await RespondAsync(stream, 200, Page(outcome.Result.Kind == CallbackKind.Code
-                        ? "You're signed in. You can close this tab and return to the launcher."
+                        ? "Return to the launcher to finish signing in. You can close this tab."
                         : "Sign-in was not completed. You can close this tab and return to the launcher."), ct);
                     return outcome.Result;
                 default:
@@ -200,7 +212,7 @@ public sealed class GoogleLoopbackFlow
         if (!p.TryGetValue("state", out string? got) || !FixedTimeEquals(got, expectedState))
             return (400, new(CallbackKind.Ignored));
         if (p.TryGetValue("error", out string? err))
-            return (200, new(err == "access_denied" ? CallbackKind.Denied : CallbackKind.Error));
+            return (200, new(err == "access_denied" ? CallbackKind.Denied : CallbackKind.Error, err));
         if (!p.TryGetValue("code", out string? code) || code.Length is 0 or > 512 || code.Any(c => c < 0x21 || c > 0x7e))
             return (400, new(CallbackKind.Ignored));
         return (200, new(CallbackKind.Code, code));
@@ -259,7 +271,7 @@ public static class SystemBrowser
 {
     public static bool Open(Uri url)
     {
-        // Only Google's consent page (or a local test page) is ever opened this way.
+        // Only secure browser destinations or local test pages.
         if (url.Scheme != Uri.UriSchemeHttps && !(url.Scheme == Uri.UriSchemeHttp && url.IsLoopback))
             return false;
         try

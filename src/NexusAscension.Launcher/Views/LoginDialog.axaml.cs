@@ -2,6 +2,7 @@ using System;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using NexusAscension.Launcher.Core;
 using NexusAscension.Launcher.ViewModels;
 
 namespace NexusAscension.Launcher.Views;
@@ -32,7 +33,7 @@ public partial class LoginDialog : Window
     protected override void OnClosed(EventArgs e)
     {
         // closing the dialog abandons a sign-in that is waiting for the browser
-        (DataContext as LoginViewModel)?.CancelGoogle();
+        (DataContext as LoginViewModel)?.CancelBrowser();
         base.OnClosed(e);
     }
 
@@ -54,6 +55,13 @@ public partial class LoginDialog : Window
     }
 
     void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    void OnForgotPasswordClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is LoginViewModel { PasswordResetAvailable: true, Busy: false } vm
+            && !SystemBrowser.Open(LoginViewModel.PasswordResetUri))
+            vm.Error = $"Open {LoginViewModel.PasswordResetUri} in your browser to reset your password.";
+    }
 
     void OnPasswordKeyDown(object? sender, KeyEventArgs e)
     {
