@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.0","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.1","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.0"
+local kAddonVersion  = "0.9.1"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports

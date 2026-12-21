@@ -204,8 +204,24 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
             static bool HasAutoEnter(string root) =>
                 File.Exists(Path.Combine(root, "AutoEnter", "toc.xml")) ||
                 File.Exists(Path.Combine(root, "AutoEnter", SuspendedManifest));
-            if (!HasAutoEnter(source) && HasAutoEnter(wrapper))
+            bool sourceHasAutoEnter = HasAutoEnter(source);
+            bool wrapperHasAutoEnter = HasAutoEnter(wrapper);
+            if (!sourceHasAutoEnter && wrapperHasAutoEnter)
                 source = wrapper;
+            else if (sourceHasAutoEnter && wrapperHasAutoEnter && !File.Exists(Path.Combine(wrapper, "toc.xml")))
+            {
+                // Self-heal duplicate addons/addons bundles left behind by v0.9.0 packages or manual installs.
+                try
+                {
+                    var wrapperInfo = new DirectoryInfo(wrapper);
+                    if (wrapperInfo.LinkTarget is null && (wrapperInfo.Attributes & FileAttributes.ReparsePoint) == 0)
+                        Directory.Delete(wrapper, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup; proceed with deploying the real addons at the top level.
+                }
+            }
 
             bool gamepadEnabled = config.Gamepad.Enabled;
             // On Windows the launcher's addons and WildStar's Addons can be the same

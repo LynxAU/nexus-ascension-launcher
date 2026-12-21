@@ -81,11 +81,71 @@ public sealed class AddonDeploymentTests : IDisposable
         var result = service.DeployAddons();
         Assert.Null(result.Warning);
         Assert.Equal(["AutoEnter"], result.Addons);
+        Assert.True(Directory.Exists(Path.Combine(source, "addons")));
+        Assert.True(File.Exists(Path.Combine(source, "addons", "AutoEnter", "toc.xml")));
         foreach (string root in new[] { service.GameAddonsDir, roaming })
         {
             Assert.True(File.Exists(Path.Combine(root, "AutoEnter", "AutoEnter.lua")));
             Assert.False(Directory.Exists(Path.Combine(root, "addons")));
         }
+    }
+
+    [Fact]
+    public void Duplicate_Nested_Addons_Wrapper_Is_Cleaned_Up_While_Preserving_Real_Addons()
+    {
+        Bundle(source, "AutoEnter");
+        Bundle(source, "NexusBugReport");
+        Bundle(Path.Combine(source, "addons"), "AutoEnter");
+        Bundle(Path.Combine(source, "addons"), "NexusBugReport");
+
+        var result = service.DeployAddons();
+
+        Assert.Null(result.Warning);
+        Assert.False(Directory.Exists(Path.Combine(source, "addons")));
+        Assert.True(File.Exists(Path.Combine(source, "AutoEnter", "toc.xml")));
+        Assert.True(File.Exists(Path.Combine(source, "NexusBugReport", "toc.xml")));
+        foreach (string root in new[] { service.GameAddonsDir, roaming })
+        {
+            Assert.True(File.Exists(Path.Combine(root, "AutoEnter", "AutoEnter.lua")));
+            Assert.True(File.Exists(Path.Combine(root, "NexusBugReport", "NexusBugReport.lua")));
+            Assert.False(Directory.Exists(Path.Combine(root, "addons")));
+        }
+    }
+
+    [Fact]
+    public void Unrelated_Or_Real_Addon_Named_Addons_Is_Not_Deleted()
+    {
+        Bundle(source, "AutoEnter");
+        string nested = Directory.CreateDirectory(Path.Combine(source, "addons")).FullName;
+        string userFile = Path.Combine(nested, "notes.txt");
+        File.WriteAllText(userFile, "keep");
+
+        Assert.Null(service.DeployAddons().Warning);
+        Assert.True(File.Exists(userFile));
+
+        // Even if an AutoEnter subfolder exists inside, a folder with its own toc.xml is treated as a real addon.
+        Bundle(nested, "AutoEnter");
+        File.WriteAllText(Path.Combine(nested, "toc.xml"), "<Addon/>");
+
+        Assert.Null(service.DeployAddons().Warning);
+        Assert.True(Directory.Exists(nested));
+        Assert.True(File.Exists(userFile));
+    }
+
+    [Fact]
+    public void Duplicate_Nested_Addons_Symlink_Is_Not_Deleted()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        Bundle(source, "AutoEnter");
+        string external = dir.Sub("external-addons");
+        string targetFile = Bundle(external, "AutoEnter");
+        Directory.CreateSymbolicLink(Path.Combine(source, "addons"), external);
+
+        Assert.Null(service.DeployAddons().Warning);
+        Assert.True(Directory.Exists(Path.Combine(source, "addons")));
+        Assert.True(File.Exists(targetFile));
     }
 
     [Fact]
