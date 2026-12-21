@@ -119,5 +119,110 @@ public sealed class AddonDeploymentTests : IDisposable
         Assert.Equal($"Launcher v{typeof(MainViewModel).Assembly.GetName().Version!.ToString(3)}", vm.LauncherVersion);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Switches_Survive_Repeated_Deploys_And_Restore_Without_Losing_User_Files(bool inPlace)
+    {
+        string root = inPlace ? service.GameAddonsDir : source;
+        var launcher = Launcher(root);
+        foreach (var name in GameLauncherService.SwitchableAddons)
+            Bundle(root, name);
+        Bundle(root, "NexusGamepad");
+        Assert.Null(launcher.DeployAddons().Warning);
+        var custom = Path.Combine(roaming, "NexusGuide", "custom.txt");
+        File.WriteAllText(custom, "keep");
+        config.DisabledAddons = [.. GameLauncherService.SwitchableAddons];
+        for (int run = 0; run < 2; run++)
+        {
+            var result = launcher.DeployAddons();
+            Assert.Null(result.Warning);
+            Assert.Empty(result.Addons);
+            foreach (var folder in new[] { service.GameAddonsDir, roaming })
+                foreach (var name in config.DisabledAddons)
+                    Assert.False(File.Exists(Path.Combine(folder, name, "toc.xml")));
+        }
+        if (!inPlace) Assert.True(File.Exists(Path.Combine(source, "AutoEnter", "toc.xml")));
+        config.DisabledAddons.Clear();
+        Assert.Equal(5, launcher.DeployAddons().Addons.Length);
+        foreach (var folder in new[] { service.GameAddonsDir, roaming })
+            foreach (var name in GameLauncherService.SwitchableAddons)
+                Assert.True(File.Exists(Path.Combine(folder, name, "toc.xml")));
+        Assert.Equal("keep", File.ReadAllText(custom));
+    }
+
+    [Fact]
+    public void Only_Explicit_Bundle_Names_Are_Managed()
+    {
+        Bundle(source, "NexusGuide");
+        Bundle(source, "AutoEnter");
+        Bundle(roaming, "UserAddon");
+        Assert.Null(service.DeployAddons().Warning);
+        config.DisabledAddons = ["nexusguide", "UserAddon"];
+        Assert.Equal(["AutoEnter"], service.DeployAddons().Addons);
+        Assert.False(File.Exists(Path.Combine(roaming, "NexusGuide", "toc.xml")));
+        Assert.True(File.Exists(Path.Combine(roaming, "UserAddon", "toc.xml")));
+    }
+
+    [Fact]
+    public async Task Addon_Changes_Roundtrip_And_Preserve_Other_Settings()
+    {
+        var store = new ConfigStore(new LauncherHome(dir.Sub("prefs")));
+        config.AutoAttachBugScreenshots = false;
+        var prefs = new SettingsViewModel(config, store, config.ActiveProfile(), null, "test", _ => Task.CompletedTask, null);
+        Assert.Equal(5, prefs.EnabledCount);
+        prefs.GamepadEnabled = true;
+        prefs.NexusGuide = prefs.AutoEnter = false;
+        Assert.Equal(4, prefs.EnabledCount);
+        Assert.True(prefs.Modified);
+        await prefs.SaveCommand.ExecuteAsync(null);
+        Assert.Null(prefs.SaveError);
+        Assert.False(prefs.Modified);
+        LauncherConfig restored = store.Load();
+        Assert.Equal(["AutoEnter", "NexusGuide"], restored.DisabledAddons);
+        Assert.True(restored.Gamepad.Enabled);
+        Assert.False(restored.AutoAttachBugScreenshots);
+    }
+
+    [Fact]
+    public async Task Inline_Preferences_Share_A_Draft_And_Can_Be_Discarded()
+    {
+        var vm = MainViewModel.CreatePreview(dir.Sub("view"));
+        vm.SelectTabCommand.Execute("addons");
+        Assert.True(vm.IsAddonsTab);
+        var prefs = vm.Preferences!;
+        prefs.GamepadEnabled = true;
+        prefs.NexusHousing = false;
+        vm.OpenSettings();
+        Assert.True(vm.IsSettingsTab);
+        Assert.Same(prefs, vm.Preferences);
+        Assert.True(vm.Preferences!.GamepadEnabled);
+        prefs.ChooseSectionCommand.Execute("controls");
+        vm.ResetPreferencesCommand.Execute(null);
+        Assert.True(vm.Preferences!.IsControls);
+        Assert.True(vm.Preferences.NexusHousing);
+        Assert.False(vm.Preferences!.GamepadEnabled);
+        vm.Preferences.NexusUIFixes = false;
+        await vm.Preferences.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(["NexusUIFixes"], vm.Config.DisabledAddons);
+    }
+
+    [Fact]
+    public void Gamepad_Off_On_Retains_Local_Files()
+    {
+        Bundle(source, "NexusGamepad");
+        config.Gamepad.Enabled = true;
+        Assert.Null(service.DeployAddons().Warning);
+        var custom = Path.Combine(roaming, "NexusGamepad", "custom.txt");
+        File.WriteAllText(custom, "keep");
+        config.Gamepad.Enabled = false;
+        Assert.Null(service.DeployAddons().Warning);
+        Assert.Empty(Directory.GetFiles(roaming, "toc.xml", SearchOption.AllDirectories));
+        config.Gamepad.Enabled = true;
+        Assert.Null(service.DeployAddons().Warning);
+        Assert.True(File.Exists(Path.Combine(roaming, "NexusGamepad", "toc.xml")));
+        Assert.Equal("keep", File.ReadAllText(custom));
+    }
+
     public void Dispose() => dir.Dispose();
 }

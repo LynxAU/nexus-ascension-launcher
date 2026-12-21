@@ -58,6 +58,7 @@ jobs:
           cp -r addons out/linux-x64/addons
           cp packaging/linux/install-desktop-entry.sh out/linux-x64/
           cp LICENSE out/win-x64/ && cp LICENSE out/linux-x64/
+          cp docs/lucide-license.txt out/win-x64/ && cp docs/lucide-license.txt out/linux-x64/
           chmod +x out/linux-x64/NexusAscension.Launcher out/linux-x64/install-desktop-entry.sh
           (cd out/win-x64 && zip -r -q "../../dist/nexus-ascension-launcher-${TAG}-win-x64.zip" .)
           (cd out/linux-x64 && zip -r -q "../../dist/nexus-ascension-launcher-${TAG}-linux-x64.zip" .)

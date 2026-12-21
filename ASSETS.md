@@ -28,6 +28,8 @@ science-fiction motifs (planets, nebulae, rings, a glowing shard, hexagonal and 
 | `Assets/Brand/wildstar-logo.webp` | 1200 x 123 | the "NEXUS ASCENSION" wordmark (the file name is kept so the layout code is unchanged) |
 | `Assets/icon.png` | 256 x 256 | application icon: the emblem on a dark disc |
 | `Assets/News/scene-01.webp` to `scene-24.webp` | 256 x 238 | news thumbnails: planets, rings, shards and tech frames in six palettes |
+| `Assets/Brand/ascension.webp`, `art.webp`, `chua.webp`, `world.webp`, `hud.png`, `nexus.png`, `title.png` | various | Nexus Ascension launcher Home panorama, brand emblem, wordmark, HUD rings and news/sidebar artwork |
+| `Assets/Brand/*.png` (UI icons) | 48 x 48 | navigation, addon and control icons rasterized from [Lucide](docs/lucide-license.txt) (ISC licence; see [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)) |
 
 "WildStar" and "NCSOFT" are trademarks of their owners. Nexus Ascension is a fan project and is not affiliated with
 them. If you believe something here infringes your rights, please tell us through [SECURITY.md](SECURITY.md)'s contact

@@ -14,6 +14,9 @@ public class LauncherConfig
     /// <summary>Public builds check for a signed launcher update at start (Updater/). False turns that off; so does <c>--no-update</c>.</summary>
     public bool AutoUpdate { get; set; } = true;
 
+    /// <summary>Bundled addon manifests to suspend. NexusGamepad uses Gamepad.Enabled.</summary>
+    public List<string> DisabledAddons { get; set; } = [];
+
     public string GameTitle { get; set; } = "WildStar";
     public string GameBuild { get; set; } = "16042";
 

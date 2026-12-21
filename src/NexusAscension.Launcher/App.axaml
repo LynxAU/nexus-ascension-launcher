@@ -11,7 +11,7 @@
     <Application.Styles>
         <FluentTheme>
             <FluentTheme.Palettes>
-                <ColorPaletteResources x:Key="Dark" Accent="#1A8E97"/>
+                <ColorPaletteResources x:Key="Dark" Accent="#55D9FF"/>
             </FluentTheme.Palettes>
         </FluentTheme>
         <StyleInclude Source="/Styles/Ascension.axaml"/>

@@ -2,8 +2,6 @@ using System;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
 using NexusAscension.Launcher.ViewModels;
 
@@ -11,17 +9,10 @@ namespace NexusAscension.Launcher.Views;
 
 public partial class MainWindow : Window
 {
-    // Key art from the game client (UI\Assets\Textures\Matchmaker_Background_*).
-    static readonly string[] KeyArt =
-        ["worldstory", "expeditions", "adventures", "dungeons", "warplots", "battlegrounds", "arenas"];
-
     readonly DispatcherTimer _statusTimer;
     readonly DispatcherTimer _feedTimer;
     readonly DispatcherTimer _gameTimer;
-    readonly DispatcherTimer _artTimer;
     bool _closing;
-    int _artIndex;
-    bool _showingA = true;
 
     public MainWindow() : this(new MainViewModel()) { }
 
@@ -30,35 +21,16 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = vm;
         vm.RequestLoginDialog += ShowLoginDialog;
-        vm.RequestSettingsDialog += ShowSettingsDialog;
         vm.RequestScreenshotPicker += ShowScreenshotPicker;
         vm.Confirm = ConfirmAsync;
         _gameTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _gameTimer.Tick += (_, _) => vm.RefreshGameState();
-        _gameTimer.Start();
+        if (!vm.IsPreview) _gameTimer.Start();
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _statusTimer.Tick += async (_, _) => await vm.RefreshStatus();
         _feedTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
         _feedTimer.Tick += async (_, _) => await vm.RefreshFeed();
-
-        ArtA.Source = LoadArt(KeyArt[0]);
-        _artTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-        _artTimer.Tick += (_, _) => ShowNextArt();
-    }
-
-    static Bitmap LoadArt(string name) =>
-        new(AssetLoader.Open(new Uri($"avares://NexusAscension.Launcher/Assets/Art/{name}.webp")));
-
-    void ShowNextArt()
-    {
-        _artIndex = (_artIndex + 1) % KeyArt.Length;
-        Image incoming = _showingA ? ArtB : ArtA;
-        Image outgoing = _showingA ? ArtA : ArtB;
-        incoming.Source = LoadArt(KeyArt[_artIndex]);
-        incoming.Opacity = 1;
-        outgoing.Opacity = 0;
-        _showingA = !_showingA;
     }
 
     void OnTitleBarPressed(object? sender, PointerPressedEventArgs e)
@@ -125,22 +97,11 @@ public partial class MainWindow : Window
         }
     }
 
-    async void ShowSettingsDialog()
+    void OnAccountTapped(object? sender, TappedEventArgs e)
     {
-        var vm = (MainViewModel)DataContext!;
-        SettingsDialog? dialog = null;
-        var settingsVm = new SettingsViewModel(vm.Config, vm.ConfigStore, vm.Profile, vm.IsLoggedIn ? vm.AccountName : null,
-            vm.Account.SecretStoreKind,
-            profileChanged =>
-            {
-                vm.ApplySettings(profileChanged);
-                dialog?.Close();
-                return System.Threading.Tasks.Task.CompletedTask;
-            },
-            vm.IsLoggedIn ? vm.SignOutAsync : null,
-            vm.Gamepad);
-        dialog = new SettingsDialog { DataContext = settingsVm };
-        await dialog.ShowDialog(this);
+        if (DataContext is not MainViewModel vm) return;
+        vm.OpenSettings();
+        vm.Preferences!.Section = "server";
     }
 
     void OnNewsTapped(object? sender, TappedEventArgs e)
@@ -172,7 +133,6 @@ public partial class MainWindow : Window
         _ = ((MainViewModel)DataContext!).CheckForUpdateAsync();
         _statusTimer.Start();
         _feedTimer.Start();
-        _artTimer.Start();
     }
 
     // A sign-in that wasn't remembered is revoked on the server before the window goes (at most 3 s).
@@ -191,7 +151,6 @@ public partial class MainWindow : Window
     {
         _statusTimer.Stop();
         _feedTimer.Stop();
-        _artTimer.Stop();
         _gameTimer.Stop();
         if (DataContext is MainViewModel vm)
         {

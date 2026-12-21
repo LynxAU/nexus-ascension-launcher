@@ -1,0 +1,384 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:NexusAscension.Launcher.ViewModels"
+        xmlns:core="using:NexusAscension.Launcher.Core"
+        x:Class="NexusAscension.Launcher.Views.SettingsView"
+        x:DataType="vm:SettingsViewModel">
+    <Grid Margin="32,22,32,18" RowDefinitions="*,64">
+        <Grid IsVisible="{Binding !ShowAddons}" ColumnDefinitions="271,22,*">
+            <Border Classes="glass" ClipToBounds="True">
+                <Grid RowDefinitions="Auto,*,135">
+                    <TextBlock Text="SETTINGS" FontSize="23" FontWeight="Black" LetterSpacing="1" Foreground="White" Margin="20,22,0,20"/>
+                    <StackPanel Grid.Row="1" Spacing="8" Margin="12,0">
+                        <Button Theme="{StaticResource NxGlassButton}" Classes="section" Classes.active="{Binding IsGame}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="game" Height="52" HorizontalAlignment="Stretch">
+                            <StackPanel Orientation="Horizontal" Width="208" Spacing="14">
+                                <Image Source="/Assets/Brand/hard-drive.png" Width="21"/>
+                                <TextBlock Text="Game installation" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Theme="{StaticResource NxGlassButton}" Classes="section" Classes.active="{Binding IsServer}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="server" Height="52" HorizontalAlignment="Stretch">
+                            <StackPanel Orientation="Horizontal" Width="208" Spacing="14">
+                                <Image Source="/Assets/Brand/radio.png" Width="21"/>
+                                <TextBlock Text="Server &amp; account" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Theme="{StaticResource NxGlassButton}" Classes="section" Classes.active="{Binding IsControls}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="controls" Height="52" HorizontalAlignment="Stretch">
+                            <StackPanel Orientation="Horizontal" Width="208" Spacing="14">
+                                <Image Source="/Assets/Brand/gamepad-2.png" Width="21"/>
+                                <TextBlock Text="Controller" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Theme="{StaticResource NxGlassButton}" Classes="section" Classes.active="{Binding IsReports}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="reports" Height="52" HorizontalAlignment="Stretch">
+                            <StackPanel Orientation="Horizontal" Width="208" Spacing="14">
+                                <Image Source="/Assets/Brand/camera.png" Width="21"/>
+                                <TextBlock Text="Bug reports" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <Panel Grid.Row="2" ClipToBounds="True">
+                        <Image Source="/Assets/Brand/chua.webp" Stretch="UniformToFill"/>
+                        <Border>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                    <GradientStop Offset="0" Color="#0F2036"/>
+                                    <GradientStop Offset="1" Color="#00102036"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                    </Panel>
+                </Grid>
+            </Border>
+            <Border Grid.Column="2" Classes="glass" Padding="26,20">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,4">
+                        <TextBlock Text="{Binding Heading}" Foreground="#F4F8FF" FontSize="23" FontWeight="Bold"/>
+                        <Border Grid.Column="1" Height="1" Margin="20,0,0,0" Background="#304866"/>
+                    </Grid>
+                    <Panel Grid.Row="1">
+                        <ScrollViewer IsVisible="{Binding IsGame}" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,12,0">
+                                <!-- Game path: text box with a browse button on the end. -->
+                                <TextBlock Classes="caption" Text="GAME FOLDER" Margin="2,18,0,6"/>
+                                <TextBlock Text="The WildStar folder that holds Client64 — or pick WildStar64.exe inside it."
+                                           FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,10"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Classes="nx" Text="{Binding GamePath}" PlaceholderText="{Binding PathPlaceholder}"/>
+                                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Width="42" Height="42" Padding="0"
+                                            Margin="8,0,0,0" ToolTip.Tip="Browse for the game folder or exe">
+                                        <Path Data="{StaticResource NxIconFolder}" Width="18" Height="18" Stretch="Uniform"
+                                              Fill="{Binding $parent[Button].Foreground}"/>
+                                        <Button.Flyout>
+                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                <MenuItem Header="Choose folder…" Click="OnBrowseFolderClick"/>
+                                                <MenuItem Header="Choose .exe…" Click="OnBrowseExeClick"/>
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Scan, Repair timestamps, and what the path check found. -->
+                                <Grid ColumnDefinitions="Auto,Auto,*" Margin="0,10,0,0">
+                                    <Button Theme="{StaticResource NxGlassButton}" Height="34" Padding="12,0"
+                                            Command="{Binding ScanCommand}" IsEnabled="{Binding !Scanning}"
+                                            ToolTip.Tip="Find the WildStar install automatically">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <Path Data="{StaticResource NxIconSearch}" Width="13" Height="13" Stretch="Uniform"
+                                                  Fill="{Binding $parent[Button].Foreground}" VerticalAlignment="Center"/>
+                                            <Panel VerticalAlignment="Center">
+                                                <TextBlock Text="SCAN" FontWeight="SemiBold" LetterSpacing="1.5"
+                                                           IsVisible="{Binding !Scanning}"/>
+                                                <TextBlock Text="SCANNING…" FontWeight="SemiBold" LetterSpacing="1.5"
+                                                           IsVisible="{Binding Scanning}"/>
+                                            </Panel>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="34" Padding="12,0"
+                                            Margin="8,0,0,0" Command="{Binding RepairTimestampsCommand}"
+                                            IsVisible="{Binding PathOk}" IsEnabled="{Binding !Repairing}"
+                                            ToolTip.Tip="Fix file timestamps from Patch/*.index for Archive.org / ZIP installs">
+                                        <Panel VerticalAlignment="Center">
+                                            <TextBlock Text="REPAIR TIMESTAMPS" FontWeight="SemiBold" LetterSpacing="1.2"
+                                                       IsVisible="{Binding !Repairing}"/>
+                                            <TextBlock Text="REPAIRING…" FontWeight="SemiBold" LetterSpacing="1.2"
+                                                       IsVisible="{Binding Repairing}"/>
+                                        </Panel>
+                                    </Button>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="7" Margin="14,0,0,0"
+                                                VerticalAlignment="Center">
+                                        <Ellipse Classes="pathDot" Classes.ok="{Binding PathOk}" Width="7" Height="7"
+                                                 VerticalAlignment="Center">
+                                            <Ellipse.IsVisible>
+                                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                    <Binding Path="PathOk"/>
+                                                    <Binding Path="PathBad"/>
+                                                </MultiBinding>
+                                            </Ellipse.IsVisible>
+                                        </Ellipse>
+                                        <TextBlock Classes="pathStatus" Classes.ok="{Binding PathOk}" Classes.bad="{Binding PathBad}"
+                                                   Text="{Binding PathStatus}" FontSize="13" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="473"
+                                                   ToolTip.Tip="{Binding PathStatus}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Game language: only the languages the install holds. -->
+                                <TextBlock Classes="caption" Text="GAME LANGUAGE" Margin="2,18,0,6"/>
+                                <ComboBox Classes="nx" ItemsSource="{Binding Languages}" SelectedItem="{Binding SelectedLanguage}"
+                                          IsEnabled="{Binding HasLanguages}" HorizontalAlignment="Stretch" Height="42"/>
+                                <TextBlock Classes="pathStatus" Classes.ok="{Binding HasLanguages}" Text="{Binding LanguageStatus}"
+                                           FontSize="13" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer IsVisible="{Binding IsServer}" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,12,0">
+                                <!-- Server profile: which Nexus Ascension deployment to sign in to and play on. -->
+                                <TextBlock Classes="caption" Text="SERVER" Margin="2,18,0,6"/>
+                                <TextBlock Text="Each server keeps its own sign-in. Start with --profile &lt;id&gt; to pick one for a single run."
+                                           FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,10"/>
+                                <ComboBox Classes="nx" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
+                                          HorizontalAlignment="Stretch" Height="42">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="core:ServerProfile">
+                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock Classes="pathStatus" Classes.bad="{Binding ProfileBad}" Classes.ok="{Binding !ProfileBad}"
+                                           Text="{Binding ProfileStatus}" FontSize="13" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                                <!-- Account: who is signed in here, and sign-out. -->
+                                <TextBlock Classes="caption" Text="ACCOUNT" Margin="2,24,0,6"/>
+                                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                                    <TextBlock Text="{Binding AccountStatus}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"
+                                               Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,12,0"/>
+                                    <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="34" Padding="14,0"
+                                            Command="{Binding SignOutCommand}" IsVisible="{Binding CanSignOut}"
+                                            IsEnabled="{Binding !SigningOut}" ToolTip.Tip="Revoke this computer's sign-in on the server">
+                                        <TextBlock Text="SIGN OUT" FontWeight="SemiBold" LetterSpacing="1.5"/>
+                                    </Button>
+                                </Grid>
+
+                                <TextBlock Classes="caption" Text="ACTIVE CONNECTION" Margin="2,22,0,10"/>
+                                    <ItemsControl ItemsSource="{Binding $parent[Window].((vm:MainViewModel)DataContext).Services}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="vm:ServiceStatusRow">
+                                                <Border Classes="pill" Padding="9,3" ToolTip.Tip="{Binding Tip}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <Ellipse Width="7" Height="7" Fill="{Binding DotColor}" VerticalAlignment="Center"/>
+                                                        <TextBlock Classes="caption" Text="{Binding Label}" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource NxTextSecondaryBrush}"/>
+                                                        <TextBlock Text="{Binding LatencyText}" FontSize="10" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource NxTextMutedBrush}"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer IsVisible="{Binding IsControls}" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,12,0">
+                                <!-- Controller / Gamepad Mode (opt-in Beta): standalone bridge + NexusGamepad addon. -->
+                                <TextBlock Classes="caption" Text="CONTROLS (BETA)" Margin="2,18,0,6"/>
+                                <CheckBox Content="Enable Controller / Gamepad Mode" IsChecked="{Binding GamepadEnabled}"
+                                          Foreground="{StaticResource NxTextBrush}" FontSize="13" Margin="0,2,0,0"/>
+                                <TextBlock Text="Use the NexusGamepad 3×4 crossbar and controller bridge. Switch off to return to keyboard and mouse."
+                                           FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"
+                                           Margin="2,4,0,10"/>
+
+                                <Border Classes="pill" HorizontalAlignment="Left" Padding="11,5">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Ellipse Classes="pathDot" Classes.ok="{Binding ControllerConnected}" Width="7" Height="7"
+                                                 VerticalAlignment="Center"/>
+                                        <TextBlock Classes="pathStatus" Classes.ok="{Binding ControllerConnected}"
+                                                   Text="{Binding ControllerStatus}" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel IsVisible="{Binding GamepadEnabled}" Margin="0,12,0,0" Spacing="10">
+                                    <Grid ColumnDefinitions="*,12,*">
+                                        <StackPanel Grid.Column="0" Spacing="4">
+                                            <TextBlock Text="Button glyphs" FontSize="13"
+                                                       Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,0"/>
+                                            <ComboBox Classes="nx" ItemsSource="{Binding GlyphStyles}"
+                                                      SelectedItem="{Binding SelectedGlyphStyle}" HorizontalAlignment="Stretch" Height="40"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="4">
+                                            <TextBlock Text="Preset layout" FontSize="13"
+                                                       Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,0"/>
+                                            <ComboBox Classes="nx" ItemsSource="{Binding Presets}"
+                                                      SelectedItem="{Binding SelectedPreset}" HorizontalAlignment="Stretch" Height="40"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2,0,0">
+                                        <TextBlock Grid.Column="0" Text="Camera sensitivity" FontSize="13" VerticalAlignment="Center"
+                                                   Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,12,0"/>
+                                        <Slider Grid.Column="1" Minimum="0.4" Maximum="2.5" TickFrequency="0.1"
+                                                IsSnapToTickEnabled="True" Value="{Binding CameraSensitivity}"
+                                                VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding CameraSensitivityText}" FontSize="13"
+                                                   FontWeight="SemiBold" Foreground="{StaticResource NxTealBrush}"
+                                                   VerticalAlignment="Center" Margin="12,0,2,0" MinWidth="36" TextAlignment="Right"/>
+                                    </Grid>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="20">
+                                        <CheckBox Content="Invert Y-axis" IsChecked="{Binding InvertCameraY}"
+                                                  Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="13"/>
+                                        <CheckBox Content="Outer-ring sprint" IsChecked="{Binding OuterRingSprint}"
+                                                  Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="13"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer IsVisible="{Binding IsReports}" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,12,0">
+                                <!-- Bug reports: automatic screenshot upload while playing. -->
+                                <TextBlock Classes="caption" Text="AUTOMATIC UPLOADS" Margin="2,18,0,6"/>
+                                <CheckBox Content="Auto-attach screenshots to recent /bugreport tickets while playing"
+                                          IsChecked="{Binding AutoAttachBugScreenshots}"
+                                          Foreground="{StaticResource NxTextBrush}" FontSize="13" Margin="0,2,0,0"/>
+                                <TextBlock Text="While you play, the launcher watches your WildStar Screenshots folder. It converts BMP files to PNG and uploads screenshots taken around a /bugreport to the corresponding ticket."
+                                           FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"
+                                           Margin="2,4,0,0"/>
+                                <TextBlock Classes="caption" Text="MANUAL UPLOADS" Margin="2,24,0,8"/>
+                                <TextBlock Text="Choose Attach Screenshots on the launch bar to select individual images and a ticket." Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="13"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Panel>
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid RowDefinitions="75,*,12,*,12,*" ColumnDefinitions="*,16,*" IsVisible="{Binding ShowAddons}">
+            <StackPanel Grid.ColumnSpan="3" Spacing="5">
+                <TextBlock Text="ADDONS" FontSize="26" FontWeight="Black" LetterSpacing="1" Foreground="White"/>
+                <TextBlock Text="Choose which bundled addons load the next time you start WildStar." Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="14"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="7" Margin="0,0,0,14" VerticalAlignment="Center">
+                <TextBlock Text="{Binding EnabledCount}" FontWeight="Bold" Foreground="#64DFFF" FontSize="18"/>
+                <TextBlock Text="/ 6 ENABLED" Classes="caption" VerticalAlignment="Center"/>
+            </StackPanel>
+            <Border Grid.Row="1" Grid.Column="0" Classes="glass" Padding="20,8" Classes.enabled="{Binding AutoEnter}">
+                <Grid ColumnDefinitions="74,*,Auto">
+                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#6653dbff" BorderThickness="1" Background="#1653dbff" HorizontalAlignment="Left">
+                        <Image Width="30" Source="/Assets/Brand/rocket.png"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="Auto Enter" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
+                        <TextBlock Text="Enter the world automatically from the character selection screen." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding AutoEnter, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Auto Enter"/>
+                </Grid>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="2" Classes="glass" Padding="20,8" Classes.enabled="{Binding NexusBugReport}">
+                <Grid ColumnDefinitions="74,*,Auto">
+                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#66ffab60" BorderThickness="1" Background="#16ffab60" HorizontalAlignment="Left">
+                        <Image Width="30" Source="/Assets/Brand/bug.png"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="Nexus Bug Report" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
+                        <TextBlock Text="Report bugs in game and review your tickets with /bug and /tickets." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusBugReport, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus Bug Report"/>
+                </Grid>
+            </Border>
+            <Border Grid.Row="3" Grid.Column="0" Classes="glass" Padding="20,8" Classes.enabled="{Binding GamepadEnabled}">
+                <Grid ColumnDefinitions="74,*,Auto">
+                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#66ac9aff" BorderThickness="1" Background="#16ac9aff" HorizontalAlignment="Left">
+                        <Image Width="30" Source="/Assets/Brand/gamepad-2.png"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="Nexus Gamepad" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
+                        <TextBlock Text="Use a controller and a 3×4 action bar. Configure the layout in Settings." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding GamepadEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus Gamepad"/>
+                </Grid>
+            </Border>
+            <Border Grid.Row="3" Grid.Column="2" Classes="glass" Padding="20,8" Classes.enabled="{Binding NexusGuide}">
+                <Grid ColumnDefinitions="74,*,Auto">
+                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#6664ebbb" BorderThickness="1" Background="#1664ebbb" HorizontalAlignment="Left">
+                        <Image Width="30" Source="/Assets/Brand/compass.png"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="Nexus Guide" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
+                        <TextBlock Text="Follow a leveling route with quest tips and waypoints. Open with /guide." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusGuide, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus Guide"/>
+                </Grid>
+            </Border>
+            <Border Grid.Row="5" Grid.Column="0" Classes="glass" Padding="20,8" Classes.enabled="{Binding NexusHousing}">
+                <Grid ColumnDefinitions="74,*,Auto">
+                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#66ffd168" BorderThickness="1" Background="#16ffd168" HorizontalAlignment="Left">
+                        <Image Width="30" Source="/Assets/Brand/house.png"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="Nexus Housing" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
+                        <TextBlock Text="Access Skyplot tools for your home on Nexus." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusHousing, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus Housing"/>
+                </Grid>
+            </Border>
+            <Border Grid.Row="5" Grid.Column="2" Classes="glass" Padding="20,8" Classes.enabled="{Binding NexusUIFixes}">
+                <Grid ColumnDefinitions="74,*,Auto">
+                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#6673acff" BorderThickness="1" Background="#1673acff" HorizontalAlignment="Left">
+                        <Image Width="30" Source="/Assets/Brand/panels-top-left.png"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="Nexus UI Fixes" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
+                        <TextBlock Text="Fix quest tracking, map markers and other interface issues." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusUIFixes, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus UI Fixes"/>
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="0,16,0,0">
+            <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                <TextBlock Text="You have unsaved changes." FontSize="13" Foreground="#FFD371" IsVisible="{Binding Modified}"/>
+                <TextBlock Text="{Binding SaveError}" FontSize="13" TextWrapping="Wrap" Foreground="#FFAFAF" MaxLines="2"
+                           ToolTip.Tip="{Binding SaveError}" IsVisible="{Binding SaveError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            </StackPanel>
+            <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Content="Discard changes" Height="40" Margin="0,0,18,0"
+                    IsVisible="{Binding Modified}" Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).ResetPreferencesCommand}"/>
+            <Button Grid.Column="2" Theme="{StaticResource NxPlayButton}" Command="{Binding SaveCommand}" Width="193" Height="44">
+                <TextBlock Text="SAVE CHANGES" FontSize="13" FontWeight="Black" Foreground="#211609" LetterSpacing="1"/>
+            </Button>
+        </Grid>
+    </Grid>
+    <UserControl.Styles>
+        <Style Selector="Button.section">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.section.active">
+            <Setter Property="Foreground" Value="#F0FBFF"/>
+            <Setter Property="Background" Value="#193D57"/>
+            <Setter Property="BorderBrush" Value="#4889AB"/>
+        </Style>
+        <Style Selector="Border.glass.enabled">
+            <Setter Property="BorderBrush" Value="#396180"/>
+        </Style>
+        <Style Selector="Ellipse.pathDot">
+            <Setter Property="Fill" Value="{StaticResource NxOfflineBrush}"/>
+        </Style>
+        <Style Selector="Ellipse.pathDot.ok">
+            <Setter Property="Fill" Value="{StaticResource NxOnlineBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.pathStatus">
+            <Setter Property="Foreground" Value="{StaticResource NxTextMutedBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.pathStatus.ok">
+            <Setter Property="Foreground" Value="{StaticResource NxTextSecondaryBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.pathStatus.bad">
+            <Setter Property="Foreground" Value="#FFB3B5"/>
+        </Style>
+    </UserControl.Styles>
+</UserControl>

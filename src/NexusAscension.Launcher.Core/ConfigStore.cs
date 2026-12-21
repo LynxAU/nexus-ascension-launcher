@@ -59,6 +59,7 @@ public sealed class ConfigStore(LauncherHome home, string? previousConfigPath = 
     {
         c.Profiles ??= [];
         c.ProtonEnvironment ??= new();
+        c.DisabledAddons ??= [];
         c.Gamepad ??= new();
         c.Gamepad.Normalize();
         if (ServerProfiles.Find(c.AllProfiles, c.Profile) is null)

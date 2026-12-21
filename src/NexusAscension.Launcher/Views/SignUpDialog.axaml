@@ -8,15 +8,15 @@
         Width="420" SizeToContent="Height" CanResize="False"
         WindowDecorations="None"
         WindowStartupLocation="CenterOwner"
-        Background="#070D15">
+        Background="#091526">
 
-    <Border BorderBrush="#1C3440" BorderThickness="1">
+    <Border BorderBrush="#254664" BorderThickness="1">
         <Panel>
             <!-- Backdrop: the same navy gradient and teal glow as the main window. -->
             <Border>
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                        <GradientStop Offset="0" Color="#070D15"/>
+                        <GradientStop Offset="0" Color="#091526"/>
                         <GradientStop Offset="1" Color="#04070B"/>
                     </LinearGradientBrush>
                 </Border.Background>
@@ -39,7 +39,7 @@
             </Button>
 
             <StackPanel Margin="40,30,40,28" Spacing="0">
-                <Image Source="/Assets/Brand/sigil.webp" Width="56" Height="56" HorizontalAlignment="Center"/>
+                <Image Source="/Assets/Brand/nexus.png" Width="56" Height="56" HorizontalAlignment="Center"/>
                 <TextBlock Classes="overline" Text="NEXUS ASCENSION" HorizontalAlignment="Center" Margin="0,12,0,0"/>
                 <TextBlock Text="Create your account" FontSize="20" FontWeight="SemiBold"
                            Foreground="{StaticResource NxTextBrush}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
@@ -65,10 +65,10 @@
                                HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"
                                Foreground="{StaticResource NxTextMutedBrush}"/>
                     <Grid ColumnDefinitions="*,Auto,*" Margin="0,16,0,0">
-                        <Border Grid.Column="0" Height="1" Background="#1C3440" VerticalAlignment="Center"/>
+                        <Border Grid.Column="0" Height="1" Background="#254664" VerticalAlignment="Center"/>
                         <TextBlock Grid.Column="1" Text="or with a password" FontSize="11" Margin="10,0"
                                    Foreground="{StaticResource NxTextMutedBrush}"/>
-                        <Border Grid.Column="2" Height="1" Background="#1C3440" VerticalAlignment="Center"/>
+                        <Border Grid.Column="2" Height="1" Background="#254664" VerticalAlignment="Center"/>
                     </Grid>
                 </StackPanel>
 

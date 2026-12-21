@@ -28,6 +28,8 @@ public partial class MainViewModel
     partial void OnIsLoggedInChanged(bool value)
     {
         if (!value) ClearTemplates();
+        Preferences?.UpdateAccount(Profile, value ? AccountName : null, Account.SecretStoreKind,
+            value && !IsPreview ? SignOutAsync : null);
     }
 
     async Task LoadTemplatesAsync()

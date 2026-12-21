@@ -81,7 +81,6 @@ public partial class MainViewModel : ObservableObject
     }
 
     public event Action? RequestLoginDialog;
-    public event Action? RequestSettingsDialog;
 
     public LauncherConfig Config => _config;
     public ConfigStore ConfigStore => _configStore;
@@ -189,7 +188,7 @@ public partial class MainViewModel : ObservableObject
         if (notice is not null)
             PlayStatus = notice;
         else if (_launcher.InstallProblem is null)
-            PlayStatus = "Signed in. Play starts the game signed in.";
+            PlayStatus = "Signed in and ready to play.";
     }
 
     [RelayCommand]
@@ -200,7 +199,7 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void OpenSettings() => RequestSettingsDialog?.Invoke();
+    public void OpenSettings() => SelectTab("settings");
 
     /// <summary>Settings' sign-out: revokes this computer's device on the server and forgets it here.</summary>
     public async Task SignOutAsync()
@@ -254,6 +253,20 @@ public partial class MainViewModel : ObservableObject
     {
         if (Busy)
             return;
+        if (Preferences is { Modified: true } draft && Confirm != null)
+        {
+            if (!await Confirm("Save your Addons and Settings changes before starting the game? Choose No to go back and review them."))
+            {
+                if (!IsPreferencesTab) SelectTab(draft.ShowAddons ? "addons" : "settings");
+                return;
+            }
+            await draft.SaveCommand.ExecuteAsync(null);
+            if (draft.SaveError != null || draft.Modified)
+            {
+                SelectTab("settings");
+                return;
+            }
+        }
         RefreshGameState();
         Busy = true;
         try

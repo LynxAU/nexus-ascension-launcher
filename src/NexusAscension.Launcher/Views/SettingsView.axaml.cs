@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Avalonia.Controls;
-using Avalonia.Input;
+using Avalonia;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -10,50 +10,35 @@ using NexusAscension.Launcher.ViewModels;
 
 namespace NexusAscension.Launcher.Views;
 
-public partial class SettingsDialog : Window
+public partial class SettingsView : UserControl
 {
     DispatcherTimer? _controllerTimer;
 
-    public SettingsDialog()
+    public SettingsView()
     {
         InitializeComponent();
     }
 
-    protected override void OnOpened(EventArgs e)
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        base.OnOpened(e);
-        if (DataContext is SettingsViewModel vm)
-            vm.RefreshControllerStatus();
+        base.OnAttachedToVisualTree(e);
         _controllerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _controllerTimer.Tick += (_, _) => (DataContext as SettingsViewModel)?.RefreshControllerStatus();
+        _controllerTimer.Tick += (_, _) =>
+        {
+            if (IsEffectivelyVisible && DataContext is SettingsViewModel { IsControls: true, ShowAddons: false } vm)
+                vm.RefreshControllerStatus();
+        };
         _controllerTimer.Start();
     }
 
-    protected override void OnClosed(EventArgs e)
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _controllerTimer?.Stop();
         _controllerTimer = null;
-        base.OnClosed(e);
+        base.OnDetachedFromVisualTree(e);
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
-        {
-            Close();
-            e.Handled = true;
-            return;
-        }
-        base.OnKeyDown(e);
-    }
-
-    void OnDragPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            BeginMoveDrag(e);
-    }
-
-    void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+    IStorageProvider StorageProvider => TopLevel.GetTopLevel(this)!.StorageProvider;
 
     async void OnBrowseFolderClick(object? sender, RoutedEventArgs e)
     {

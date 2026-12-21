@@ -7,7 +7,7 @@ public sealed record LaunchResult(bool Started, bool LoggedIn, string? Warning);
 /// <summary>
 /// Starts the standard, unmodified client from the configured game folder (docs/client-launch.md). With a sign-in,
 /// it first asks authd for a one-time game login and passes it as <c>/account</c> + <c>/password</c>, so the client's
-/// login screen signs in by itself; without one, the player logs in at the
+/// login screen signs in by itself (Nexus Ascension design/LOGIN.md 5.3 B); without one, the player logs in at the
 /// game's own form. Windows: the launcher starts the client itself (WindowsLaunch). Linux: umu runs Proton, which runs
 /// the shim inside the prefix, which starts the client from launch.ini.
 /// The command line is never logged; the launch.ini copy of the login is removed as soon as it has been used.
@@ -182,33 +182,50 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
             foreach (string dir in UserAddonDirsOverride ?? GameSettings.WildStarAddonDirs(WinePrefix))
                 destinations.Add(Path.GetFullPath(dir));
 
+            var disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in SwitchableAddons)
+            {
+                if (config.DisabledAddons.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    disabled.Add(name);
+                foreach (string root in destinations)
+                    SyncManifest(Path.Combine(root, name), !disabled.Contains(name));
+            }
+
             // A zip extracted one level too deep can contain addons/addons/AutoEnter. The
             // wrapper is never an addon. Prefer the normal layout when both copies exist.
             if (source is null)
             {
                 if (!config.Gamepad.Enabled)
-                    RemoveGamepadAddon(destinations);
+                    SyncGamepadFolders(destinations, enabled: false);
                 return new(0, [], "No addons found beside the launcher, so character select won't enter the world by itself.");
             }
             source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
             string wrapper = Path.Combine(source, "addons");
-            if (!File.Exists(Path.Combine(source, "AutoEnter", "toc.xml")) &&
-                File.Exists(Path.Combine(wrapper, "AutoEnter", "toc.xml")))
+            static bool HasAutoEnter(string root) =>
+                File.Exists(Path.Combine(root, "AutoEnter", "toc.xml")) ||
+                File.Exists(Path.Combine(root, "AutoEnter", SuspendedManifest));
+            if (!HasAutoEnter(source) && HasAutoEnter(wrapper))
                 source = wrapper;
 
             bool gamepadEnabled = config.Gamepad.Enabled;
             // On Windows the launcher's addons and WildStar's Addons can be the same
             // directory. Never remove the shipped controller addon in that layout.
-            if (!gamepadEnabled)
-                RemoveGamepadAddon(destinations.Where(d => !destinations.Comparer.Equals(d, source)));
+            SyncGamepadFolders(destinations.Where(d => !destinations.Comparer.Equals(d, source)), gamepadEnabled);
 
+            bool foundBundle = false;
             int copied = 0;
             var names = new List<string>();
             foreach (string addon in Directory.EnumerateDirectories(source))
             {
+                string name = Path.GetFileName(addon);
+                if (disabled.Contains(name))
+                {
+                    foundBundle = true;
+                    continue;
+                }
                 if (!File.Exists(Path.Combine(addon, "toc.xml")))
                     continue;
-                string name = Path.GetFileName(addon);
+                foundBundle = true;
                 bool isGamepad = string.Equals(name, GamepadAddonName, StringComparison.OrdinalIgnoreCase);
                 if (!isGamepad || gamepadEnabled)
                     names.Add(name);
@@ -226,6 +243,8 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
                         foreach (string file in Directory.EnumerateFiles(addon, "*", SearchOption.AllDirectories))
                         {
                             string relative = Path.GetRelativePath(addon, file);
+                            if (relative.Equals(SuspendedManifest, StringComparison.OrdinalIgnoreCase))
+                                continue;
                             // Write the rendered settings once, never the template first.
                             if (isGamepad && relative.Equals(settings, StringComparison.OrdinalIgnoreCase))
                                 continue;
@@ -239,12 +258,28 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
                     }
                 }
             }
-            return names.Count > 0 ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
+            return foundBundle ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new(0, [], $"Addon install failed: {ex.Message}");
         }
+    }
+
+    // Only known bundle names are ever turned into paths. Preserve the addon's files
+    // and user changes. WildStar discovers an addon by its toc.xml manifest.
+    public static IReadOnlyList<string> SwitchableAddons { get; } =
+        ["AutoEnter", "NexusBugReport", "NexusGuide", "NexusHousing", "NexusUIFixes"];
+    const string SuspendedManifest = "toc.xml.nexus-disabled";
+
+    static void SyncManifest(string folder, bool enabled)
+    {
+        string manifest = Path.Combine(folder, "toc.xml");
+        string parked = Path.Combine(folder, SuspendedManifest);
+        if (enabled && !File.Exists(manifest) && File.Exists(parked))
+            File.Move(parked, manifest);
+        else if (!enabled && File.Exists(manifest))
+            File.Move(manifest, parked, overwrite: true);
     }
 
     // Reconnect also deploys while WildStar may still hold the previous copy.
@@ -283,13 +318,26 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         ? (ex.HResult & 0xffff) is 32 or 33
         : ex.HResult == 11;
 
-    static void RemoveGamepadAddon(IEnumerable<string> destinations)
+    // A separate gamepad deployment can be taken out of the load path without
+    // recursively deleting user files. The in-place bundle instead uses its Lua flag.
+    static void SyncGamepadFolders(IEnumerable<string> destinations, bool enabled)
     {
-        foreach (string destRoot in destinations)
+        foreach (string root in destinations)
         {
-            string gamepadDest = Path.Combine(destRoot, GamepadAddonName);
-            if (Directory.Exists(gamepadDest))
-                Directory.Delete(gamepadDest, recursive: true);
+            string folder = Path.Combine(root, GamepadAddonName);
+            string parked = Path.Combine(root, ".NexusGamepad.nexus-disabled");
+            if (enabled)
+            {
+                if (!Directory.Exists(folder) && Directory.Exists(parked))
+                    Directory.Move(parked, folder);
+                SyncManifest(folder, true);
+            }
+            else if (Directory.Exists(folder))
+            {
+                SyncManifest(folder, false);
+                if (!Directory.Exists(parked))
+                    Directory.Move(folder, parked);
+            }
         }
     }
 

@@ -73,7 +73,7 @@ The launcher's folder is `%APPDATA%\NexusAscension` on Windows and `~/.config/Ne
 
 ## News
 
-The news column and the server notice come from the Nexus Ascension website.
+The news carousel and the server notice come from the Nexus Ascension website.
 
 ## Building
 
@@ -112,6 +112,8 @@ The command fails if the file was changed after the build or came from anywhere 
 checksums of all files (`sha256sum -c SHA256SUMS.txt`). The `-v0.6.1-` part of the name is the release you downloaded.
 
 ## Addons
+
+Choose which bundled addons load on Play under the **Addons** tab (Addons and inline **Settings** share one draft with Save Changes / Discard Changes). Disabled addons are stored under `DisabledAddons` in `config.json` (except `NexusGamepad`, which follows `Gamepad.Enabled`).
 
 `addons/NexusGuide` is copied into the game's `Addons` folder: it stays hidden until you open **Nexus Guide** from
 the Interface menu or type `/guide` (or `/ng`). It follows your active quest log through leveling chapters up to level

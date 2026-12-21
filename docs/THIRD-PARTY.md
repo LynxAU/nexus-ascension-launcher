@@ -17,3 +17,9 @@ guidelines.
 
 `src/NexusAscension.Launcher/Assets/Fonts/Roboto-Medium.ttf` is Roboto Medium, Copyright Google LLC, under the
 Apache License 2.0 (`src/NexusAscension.Launcher/Assets/Fonts/Roboto-LICENSE.txt`). It is used only for the Google button text.
+
+## Launcher artwork and controls
+
+The compass, HUD, wordmark and three news illustrations in `Assets/Brand` come from the Nexus Ascension website concept.
+The Home panorama is a new illustration generated with ImageGen for this launcher.
+Navigation, addon and control icons are rasterized from Lucide. See [Lucide license](lucide-license.txt).

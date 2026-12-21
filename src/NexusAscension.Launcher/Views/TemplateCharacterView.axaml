@@ -60,8 +60,8 @@
         <Border Grid.Column="2" Classes="glass" Background="#F00B1520" ClipToBounds="True" Padding="0">
             <Grid RowDefinitions="214,*,Auto">
                 <Panel ClipToBounds="True">
-                    <Image IsVisible="{Binding IsExile}" Source="/Assets/Art/adventures.webp" Stretch="UniformToFill"/>
-                    <Image IsVisible="{Binding !IsExile}" Source="/Assets/Art/warplots.webp" Stretch="UniformToFill"/>
+                    <Image IsVisible="{Binding IsExile}" Source="/Assets/Brand/art.webp" Stretch="UniformToFill"/>
+                    <Image IsVisible="{Binding !IsExile}" Source="/Assets/Brand/chua.webp" Stretch="UniformToFill"/>
                     <Border>
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">

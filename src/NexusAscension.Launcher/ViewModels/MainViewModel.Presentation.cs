@@ -40,6 +40,26 @@ public partial class MainViewModel
     [ObservableProperty]
     string activeTab = "play";
 
+    [ObservableProperty] SettingsViewModel? preferences;
+    public bool IsSettingsTab => ActiveTab == "settings";
+    public bool IsAddonsTab => ActiveTab == "addons";
+    public bool IsPreferencesTab => IsSettingsTab || IsAddonsTab;
+
+    [RelayCommand]
+    void ResetPreferences()
+    {
+        Preferences = new SettingsViewModel(Config, IsPreview ? null : ConfigStore, Profile, IsLoggedIn ? AccountName : null,
+            Account.SecretStoreKind, changed =>
+            {
+                if (!IsPreview) ApplySettings(changed);
+                if (changed) ResetPreferences();
+                return Task.CompletedTask;
+            }, IsLoggedIn && !IsPreview ? SignOutAsync : null, Gamepad)
+        {
+            ShowAddons = IsAddonsTab, Section = Preferences?.Section ?? "game"
+        };
+    }
+
     public bool IsPlayTab => ActiveTab == "play";
     public bool IsUpdatesTab => ActiveTab == "updates";
     public bool IsMilestonesTab => ActiveTab == "milestones";
@@ -48,6 +68,14 @@ public partial class MainViewModel
 
     partial void OnActiveTabChanged(string value)
     {
+        if (IsPreferencesTab)
+        {
+            if (Preferences == null) ResetPreferences();
+            else Preferences.ShowAddons = IsAddonsTab;
+        }
+        OnPropertyChanged(nameof(IsSettingsTab));
+        OnPropertyChanged(nameof(IsAddonsTab));
+        OnPropertyChanged(nameof(IsPreferencesTab));
         OnPropertyChanged(nameof(IsPlayTab));
         OnPropertyChanged(nameof(IsUpdatesTab));
         OnPropertyChanged(nameof(IsMilestonesTab));
@@ -59,13 +87,25 @@ public partial class MainViewModel
     [RelayCommand]
     void SelectTab(string? tab)
     {
-        if (tab is "play" or "updates" or "milestones" or "progress" || (tab == "templates" && HasTemplates))
+        if (tab is "addons" or "settings" or "play" or "updates" or "milestones" or "progress" || (tab == "templates" && HasTemplates))
             ActiveTab = tab;
     }
 
     public string AccountInitial => string.IsNullOrEmpty(AccountName) ? "?" : AccountName[..1].ToUpperInvariant();
 
     public ObservableCollection<NewsItem> News { get; } = [];
+
+    const int NewsPageSize = 3;
+    int _newsPage;
+    public IEnumerable<NewsItem> VisibleNews => News.Skip(_newsPage * NewsPageSize).Take(NewsPageSize);
+    public bool HasMoreNews => News.Count > NewsPageSize;
+    [RelayCommand]
+    void CycleNews(string direction)
+    {
+        int pages = Math.Max(1, (News.Count + NewsPageSize - 1) / NewsPageSize);
+        _newsPage = (_newsPage + (direction == "next" ? 1 : -1) + pages) % pages;
+        OnPropertyChanged(nameof(VisibleNews));
+    }
 
     // ── Patch Notes ──
     public ObservableCollection<PatchNoteItem> PatchNotes { get; } = [];
@@ -174,7 +214,13 @@ public partial class MainViewModel
     void InitPresentation()
     {
         Services.CollectionChanged += OnServicesChanged;
-        News.CollectionChanged += (_, _) => HasNews = News.Count > 0;
+        News.CollectionChanged += (_, _) =>
+        {
+            HasNews = News.Count > 0;
+            _newsPage = 0;
+            OnPropertyChanged(nameof(VisibleNews));
+            OnPropertyChanged(nameof(HasMoreNews));
+        };
         PatchNotes.CollectionChanged += (_, _) => HasPatchNotes = PatchNotes.Count > 0;
     }
 
@@ -334,15 +380,15 @@ public partial class MainViewModel
         var vm = new MainViewModel(new LauncherHome(home), null, startServices: false)
         {
             IsPreview = true,
-            AccountName = "ProbeUser",
+            AccountName = "Harath",
             IsLoggedIn = true,
-            PlayStatus = "Signed in. Play starts the game signed in.",
+            PlayStatus = "Signed in and ready to play.",
         };
         ServerProfile p = vm.Profile;
         vm.Services.Add(new ServiceStatusRow(new ServiceStatus("Sign-in", p.LoginHost, ServerProfiles.AuthApiPort, true, 1)));
-        vm.Services.Add(new ServiceStatusRow(new ServiceStatus("STS", p.StsHost, p.StsPort, false, -1)));
+        vm.Services.Add(new ServiceStatusRow(new ServiceStatus("STS", p.StsHost, p.StsPort, true, 33)));
         vm.Services.Add(new ServiceStatusRow(new ServiceStatus("Login", p.LoginHost, p.LoginPort, true, 1)));
-        vm.Services.Add(new ServiceStatusRow(new ServiceStatus("Realm", p.RealmHost, p.RealmPort, true, 2)));
+        vm.Services.Add(new ServiceStatusRow(new ServiceStatus("Realm", p.RealmHost, p.RealmPort, true, 38)));
         vm.ApplyFeed(feed ?? new FeedResult(null, "The news feed is unreachable."));
         vm.SelectTab(tab);
         return vm;
@@ -368,6 +414,12 @@ public sealed class NewsItem(FeedItem item, int index)
     public string? Url { get; } = item.Url;
 
     public bool HasUrl => Url is not null;
+
+    static readonly Lazy<Bitmap[]> Covers = new(() =>
+        new[] { "world", "chua", "art" }.Select(name => new Bitmap(AssetLoader.Open(
+            new Uri($"avares://NexusAscension.Launcher/Assets/Brand/{name}.webp")))).ToArray());
+    public Bitmap Cover => Covers.Value[index % Covers.Value.Length];
+    public string Details => $"{Title}\n{Summary}";
 
     // Thumbnails are bundled with the launcher; the feed only picks one.
     public Bitmap Thumbnail { get; } = new(AssetLoader.Open(

@@ -19,9 +19,42 @@ public partial class SettingsViewModel : ObservableObject
     readonly LauncherConfig _config;
     readonly ConfigStore? _store;
     readonly Func<bool, Task> _onSaved;
-    readonly Func<Task>? _signOut;
+    Func<Task>? _signOut;
     readonly GamepadBridgeService? _gamepad;
     readonly string _activeId;
+
+    [ObservableProperty] bool autoEnter;
+    [ObservableProperty] bool nexusBugReport;
+    [ObservableProperty] bool nexusGuide;
+    [ObservableProperty] bool nexusHousing;
+    [ObservableProperty] bool nexusUIFixes;
+
+    [ObservableProperty] bool showAddons;
+    [ObservableProperty] string section = "game";
+    public bool IsGame => Section == "game";
+    public bool IsServer => Section == "server";
+    public bool IsControls => Section == "controls";
+    public bool IsReports => Section == "reports";
+    public string Heading => Section switch
+    {
+        "server" => "Server & account", "controls" => "Controller",
+        "reports" => "Bug reports", _ => "Game installation"
+    };
+
+    [RelayCommand]
+    void ChooseSection(string key) => Section = key;
+
+    partial void OnSectionChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsGame));
+        OnPropertyChanged(nameof(IsServer));
+        OnPropertyChanged(nameof(IsControls));
+        OnPropertyChanged(nameof(IsReports));
+        OnPropertyChanged(nameof(Heading));
+    }
+
+    public int EnabledCount => new[] { AutoEnter, NexusBugReport, GamepadEnabled, NexusGuide, NexusHousing, NexusUIFixes }.Count(x => x);
+    [ObservableProperty] bool modified;
 
     [ObservableProperty]
     string gamePath;
@@ -68,7 +101,7 @@ public partial class SettingsViewModel : ObservableObject
     bool profileBad;
 
     [ObservableProperty]
-    string accountStatus;
+    string accountStatus = "";
 
     [ObservableProperty]
     bool canSignOut;
@@ -127,16 +160,17 @@ public partial class SettingsViewModel : ObservableObject
         _config = config;
         _store = store;
         _onSaved = onSaved;
-        _signOut = signOut;
         _gamepad = gamepad;
         _activeId = activeProfile.Id;
+        autoEnter = !config.DisabledAddons.Contains("AutoEnter", StringComparer.OrdinalIgnoreCase);
+        nexusBugReport = !config.DisabledAddons.Contains("NexusBugReport", StringComparer.OrdinalIgnoreCase);
+        nexusGuide = !config.DisabledAddons.Contains("NexusGuide", StringComparer.OrdinalIgnoreCase);
+        nexusHousing = !config.DisabledAddons.Contains("NexusHousing", StringComparer.OrdinalIgnoreCase);
+        nexusUIFixes = !config.DisabledAddons.Contains("NexusUIFixes", StringComparer.OrdinalIgnoreCase);
         gamePath = config.GamePath;
         Profiles = config.AllProfiles;
         selectedProfile = ServerProfiles.Find(Profiles, activeProfile.Id) ?? Profiles[0];
-        canSignOut = signedInAs is not null && signOut is not null;
-        accountStatus = signedInAs is not null
-            ? $"Signed in as {signedInAs} on {activeProfile.Name}. The device credential is kept in {secretStore}; no password is stored."
-            : $"Not signed in on {activeProfile.Name}.";
+        UpdateAccount(activeProfile, signedInAs, secretStore, signOut);
 
         GamepadConfig gp = config.Gamepad ?? new GamepadConfig();
         gamepadEnabled = gp.Enabled;
@@ -151,6 +185,28 @@ public partial class SettingsViewModel : ObservableObject
         CheckProfile();
         RefreshLanguages(config.GameLanguage);
         RefreshControllerStatus();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(AutoEnter) or nameof(NexusBugReport) or nameof(GamepadEnabled)
+                or nameof(NexusGuide) or nameof(NexusHousing) or nameof(NexusUIFixes))
+                OnPropertyChanged(nameof(EnabledCount));
+            if (e.PropertyName is nameof(EnabledCount) or nameof(GamePath) or nameof(SelectedLanguage)
+                or nameof(SelectedProfile) or nameof(AutoAttachBugScreenshots) or nameof(SelectedGlyphStyle)
+                or nameof(SelectedPreset) or nameof(CameraSensitivity) or nameof(InvertCameraY) or nameof(OuterRingSprint))
+            {
+                Modified = true;
+                SaveError = null;
+            }
+        };
+    }
+
+    public void UpdateAccount(ServerProfile profile, string? signedInAs, string secretStore, Func<Task>? signOut)
+    {
+        _signOut = signOut;
+        CanSignOut = signedInAs != null && signOut != null;
+        AccountStatus = signedInAs != null
+            ? $"Signed in as {signedInAs} on {profile.Name}. Your device credential is kept in {secretStore}. No password is stored."
+            : $"Not signed in on {profile.Name}.";
     }
 
     partial void OnCameraSensitivityChanged(double value) => OnPropertyChanged(nameof(CameraSensitivityText));
@@ -327,6 +383,13 @@ public partial class SettingsViewModel : ObservableObject
         string oldPath = _config.GamePath, oldProfile = _config.Profile, oldLanguage = _config.GameLanguage;
         bool oldAutoAttach = _config.AutoAttachBugScreenshots;
         GamepadConfig oldGamepad = (_config.Gamepad ?? new GamepadConfig()).Clone();
+        var previousDisabled = _config.DisabledAddons;
+        _config.DisabledAddons = previousDisabled.Except(GameLauncherService.SwitchableAddons, StringComparer.OrdinalIgnoreCase).ToList();
+        if (!AutoEnter) _config.DisabledAddons.Add("AutoEnter");
+        if (!NexusBugReport) _config.DisabledAddons.Add("NexusBugReport");
+        if (!NexusGuide) _config.DisabledAddons.Add("NexusGuide");
+        if (!NexusHousing) _config.DisabledAddons.Add("NexusHousing");
+        if (!NexusUIFixes) _config.DisabledAddons.Add("NexusUIFixes");
         _config.GamePath = path;
         _config.Profile = SelectedProfile.Id;
         _config.AutoAttachBugScreenshots = AutoAttachBugScreenshots;
@@ -353,10 +416,12 @@ public partial class SettingsViewModel : ObservableObject
             _config.Profile = oldProfile;
             _config.GameLanguage = oldLanguage;
             _config.AutoAttachBugScreenshots = oldAutoAttach;
+            _config.DisabledAddons = previousDisabled;
             _config.Gamepad = oldGamepad;
             SaveError = $"Couldn't save settings: {ex.Message}";
             return;
         }
+        Modified = false;
         await _onSaved(profileChanged);
     }
 }

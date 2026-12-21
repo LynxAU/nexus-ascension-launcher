@@ -8,14 +8,14 @@
         Width="860" Height="660" CanResize="False"
         WindowDecorations="None"
         WindowStartupLocation="CenterOwner"
-        Background="#070D15">
+        Background="#091526">
 
-    <Border BorderBrush="#1C3440" BorderThickness="1">
+    <Border BorderBrush="#254664" BorderThickness="1">
         <Panel>
             <Border>
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                        <GradientStop Offset="0" Color="#070D15"/>
+                        <GradientStop Offset="0" Color="#091526"/>
                         <GradientStop Offset="1" Color="#04070B"/>
                     </LinearGradientBrush>
                 </Border.Background>
@@ -40,7 +40,7 @@
             <Grid Margin="32,24,32,22" RowDefinitions="Auto,Auto,*,Auto,Auto">
                 <!-- Heading -->
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12">
-                    <Image Source="/Assets/Brand/sigil.webp" Width="34" Height="34"/>
+                    <Image Source="/Assets/Brand/nexus.png" Width="34" Height="34"/>
                     <StackPanel VerticalAlignment="Center" Spacing="2">
                         <TextBlock Classes="overline" Text="BUG REPORT"/>
                         <TextBlock Text="Attach screenshots" FontSize="19" FontWeight="SemiBold"
@@ -158,7 +158,7 @@
                     <Button Grid.Column="4" Theme="{StaticResource NxPlayButton}" Width="170" Height="42"
                             Command="{Binding AttachCommand}" IsEnabled="{Binding CanAttachSelection}">
                         <TextBlock Text="{Binding AttachLabel}" FontSize="13" FontWeight="Black" LetterSpacing="2"
-                                   Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                   Foreground="#281803" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Button>
                 </Grid>
             </Grid>
