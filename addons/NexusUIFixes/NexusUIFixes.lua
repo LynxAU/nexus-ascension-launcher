@@ -135,27 +135,65 @@ for name, color in pairs({
     if key then levelColors[key] = color end
 end
 
+-- #1202. Build 16042 puts the quest region on the child map only. Use
+-- WorldZone.worldLocation2IdExit where a second source confirms the mouth.
+-- One surface hex per exit (140448be0), never the underground search area.
+local caveExits = {
+    -- Icemaw, WL2 20373 = objective 6170 indicator. Call 2083 at WL2 27238.
+    [421] = {parent=17, world=51, zone=24, hex={x=745,y=501}, at={x=2964.4343,y=-815.1353,z=-4964.7778}},
+    -- Eastern Embertree and Everstar Passage, default direction entries 137 and 1405.
+    [440] = {parent=5, world=51, zone=1585, hex={x=712,y=535}, at={x=1405.374,y=-900.7126,z=-3104.8157}}, -- 23812
+    [397] = {parent=27, world=990, zone=1420, hex={x=697,y=531}, at={x=673.2974,y=-940.8182,z=-3334.1101}}, -- 40142
+}
+
+local exitParents = {}
+for _, exit in pairs(caveExits) do exitParents[exit.parent] = true end
+
+local function RegionMap(r)
+    local p = r.tIndicator
+    if p and p.x and p.z and r.nWorldId and r.nWorldZoneId then
+        return GameLib.GetZoneMap(r.nWorldId, r.nWorldZoneId, p)
+    end
+end
+
+local function CaveExit(quest, region, child, parentId)
+    local exit = child and caveExits[child.id]
+    if exit and exit.parent == parentId and child.parentZoneId == parentId
+        and region.nWorldId == exit.world and quest:GetState() == 1 then
+        return exit
+    end
+end
+
 local function QuestPins(map)
     local pins, regions, number = {}, {}, 0
+    local function remember(quest, region, id)
+        local pin = {quest=quest, region=region, n=number}
+        regions[#regions+1] = pin
+        if id then
+            pins[id] = pins[id] or {}
+            local group = pins[id]
+            pin.x, pin.z = region.tIndicator.x, region.tIndicator.z
+            pin.title, pin.level = quest:GetTitle() or "", quest:GetConLevel()
+            pin.color = levelColors[quest:GetColoredDifficulty()] or "ffffffff"
+            group[#group+1] = pin
+        end
+    end
     for _, episode in ipairs(map.tEpisodes or {}) do
         for _, quest in ipairs(episode:GetTrackedQuests(0, map.bQuestTrackerByDistance)) do
             if quest:IsActiveQuest() or map.tToggledIcons.bTracked then
                 number = number + 1
-                local level = quest:GetConLevel()
-                local color = levelColors[quest:GetColoredDifficulty()] or "ffffffff"
+                local added
                 for _, region in pairs(quest:GetMapRegions() or {}) do
-                    local pin = {quest=quest, region=region, n=number}
-                    regions[#regions+1] = pin
-                    local p = region.tIndicator
-                    if p and p.x and p.z and region.nWorldId and region.nWorldZoneId then
-                        local zone = GameLib.GetZoneMap(region.nWorldId, region.nWorldZoneId, p)
-                        if zone and zone.id then
-                            pins[zone.id] = pins[zone.id] or {}
-                            local group = pins[zone.id]
-                            pin.x, pin.z = p.x, p.z
-                            pin.title, pin.level, pin.color = quest:GetTitle() or "", level, color
-                            group[#group+1] = pin
-                        end
+                    local zone = RegionMap(region)
+                    remember(quest, region, zone and zone.id)
+                    local exit = CaveExit(quest, region, zone, map.idCurrentZone)
+                    if exit and not added then
+                        local hexes = {exit.hex}
+                        map.wndZoneMap:AddRegion(map.eObjectTypeQuest, exit.zone, hexes, quest, exit.at,
+                            tostring(number), map.tPOITypes[map.eObjectTypeQuestNew].strSprite)
+                        -- Include the surface copy in #1130 spacing and redraws.
+                        remember(quest, {nWorldZoneId=exit.zone, tIndicator=exit.at, tRegions=hexes}, exit.parent)
+                        added = true
                     end
                 end
             end
@@ -352,10 +390,54 @@ function NexusUIFixes:HookQuestPins()
     map.bNexusPinHook = true
 end
 
+-- Native AddQuestIndicator (1406c1640) rejects objectives across the
+-- WorldZone flags 0x08 boundary. The stock refresh clears QuestObjective
+-- objects on every rebuild, including subzone changes and untracking.
+local function AddMiniMapExits(map)
+    local wnd, toggles = map.wndMiniMap, map.tToggledIcons
+    if not wnd or not toggles then return end
+    local current = GameLib.GetCurrentZoneMap()
+    if not current or not exitParents[current.id] then return end
+    for _, episode in pairs(map.tEpisodeList or {}) do
+        for _, quest in pairs(episode:GetTrackedQuests(0, map.bQuestTrackerByDistance)) do
+            local active = quest:IsActiveQuest()
+            if active or toggles[1] then -- QuestNPC, same condition as MiniMap.lua
+                for _, region in pairs(quest:GetMapRegions() or {}) do
+                    local exit = CaveExit(quest, region, RegionMap(region), current.id)
+                    if exit then
+                        local white = CColor.new(1, 1, 1, 1)
+                        local style = {crObject=white, crEdge=white,
+                            strIcon=active and "ActiveQuestIcon" or "sprMM_QuestTracked",
+                            strIconEdge=active and "sprMM_QuestArrowActivate" or "sprMM_SolidPathArrow"}
+                        -- Category 2 is TrackedQuest. Stock ShowObjectsByType
+                        -- can reveal it later without a quest refresh.
+                        wnd:AddObject(GameLib.CodeEnumMapOverlayType.QuestObjective, exit.at, quest:GetTitle(),
+                            style, {bAboveOverlay=true}, not toggles[2], quest)
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
+function NexusUIFixes:HookMiniMapExits()
+    local map = Apollo.GetAddon("MiniMap")
+    if not map or map.bNexusExitHook or type(map.OnQuestStateChanged) ~= "function" then return end
+    local refresh = map.OnQuestStateChanged
+    map.OnQuestStateChanged = function(self, ...)
+        refresh(self, ...)
+        AddMiniMapExits(self)
+    end
+    map.bNexusExitHook = true
+    if map.tEpisodeList then AddMiniMapExits(map) end
+end
+
 function NexusUIFixes:HookFrames()
     self:HookPlayerRing()
     self:HookNameplates()
     self:HookQuestPins()
+    self:HookMiniMapExits()
 end
 
 -- #1131. The stock log builds rows from the episode list on QuestStateChanged.

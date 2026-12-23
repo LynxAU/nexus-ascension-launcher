@@ -138,7 +138,12 @@ local function make_widget(name, anchors, offsets)
 	function w:SetText(t) self._text = tostring(t or "") end
 	function w:GetText() return self._text end
 	function w:Show(b) self._shown = (b ~= false) end
-	function w:Invoke() self._shown = true; self._invoked = self._invoked + 1 end
+	function w:Invoke() self._shown = true; self._invoked = self._invoked + 1; self._interrupt = true end
+	function w:Close()
+		if not self._shown then return end
+		self._shown, self._interrupt = false, false
+		if self._onClose then self._onClose() end
+	end
 	function w:IsShown() return self._shown end
 	function w:SetCheck(b) self._checked = (b ~= false) end
 	function w:IsChecked() return self._checked end
@@ -228,12 +233,14 @@ _G.Apollo = {
 	RegisterAddon = function(inst)
 		captured_addon = inst
 	end,
-	LoadForm = function(_, form_name, parent)
+	LoadForm = function(_, form_name, parent, owner)
 		local d = xml_form_defaults[form_name]
 		local w = make_widget(form_name, d and d.anchors, d and d.offsets)
 		if type(parent) == "table" and parent._children_list then
 			parent._children_list[#parent._children_list + 1] = w
 		end
+		if form_name == "NexusGamepadFlyoutForm" then w._onClose = function() owner:OnFlyoutClosed() end end
+		if form_name == "NexusGamepadFreeCursorForm" then w._onClose = function() owner:OnFreeCursorClosed() end end
 		loaded_forms_by_name[form_name] = w
 		return w
 	end,
@@ -426,7 +433,7 @@ assert_eq(ft, 0, "FreeCursor clamped to y=0")
 assert_eq(fb, 36, "FreeCursor preserves 36px height")
 
 -- Pressing ESC on unlock preview banner locks HUD cleanly
-captured_addon:OnFreeCursorClosed()
+captured_addon.wndFreeCursor:Close()
 assert_eq(captured_addon.bHudUnlocked, false, "ESC on unlock preview locks HUD")
 assert_eq(captured_addon.wndUnlockHudBtn:IsChecked(), false, "UnlockHudBtn unchecked after lock")
 assert_eq(captured_addon.wndFreeCursor:IsShown(), false, "FreeCursor hidden after lock")
@@ -446,6 +453,50 @@ assert_eq(captured_addon.wndFreeCursor:IsShown(), true, "FreeCursor stays shown 
 captured_addon:ToggleFreeCursor()
 assert_eq(captured_addon.bFreeCursorActive, false)
 assert_eq(captured_addon.wndFreeCursor:IsShown(), false)
+
+assert_true(not captured_addon.wndFreeCursor._interrupt, "turning off Free Cursor releases mouse-look")
+
+-- #1214. Config and flyouts must release only their own interrupt on dismissal.
+do
+	local a = captured_addon
+	a:ToggleFreeCursor()
+	a:ToggleConfigWindow()
+	a:OnCloseConfig()
+	assert_true(not a.wndConfig._interrupt and a.wndFreeCursor._interrupt, "config X preserves free cursor")
+	a:ToggleConfigWindow()
+	a:ToggleConfigWindow()
+	assert_true(not a.wndConfig._interrupt, "config toggle releases interrupt")
+	a:ToggleFreeCursor()
+	local getSpells, getPlayer = GameLib.GetClassInnateAbilitySpells, GameLib.GetPlayerUnit
+	GameLib.GetClassInnateAbilitySpells = function()
+		return { tSpells = { { GetName = function() return "Stance" end } } }
+	end
+	a:OpenStanceFlyout()
+	assert_true(a.wndFlyout._interrupt, "stance picker interrupts mouse-look")
+	a:OpenStanceFlyout()
+	assert_true(not a.wndFlyout._interrupt and not a.strFlyoutMode, "toggle closes flyout")
+	a:OpenStanceFlyout()
+	a:OnFlyoutPick(a.wndFlyout:FindChild("FlyoutList"):GetChildren()[1])
+	assert_true(not a.wndFlyout._interrupt and not a.strFlyoutMode, "selection closes flyout")
+	local player = getPlayer()
+	GameLib.GetPlayerUnit = function() return player end
+	player.IsValid = function() return true end
+	player.GetInventoryItems = function()
+		return { { itemInBag = {
+			GetItemCategory = function() return 48 end, GetItemId = function() return 7 end,
+			GetStackCount = function() return 1 end, GetName = function() return "Test potion" end,
+		} } }
+	end
+	a:OpenPotionFlyout()
+	assert_true(a.wndFlyout._interrupt, "potion picker interrupts mouse-look")
+	a:OpenPotionFlyout()
+	assert_true(not a.wndFlyout._interrupt and not a.strFlyoutMode, "potion toggle closes flyout")
+	a:OpenStanceFlyout()
+	player.IsInCombat = function() return true end
+	a:OnUnitCombatStateChanged(player)
+	assert_true(not a.wndFlyout._interrupt, "entering combat releases flyout")
+	GameLib.GetClassInnateAbilitySpells, GameLib.GetPlayerUnit = getSpells, getPlayer
+end
 
 -- 7. Verify WindowManagementUpdate unlocks/locks a single element independently
 -- (matching SprintMeter.lua:96 native Interface unlock where Moveable style is set on wnd without bMoveable)
@@ -520,7 +571,9 @@ assert_eq(instA.bHudUnlocked, true)
 local lookIdle = "player.mouseLookWhileIdle"
 local lookCombat = "player.mouseLookWhileCombat"
 instA.tSavedCVars = { [lookIdle] = true, [lookCombat] = false }
+instA.wndFlyout:Invoke()
 instA:SetEnabled(false)
+assert_true(not instA.wndFlyout._interrupt and not instA.wndFreeCursor._interrupt, "disable releases both interrupting forms")
 assert_eq(mock_cvars[lookIdle], true, "restore the player's enabled mouse look")
 assert_eq(mock_cvars[lookCombat], false, "restore the player's disabled mouse look")
 assert_eq(instA.tSavedCVars, nil, "recapture preferences when enabling Controller Mode again")

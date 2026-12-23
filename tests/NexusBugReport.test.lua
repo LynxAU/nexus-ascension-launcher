@@ -39,7 +39,14 @@ local function make_widget(name)
 	function w:SetText(t) self._text = tostring(t or "") end
 	function w:GetText() return self._text end
 	function w:Show(b) self._shown = (b ~= false) end
-	function w:Invoke() self._shown = true end
+	-- Build 16042 keeps the InterruptControl registration separate from visibility.
+	function w:Invoke() self._shown = true; self._interrupt = true end
+	function w:Close()
+		if not self._shown then return end
+		self._shown, self._interrupt = false, false
+		if self == captured_addon.wndMain then captured_addon:OnMainWindowClosed()
+		elseif self == captured_addon.wndPlacement then captured_addon:OnPlacementClosed() end
+	end
 	function w:IsShown() return self._shown end
 	function w:SetCheck(b) self._checked = (b ~= false) end
 	function w:IsChecked() return self._checked end
@@ -593,6 +600,7 @@ assert_eq(A.tSelectedQuest, nil)
 assert_eq(A.wndQuestBtn:GetText(), "(None / not listed)")
 
 -- SwitchTab & CloseWindow hide QuestList and uncheck QuestBtn
+A.wndMain:Invoke()
 A:OnQuestOpen()
 A.wndQuestBtn:SetCheck(true)
 A:SwitchTab("tickets")
@@ -1783,7 +1791,7 @@ A.strQueueMode = "details"
 A.bSimilarPosting = true
 A:OnCancel()
 assert_true(not A.bSimilarPosting, "canceling a queued follow-up must allow the next report")
-A.wndMain:Show(true)
+A.wndMain:Invoke()
 A.wndDescription:SetText("Something is missing from this spot.")
 
 local captures = 0
@@ -1797,6 +1805,7 @@ assert_eq(A.tQueue, nil, "submit waits until the screenshot is taken")
 A:OnCaptureReportScreenshot()
 A:OnSendCapturedReport()
 assert_eq(captures, 1)
+assert_true(A.wndMain._interrupt and A.wndMain:IsShown(), "capture returns to the same modal")
 assert_true(table.concat(A.tQueue, " "):find("[attach-screenshot]", 1, true) ~= nil)
 assert_true(table.concat(A.tQueue, " "):find('"pinned_spot":true', 1, true) ~= nil)
 assert_true(table.concat(A.tQueue, " "):find('"last_disconnect":true', 1, true) ~= nil)
@@ -1812,6 +1821,13 @@ A.wndAttachScreenshot:SetCheck(false)
 A:OnSend()
 assert_true(table.concat(A.tQueue, " "):find("[attach-screenshot]", 1, true) == nil, "unchecked reports never request a screenshot")
 A:StopSending()
+A.wndAttachScreenshot:SetCheck(true)
+A:OnSend()
+assert_true(A.tShotReport and not A.wndMain:IsShown(), "screenshot temporarily hides the form")
+A:OnCancel()
+A:OnSendCapturedReport()
+assert_true(not A.wndMain._interrupt and not A.wndMain:IsShown(), "interrupted screenshot releases mouse-look and stays closed")
+A.wndMain:Invoke()
 GameLib.TakeScreenshot = nil
 A.wndAttachScreenshot:SetCheck(true)
 A:OnSend()
@@ -2955,13 +2971,13 @@ do
 	assert_true(A:OnSlashBugDebug():find("attached, redirects=0", 1, true) ~= nil)
 	assert_true(not A.wndMain:IsShown())
 	-- shown: stock hidden, ours opened
-	stock:Show(true)
+	stock:Invoke()
 	tick()
-	assert_true(not stock:IsShown(), "stock hidden")
+	assert_true(not stock:IsShown() and not stock._interrupt, "stock dialog releases its interrupt on redirect")
 	assert_true(A.wndMain:IsShown(), "ours opened")
 	assert_eq(_G.NexusBugReport_StockHooks.redirects, 1)
 	-- ours already open: not toggled closed
-	stock:Show(true)
+	stock:Invoke()
 	tick()
 	assert_true(A.wndMain:IsShown(), "ours stays open")
 	assert_eq(_G.NexusBugReport_StockHooks.redirects, 2)
@@ -3546,12 +3562,45 @@ do
 	assert_eq(#sent_commands,pending,"cannot replace an in-progress staged edit")
 	click("GoReport")
 	assert_true(A:IsEditingStaged() and A.wndPlacement:IsShown(), "report handoff preserves staged editing")
+	assert_true(A.wndPlacement._interrupt and A.wndMain._interrupt, "staged Studio stays active behind report")
+	A:OnCancel()
+	assert_true(A.wndPlacement._interrupt and not A.wndMain._interrupt, "closing report leaves staged Studio in control")
+	A:StudioReport("new")
 	assert_true(last() ~= "/s !place batch cancel")
 	A:OnPlacementModeBtn()
 	page("Move")
 	A:HandlePlacePayload("hello",{allowed=false})
 	assert_true(not A.wndPlacement:IsShown())
 	assert_true(not A.wndMain:FindChild("DeskProposals"):IsShown())
+end
+
+-- #1214. Closing the last interrupting window returns control to the client.
+do
+	local report, studio = A.wndMain, A.wndPlacement
+	A:HandlePlacePayload("hello", { allowed = true })
+	A:OpenWindow("new")
+	A:OnCancel()
+	assert_true(not report._interrupt, "X releases report")
+	A:OnSlash()
+	A:OnSlashTickets()
+	A:OnSlashTickets()
+	assert_true(not report._interrupt, "tickets toggle releases report")
+	A:OnSlash()
+	A:OnPlacementModeBtn()
+	assert_true(not report._interrupt and studio._interrupt, "handoff to Studio")
+	A:StudioReport("new")
+	assert_true(report._interrupt and not studio._interrupt, "handoff to report")
+	report:Close() -- Escape
+	assert_true(not report._interrupt and not A.timerCoords, "Escape also performs cleanup")
+	A:OnSlashPlace(nil, "")
+	A:OnSlashPlace(nil, "")
+	assert_true(not studio._interrupt, "placement toggle releases Studio")
+	A:OpenPlacementWindow()
+	A:OnPlaceClose()
+	assert_true(not studio._interrupt, "Studio X releases Studio")
+	A:OpenPlacementWindow()
+	A:HandlePlacePayload("hello", { allowed = false })
+	assert_true(not studio._interrupt, "loss of placement access releases Studio")
 end
 
 GameLib.GetGameTime = orig_get_game_time

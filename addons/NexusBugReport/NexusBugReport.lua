@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.6","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.7","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.6"
+local kAddonVersion  = "0.9.7"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -967,7 +967,7 @@ function NexusBugReport:OnStockBugPoll()
 		local wnd = self:FindStockBugDialog()
 		if wnd == nil then return end
 		if wnd:IsShown() then
-			wnd:Show(false)
+			wnd:Close()
 			local tRec = _G.NexusBugReport_StockHooks
 			tRec.redirects = (tRec.redirects or 0) + 1
 			self:OpenFromStock()
@@ -1032,8 +1032,7 @@ function NexusBugReport:OnWorldEntered()
 	if self.timerSimilarPost then self.timerSimilarPost:Stop() self.timerSimilarPost = nil end
 	self.bSimilarPosting = false
 	if self.tQueue then self:StopSending() end
-	if self.timerCapture then self.timerCapture:Stop() self.timerCapture = nil end
-	self.tShotReport = nil
+	if self.tShotReport then self:CloseWindow() end
 	self.bShotCaptured = false
 	self.bShotRequested = false
 	if self.wndAttachScreenshot then
@@ -2160,18 +2159,19 @@ function NexusBugReport:OnTabMyTickets()
 	self:SwitchTab("tickets")
 end
 
+-- Invoke registers each InterruptControl form with the client. Only Close
+-- removes that registration. WindowClosed handles both this path and Escape.
 function NexusBugReport:CloseWindow()
-	self:StopCoordsTimer()
-	self:OnKeepReport()
-	self:OnCloseReportTools()
-	if self.wndCategoryList then self.wndCategoryList:Show(false) end
-	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
-	if self.wndQuestList then self.wndQuestList:Show(false) end
-	if self.wndQuestBtn then self.wndQuestBtn:SetCheck(false) end
-	if self.wndMain then self.wndMain:Show(false) end
+	if not self.wndMain then return end
+	-- Close ignores hidden windows. Undo the temporary screenshot hide
+	-- synchronously if the capture is cancelled or the player changes worlds.
+	if self.tShotReport and not self.wndMain:IsShown() then self.wndMain:Show(true, true) end
+	self.wndMain:Close()
 end
 
 function NexusBugReport:OnMainWindowClosed()
+	if self.timerCapture then self.timerCapture:Stop() self.timerCapture = nil end
+	self.tShotReport = nil
 	self:StopCoordsTimer()
 	self:OnKeepReport()
 	self:OnCloseReportTools()
@@ -2363,8 +2363,6 @@ end
 function NexusBugReport:OnCancel()
 	if self.strQueueMode == "details" then self.bSimilarPosting = false end
 	if self.tQueue then self:StopSending() end
-	if self.timerCapture then self.timerCapture:Stop() self.timerCapture = nil end
-	self.tShotReport = nil
 	self:CloseWindow()
 end
 
@@ -3283,14 +3281,8 @@ function NexusBugReport:UpdatePlacementGateUI()
 			end
 		end
 	end
-	if not bAllowed and self.wndPlacement then
-		self:ClosePlaceMine()
-		self:ClosePlaceNearby()
-		self:ClosePlaceSimilar()
-		self:ClosePlaceSuggestions()
-		self:ClosePlacePostures()
-		self:ClosePlacePatrol()
-		self.wndPlacement:Show(false)
+	if not bAllowed then
+		self:ClosePlacementWindow()
 	end
 end
 
@@ -3613,7 +3605,7 @@ end
 
 function NexusBugReport:StudioReport(tab)
 	-- Closing the placement form would cancel a staged edit.
-	if not self:IsEditingStaged() then self.wndPlacement:Show(false) end
+	if not self:IsEditingStaged() then self:ClosePlacementWindow() end
 	self:OpenWindow(tab)
 	self.wndMain:ToFront()
 end
@@ -3955,8 +3947,7 @@ function NexusBugReport:OpenPlacementWindow()
 end
 
 function NexusBugReport:ClosePlacementWindow()
-	self:OnPlacementClosed()
-	if self.wndPlacement then self.wndPlacement:Show(false) end
+	if self.wndPlacement then self.wndPlacement:Close() end
 end
 
 function NexusBugReport:TogglePlacementWindow()

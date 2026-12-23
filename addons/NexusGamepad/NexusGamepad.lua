@@ -615,12 +615,18 @@ function NexusGamepad:OnDeferredLayout()
 	end
 end
 
+-- Show(false) hides an invoked InterruptControl form but leaves its ID in
+-- the client's mouse-look interruption set. Close only the form we own.
+local function CloseInterruptForm(wnd)
+	if wnd and wnd:IsValid() and wnd:IsShown() then wnd:Close() end
+end
+
 function NexusGamepad:OnUnitCombatStateChanged(unit)
 	pcall(function()
 		if unit == GameLib.GetPlayerUnit() then
 			self:OnDeferredLayout()
-			if unit:IsInCombat() and self.wndFlyout and self.wndFlyout:IsShown() then
-				self.wndFlyout:Show(false)
+			if unit:IsInCombat() then
+				CloseInterruptForm(self.wndFlyout)
 			end
 		end
 	end)
@@ -824,7 +830,7 @@ function NexusGamepad:UpdateFreeCursorBanner(bInvokeOnShow)
 	if not (self.wndFreeCursor and self.wndFreeCursor.IsValid and self.wndFreeCursor:IsValid()) then return end
 	if not self.bEnabled then
 		self.bFreeCursorActive = false
-		self.wndFreeCursor:Show(false, true)
+		CloseInterruptForm(self.wndFreeCursor)
 		return
 	end
 
@@ -848,7 +854,7 @@ function NexusGamepad:UpdateFreeCursorBanner(bInvokeOnShow)
 			self.wndFreeCursor:Show(true, true)
 		end
 	else
-		self.wndFreeCursor:Show(false, true)
+		CloseInterruptForm(self.wndFreeCursor)
 	end
 end
 
@@ -1045,8 +1051,8 @@ function NexusGamepad:ApplyHudState()
 		SetWindowVisible(self.wndRightCluster, false)
 		SetWindowVisible(self.wndUtilityBar, false)
 		SetWindowVisible(self.wndVehicleBarForm, false)
-		SetWindowVisible(self.wndFreeCursor, false)
-		SetWindowVisible(self.wndFlyout, false)
+		CloseInterruptForm(self.wndFreeCursor)
+		CloseInterruptForm(self.wndFlyout)
 
 		pcall(function()
 			local res = _G.g_wndActionBarResources
@@ -1252,7 +1258,7 @@ function NexusGamepad:OpenStanceFlyout()
 	if bInCombat then return end
 
 	if self.wndFlyout:IsShown() and self.strFlyoutMode == "stance" then
-		self.wndFlyout:Show(false)
+		CloseInterruptForm(self.wndFlyout)
 		return
 	end
 
@@ -1294,7 +1300,7 @@ function NexusGamepad:OpenPotionFlyout()
 	if bInCombat then return end
 
 	if self.wndFlyout:IsShown() and self.strFlyoutMode == "potion" then
-		self.wndFlyout:Show(false)
+		CloseInterruptForm(self.wndFlyout)
 		return
 	end
 
@@ -1336,7 +1342,7 @@ end
 
 function NexusGamepad:OnFlyoutPick(wndHandler)
 	local data = wndHandler and wndHandler:GetData()
-	self.wndFlyout:Show(false)
+	CloseInterruptForm(self.wndFlyout)
 	if type(data) ~= "table" then return end
 	pcall(function()
 		if data.kind == "stance" then
@@ -1444,7 +1450,7 @@ end
 function NexusGamepad:ToggleConfigWindow()
 	if not self.wndConfig or not self.wndConfig:IsValid() then return end
 	if self.wndConfig:IsShown() then
-		self.wndConfig:Show(false)
+		CloseInterruptForm(self.wndConfig)
 	else
 		self:RefreshConfigControls()
 		self.wndConfig:Invoke()
@@ -1452,7 +1458,7 @@ function NexusGamepad:ToggleConfigWindow()
 end
 
 function NexusGamepad:OnCloseConfig()
-	if self.wndConfig then self.wndConfig:Show(false) end
+	CloseInterruptForm(self.wndConfig)
 end
 
 function NexusGamepad:RefreshConfigControls()

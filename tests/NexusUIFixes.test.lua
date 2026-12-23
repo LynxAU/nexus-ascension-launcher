@@ -489,4 +489,126 @@ do
 	assert_eq(#wnd.drawn,0)
 end
 
+-- #1202. A surface copy uses just the table exit, retaining real quest
+-- userdata, quest numbers, native underground hexes and the two map filters.
+do
+	local kind, current, quests = 3, 17, {}
+	GameLib.CodeEnumMapOverlayType = {QuestObjective=kind}
+	GameLib.GetCurrentZoneMap = function() return {id=current} end
+	CColor = {new=function() return "white" end}
+	local children = {[948]={421,17}, [1639]={440,5}, [2432]={397,27}, [666]={363,6}}
+	GameLib.GetZoneMap = function(world, zone, point)
+		assert_true(point and point.x, "GetZoneMap needs an indicator")
+		local ids=children[zone]
+		if ids then return {id=ids[1], parentZoneId=ids[2]} end
+		return {id=17, parentZoneId=0}
+	end
+	local function makeQuest(zone,world,point)
+		local q={state=1, regions={{nWorldId=world, nWorldZoneId=zone, tIndicator=point,
+			tRegions={{x=745,y=501}}}}}
+		function q:GetMapRegions() return self.regions end
+		function q:GetState() return self.state end
+		function q:GetTitle() return "Survey" end
+		function q:GetColoredDifficulty() return 3 end
+		function q:GetConLevel() return 7 end
+		function q:IsActiveQuest() return self.active end
+		return q
+	end
+	local episodes={{GetTrackedQuests=function() return quests end}}
+	local wnd={drawn={}}
+	function wnd:GetDisplayMode() return ZoneMapWindow.CodeEnumDisplayMode.Scaled end
+	function wnd:GetWidth() return 800 end
+	function wnd:GetHeight() return 500 end
+	function wnd:GetWorldLocAtPoint(x,y) return {x=x,z=y} end
+	function wnd:RemoveRegionByType() self.drawn={} end
+	function wnd:AddRegion(_,zone,hexes,q,point,n)
+		table.insert(self.drawn,{zone=zone,hexes=hexes,q=q,point=point,n=n})
+	end
+	local map={idCurrentZone=current, wndZoneMap=wnd, tToggledIcons={bTracked=true},
+		eObjectTypeQuest=4, eObjectTypeQuestNew=5, tPOITypes={[5]={strSprite="QuestMarker"}}}
+	function map:OnGenerateTooltip() end
+	function map:AddQuestIndicators()
+		self.tEpisodes=episodes
+		wnd:RemoveRegionByType()
+		for n,q in ipairs(quests) do
+			if q.active or self.tToggledIcons.bTracked then
+				for _,r in pairs(q.regions) do
+					wnd:AddRegion(4,r.nWorldZoneId,r.tRegions,q,r.tIndicator,tostring(n))
+				end
+			end
+		end
+	end
+	local mini={wndMiniMap={},tToggledIcons={true,true}}
+	function mini:OnQuestStateChanged()
+		self.tEpisodeList=episodes
+		self.wndMiniMap.drawn={}
+	end
+	function mini.wndMiniMap:AddObject(k,point,title,style,opts,hidden,q)
+		assert_eq(k,kind)
+		assert_eq(title,q:GetTitle())
+		table.insert(self.drawn,{point=point,style=style,hidden=hidden,q=q})
+	end
+	tAddons.ZoneMap,tAddons.MiniMap=map,mini
+	local q=makeQuest(948,51,{x=2964.4343,y=-815.1353,z=-4964.7778})
+	quests={makeQuest(24,51,{x=3192,z=-4970}),q}
+	map:AddQuestIndicators()
+	mini:OnQuestStateChanged()
+	fire("CharacterCreated")
+	fire("CharacterCreated")
+	local function check(n,icons)
+		assert_eq(#wnd.drawn,n)
+		assert_eq(#mini.wndMiniMap.drawn,icons)
+	end
+	local function refresh(id,n,icons)
+		current,map.idCurrentZone=id,id
+		map:AddQuestIndicators()
+		mini:OnQuestStateChanged()
+		check(n,icons)
+	end
+	check(3,1)
+	local pin=wnd.drawn[3]
+	assert_eq(pin.zone,24)
+	assert_eq(pin.n,"2")
+	assert_eq(pin.q,q)
+	assert_eq(pin.hexes[1].x,745)
+	assert_eq(pin.hexes[1].y,501)
+	assert_eq(mini.wndMiniMap.drawn[1].q,q)
+	assert_eq(mini.wndMiniMap.drawn[1].style.strIconEdge,"sprMM_SolidPathArrow")
+	refresh(421,2,0)
+	assert_eq(wnd.drawn[2].point,q.regions[1].tIndicator)
+	assert_eq(wnd.drawn[2].hexes,q.regions[1].tRegions)
+	refresh(17,3,1)
+	map.tToggledIcons.bTracked,mini.tToggledIcons[1]=false,false
+	refresh(17,0,0)
+	q.active,mini.tToggledIcons[2]=true,false
+	refresh(17,2,1)
+	assert_true(mini.wndMiniMap.drawn[1].hidden)
+	assert_eq(mini.wndMiniMap.drawn[1].style.strIconEdge,"sprMM_QuestArrowActivate")
+	map.tToggledIcons.bTracked,mini.tToggledIcons=true,{true,true}
+	local yeti=makeQuest(948,51,{x=2979,y=-819,z=-4976})
+	yeti.regions[2]=yeti.regions[1]
+	quests={q,yeti}
+	refresh(17,5,2)
+	assert_eq(mini.wndMiniMap.drawn[2].point.x,2964.4343)
+	assert_true(wnd.drawn[2].point.x < 2964.4343 and wnd.drawn[5].point.x > 2964.4343)
+	assert_eq(yeti.regions[1].tIndicator.x,2979)
+	q.state=2
+	quests={q}
+	refresh(17,1,0)
+	quests={}
+	refresh(17,0,0)
+	for _,row in ipairs({{1639,51,5,440,23812,1405.374,712,535},{2432,990,27,397,40142,673.2974,697,531}}) do
+		quests={makeQuest(row[1],row[2],{x=100,z=100})}
+		refresh(row[3],2,1)
+		assert_eq(wnd.drawn[2].point.x,row[6],"WL2 "..row[5])
+		assert_eq(wnd.drawn[2].hexes[1].x,row[7])
+		assert_eq(wnd.drawn[2].hexes[1].y,row[8])
+		refresh(row[4],1,0)
+	end
+	quests={makeQuest(666,22,{x=10,z=10})}
+	refresh(6,1,0)
+	quests={makeQuest(948,22,{x=10,z=10})}
+	refresh(17,1,0)
+end
+
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")
