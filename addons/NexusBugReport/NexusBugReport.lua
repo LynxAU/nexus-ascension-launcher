@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.4","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.5","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.4"
+local kAddonVersion  = "0.9.5"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -3114,7 +3114,12 @@ function NexusBugReport:InitPlacementForm()
 	self.wndPlacement = self.xmlDoc and Apollo.LoadForm(self.xmlDoc, "PlacementForm", nil, self) or nil
 	if not self.wndPlacement then return end
 	self.wndPlacement:Show(false, true)
-	self.tStudioControls = {}
+	-- Cache the form's static controls across precision drag updates.
+	local controls, wnd = {}, self.wndPlacement
+	self.fnStudioChild = function(name)
+		if not controls[name] then controls[name] = wnd:FindChild(name) end
+		return controls[name]
+	end
 
 	self.wndPlaceRowText = self.wndPlacement:FindChild("PlaceRowText")
 	self.wndPlaceWorldText = self.wndPlacement:FindChild("PlaceWorldText")
@@ -3444,15 +3449,39 @@ function NexusBugReport:StudioDistance(t)
 	return string.format("Last check    %.1f m away    /    %+.1f m vertically", dist, dy)
 end
 
-function NexusBugReport:RefreshStudioPage(bCanSubmit)
-	local wnd = self.wndPlacement
-	-- The static controls survive for the lifetime of this form. Avoid
-	-- repeatedly walking its hierarchy during precision drag updates.
-	local controls = self.tStudioControls
-	local function child(n)
-		if not controls[n] then controls[n] = wnd:FindChild(n) end
-		return controls[n]
+-- Apollo can deliver clicks to buttons behind a sibling panel even when
+-- the panel highlights on hover. Precision drag starts below the object
+-- header. All other panels cover both the header and the editing tools.
+function NexusBugReport:RefreshStudioLayers()
+	if not self.wndPlaceBottomSection then return end
+	local child = self.fnStudioChild
+	local covered = self.wndPlaceNearby:IsShown() or self.wndPlaceSimilar:IsShown()
+		or self.wndPlaceSuggestions:IsShown() or self.wndPlaceMine:IsShown()
+		or self.wndPlacePostures:IsShown() or self.wndPlacePatrol:IsShown()
+	local tools = not covered and not self.wndPlaceDrag:IsShown()
+	local page = self.strStudioPage
+	self.wndPlaceBottomSection:Show(tools, true)
+	for _, name in ipairs({"ObjectIcon","ObjectKind","ObjectName","ObjectMeta"}) do
+		child(name):Show(not covered, true)
 	end
+	child("Choose"):Show(not covered and page ~= "Choose", true)
+	child("Details"):Show(not covered and self.tPlaceTarget ~= nil, true)
+	local tabs = tools and page ~= "Proposals" and page ~= "Choose"
+	for _, name in ipairs({"Move","Rotate","Scale","More"}) do
+		child("Mode" .. name):Show(tabs, true)
+		child("Line" .. name):Show(tabs and page == name, true)
+	end
+end
+
+function NexusBugReport:SetStudioOverlay(wnd, show)
+	if not wnd then return end
+	local refresh = show or wnd:IsShown()
+	wnd:Show(show, true)
+	if refresh then self:RefreshStudioLayers() end
+end
+
+function NexusBugReport:RefreshStudioPage(bCanSubmit)
+	local child = self.fnStudioChild
 	local t = self.tPlaceTarget
 	local mode = self.strStudioMode or "Move"
 	local page = self.strStudioPage or (t and mode or "Choose")
@@ -3464,6 +3493,7 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	if not t and page ~= "Proposals" then page = "Choose" end
 	if page == "Choose" and self:IsEditingStaged() then page = mode end
 	self.strStudioMode, self.strStudioPage = mode, page
+	self:RefreshStudioLayers()
 	local editing = page == "Move" or page == "Rotate" or page == "Scale" or page == "More"
 	local review = page == "Review"
 	local queue = page == "Proposals"
@@ -3475,9 +3505,7 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	end
 	for _, name in ipairs({"Move","Rotate","Scale","More"}) do
 		local tab = child("Mode" .. name)
-		tab:Show(not queue and page ~= "Choose")
 		tab:Enable(t ~= nil and (name ~= "Scale" or self.bPlaceScale == true))
-		child("Line" .. name):Show(page == name)
 	end
 	for i, step in ipairs({0.1, 0.5, 2}) do
 		child("StepMark" .. (i - 1)):Show(math.abs((self.nPlaceStep or 0.5) - step) < 1e-6)
@@ -3500,8 +3528,6 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	if t and t.scale then meta = meta .. string.format("     /     %.2fx", t.scale) end
 	if t and t.yaw then meta = meta .. string.format("     /     %.0f°", RadToDeg(t.yaw)) end
 	child("ObjectMeta"):SetText(queue and (t and name or "No object selected") or meta)
-	child("Choose"):Show(page ~= "Choose")
-	child("Details"):Show(t ~= nil)
 	child("Choose"):Enable(canChoose)
 	child("Details"):Enable(t ~= nil)
 	child("SpawnTools"):Show(self:CanPreviewNewObject())
@@ -3514,10 +3540,24 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	self.wndPlaceNearbyBtn:Enable(canChoose)
 	child("Align"):Enable(canMove)
 	child("Face"):Enable(canMove)
-	child("Help"):Show(editing and page ~= "More")
-	child("Undo"):Show(editing and page ~= "More")
+	local showTools = editing and page ~= "More"
+	local hasPicker = self.bPlaceEmotes or self.bPlacePostures
+	local quick = child("QuickEmotes")
+	quick:Show(showTools and hasPicker == true)
+	quick:SetText(self.bPlaceEmotes and "Emotes" or "Posture")
+	quick:Enable(not busy and (self:CanSetPlaceEmote() or self:CanSetPlacePosture()))
+	if t and (t.moving == "patrol" or t.moving == "wander") then
+		quick:SetTooltip("Only stationary NPCs and mobs can preview animations.")
+	elseif self.bPlaceEmotes then
+		quick:SetTooltip("Preview an emote. Choose Wildlife / Mobs for creature animations.")
+	else
+		quick:SetTooltip("Preview a posture.")
+	end
+	child("Help"):SetAnchorOffsets(hasPicker and 123 or 16, 508, 236, 543)
+	child("Help"):Show(showTools)
+	child("Undo"):Show(showTools)
 	child("Undo"):Enable(canMove and t.studioUndo ~= nil)
-	child("Reset"):Show(editing and page ~= "More")
+	child("Reset"):Show(showTools)
 	child("Reset"):Enable(self:CanEditPlacementTarget() and not busy)
 	child("PlaceNoteLabel"):Show(review or page == "More")
 	self.wndPlaceNote:Show(review or page == "More")
@@ -4037,7 +4077,7 @@ function NexusBugReport:StopPlaceDrag()
 	if not self.tPlaceDrag then return end
 	self.tPlaceDrag = nil
 	self:StopPlaceDragTimer()
-	self.wndPlaceDrag:Show(false)
+	self:SetStudioOverlay(self.wndPlaceDrag, false)
 	self:RefreshPlacementControls()
 end
 
@@ -4062,7 +4102,7 @@ function NexusBugReport:OnPlaceDragOpen()
 	}
 	self:RefreshPlaceDragButton()
 	self.wndPlaceDrag:FindChild("DragFeedback"):SetText(self.wndPlaceCoordsText:GetText())
-	self.wndPlaceDrag:Show(true)
+	self:SetStudioOverlay(self.wndPlaceDrag, true)
 	self.wndPlaceDrag:ToFront()
 end
 
@@ -4168,7 +4208,7 @@ function NexusBugReport:OnPlaceSelect()
 end
 
 function NexusBugReport:ClosePlaceNearby()
-	if self.wndPlaceNearby then self.wndPlaceNearby:Show(false) end
+	self:SetStudioOverlay(self.wndPlaceNearby, false)
 end
 
 function NexusBugReport:ScanPlaceNearby(nRadius)
@@ -4185,7 +4225,7 @@ function NexusBugReport:ScanPlaceNearby(nRadius)
 	self:ClosePlacePostures()
 	self:ClosePlacePatrol()
 	self.tPlaceNearbyItems = nil
-	self.wndPlaceNearby:Show(true)
+	self:SetStudioOverlay(self.wndPlaceNearby, true)
 	self:RenderPlaceNearby()
 end
 
@@ -4260,12 +4300,12 @@ function NexusBugReport:OnPlaceSimilar()
 	self:ClosePlacePostures()
 	self:ClosePlacePatrol()
 	self.tPlaceSimilar = nil
-	self.wndPlaceSimilar:Show(true)
+	self:SetStudioOverlay(self.wndPlaceSimilar, true)
 	self:RenderPlaceSimilar()
 end
 
 function NexusBugReport:ClosePlaceSimilar()
-	if self.wndPlaceSimilar then self.wndPlaceSimilar:Show(false) end
+	self:SetStudioOverlay(self.wndPlaceSimilar, false)
 	self.tPlaceSimilar = nil
 end
 
@@ -4342,7 +4382,7 @@ function NexusBugReport:OpenPlaceSuggestions(bViewing, bQueue)
 	self:ClosePlacePatrol()
 	self.bPlaceShowingViews = bViewing
 	self.bPlaceShowingQueue = bQueue
-	self.wndPlaceSuggestions:Show(true)
+	self:SetStudioOverlay(self.wndPlaceSuggestions, true)
 	self:RenderPlaceSuggestions()
 end
 
@@ -4365,7 +4405,7 @@ function NexusBugReport:OnPlaceQueue()
 end
 
 function NexusBugReport:ClosePlaceSuggestions()
-	if self.wndPlaceSuggestions then self.wndPlaceSuggestions:Show(false) end
+	self:SetStudioOverlay(self.wndPlaceSuggestions, false)
 	self.bPlaceShowingQueue = false
 end
 
@@ -4408,7 +4448,7 @@ local ktPlaceVerdict = { fixed = "Confirmed fixed", unfixed = "Unfixed" }
 
 function NexusBugReport:ClosePlaceMine()
 	if self.timerPlaceMine then self.timerPlaceMine:Stop() self.timerPlaceMine = nil end
-	if self.wndPlaceMine then self.wndPlaceMine:Show(false) end
+	self:SetStudioOverlay(self.wndPlaceMine, false)
 	self.tPlaceMineLoad = nil
 	self.tPlaceMinePicked = nil
 	if self.wndPlaceVerifyNote then self.wndPlaceVerifyNote:SetText("") end
@@ -4434,7 +4474,7 @@ function NexusBugReport:OnPlaceMine()
 	if not self.wndPlaceMine:IsShown() then
 		self.tPlaceMineRows = nil
 		self.strPlaceMineNext = nil
-		self.wndPlaceMine:Show(true)
+		self:SetStudioOverlay(self.wndPlaceMine, true)
 		self:RenderPlaceMine()
 		self.timerPlaceMine = ApolloTimer.Create(8, true, "OnPlaceMineRefresh", self)
 	end
@@ -4760,7 +4800,7 @@ function NexusBugReport:OnPlaceClearViews()
 end
 
 function NexusBugReport:ClosePlacePostures()
-	if self.wndPlacePostures then self.wndPlacePostures:Show(false) end
+	self:SetStudioOverlay(self.wndPlacePostures, false)
 end
 
 function NexusBugReport:RenderPlacePosturePicker()
@@ -4802,8 +4842,8 @@ function NexusBugReport:RenderPlacePosturePicker()
 		self.wndPlaceEmoteClearBtn:Enable(self:CanSetPlaceEmote() and (tonumber(t.emote) or 0) > 0)
 	end
 	if self.wndPlacePosturesList and self.wndPlacePosturesList.SetAnchorOffsets then
-		local nListTop = bEmoteTab and 116 or 36
-		self.wndPlacePosturesList:SetAnchorOffsets(4, nListTop, -4, -4)
+		local nListTop = bEmoteTab and 144 or 40
+		self.wndPlacePosturesList:SetAnchorOffsets(6, nListTop, -6, -6)
 	end
 
 	if bEmoteTab then
@@ -4840,7 +4880,8 @@ function NexusBugReport:RenderPlacePosturePicker()
 	self.wndPlacePosturesList:ArrangeChildrenVert()
 end
 
-function NexusBugReport:OnPlacePostureMenu()
+function NexusBugReport:OnPlacePostureMenu(wndHandler)
+	if self.tPlaceDrag then return end
 	if self.wndPlacePostures:IsShown() then
 		self:ClosePlacePostures()
 		return
@@ -4852,15 +4893,14 @@ function NexusBugReport:OnPlacePostureMenu()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePatrol()
 	local nCurrentEmote = self.tPlaceTarget and tonumber(self.tPlaceTarget.emote) or 0
-	if not self.bPlacePostures then
-		self.strPlacePostureTab = "emotes"
-	elseif self.bPlaceEmotes and nCurrentEmote > 0 then
+	local quick = wndHandler and wndHandler:GetName() == "QuickEmotes"
+	if self:CanSetPlaceEmote() and (quick or not self:CanSetPlacePosture() or nCurrentEmote > 0) then
 		self.strPlacePostureTab = "emotes"
 	else
 		self.strPlacePostureTab = "postures"
 	end
 	self:RenderPlacePosturePicker()
-	self.wndPlacePostures:Show(true)
+	self:SetStudioOverlay(self.wndPlacePostures, true)
 end
 
 function NexusBugReport:OnPlacePostureTab(wndHandler)
@@ -5340,7 +5380,11 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		end
 		if not self.bPlaceViews then self.tPlaceViews = nil end
 		if not self.bPlaceEmotes then self.strPlacePostureTab = "postures" end
-		if not self.bPlacePostures and not self.bPlaceEmotes then self:ClosePlacePostures() end
+		if not self:CanSetPlacePosture() and not self:CanSetPlaceEmote() then
+			self:ClosePlacePostures()
+		elseif self.wndPlacePostures:IsShown() then
+			self:RenderPlacePosturePicker()
+		end
 		if not self.bPlaceScriptSpawns then
 			self.tPlaceQueue = nil
 			if self.bPlaceShowingQueue then self:ClosePlaceSuggestions() end
@@ -5911,7 +5955,7 @@ function NexusBugReport:InitPlacementPatrolControls()
 end
 
 function NexusBugReport:ClosePlacePatrol()
-	if self.wndPlacePatrol then self.wndPlacePatrol:Show(false) end
+	self:SetStudioOverlay(self.wndPlacePatrol, false)
 	self.bPlacePatrolPickingStaged = false
 end
 
@@ -5950,7 +5994,7 @@ function NexusBugReport:OnPlacePatrolOpen()
 	self:ClosePlaceSuggestions()
 	self:ClosePlacePostures()
 	self.bPlacePatrolPickingStaged = false
-	self.wndPlacePatrol:Show(true)
+	self:SetStudioOverlay(self.wndPlacePatrol, true)
 	if self.wndPlacePatrolStatus then self.wndPlacePatrolStatus:SetText("") end
 	if (not self.tPlacePatrol or self.tPlacePatrol.target == nil) and self.tPlaceTarget ~= nil then
 		self:SendPlaceCommand("/s !place patrol target")

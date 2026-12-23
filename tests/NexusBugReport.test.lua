@@ -1154,6 +1154,8 @@ A:OnChatMessage(sys_chan, {
 })
 assert_eq(A.wndPlaceStatusText:GetText(), "Submitted batch #9.")
 assert_true(A.tPlaceTarget == nil and not A.wndPlaceNearby:IsShown())
+assert_true(A.wndPlaceBottomSection:IsShown() and A.wndPlacement:FindChild("PageChoose"):IsShown())
+assert_true(not A.wndPlacement:FindChild("Choose"):IsShown() and not A.wndPlacement:FindChild("Details"):IsShown())
 assert_eq(A.wndPlaceNote:GetText(), "")
 assert_true(not A.wndPlaceSubmitBtn._enabled)
 
@@ -2598,6 +2600,8 @@ do
 	fake_time = 100
 	A:OnPlaceDragOpen()
 	assert_true(A.wndPlaceDrag:IsShown())
+	assert_true(not A.wndPlacement:FindChild("ModeMove"):IsShown() and not A.wndPlaceBottomSection:IsShown())
+	assert_true(A.wndPlacement:FindChild("Details"):IsShown() and A.wndPlacement:FindChild("ObjectName"):IsShown())
 	assert_eq(A.tPlaceDragSliders.x:GetValue(), 0)
 	axis("x", 1)
 	assert_eq(last(), "/s !place set 101.000 200.000 300.000 1.2500")
@@ -2625,6 +2629,7 @@ do
 	assert_eq(last(), "/s !place set 104.000 203.000 297.000 1.2500")
 	state(104, 203, 297)
 	assert_true(not A.wndPlaceDrag:IsShown())
+	assert_true(A.wndPlacement:FindChild("ModeMove"):IsShown() and A.wndPlaceBottomSection:IsShown())
 	assert_true(A.timerPlaceDrag == nil)
 
 	tick(101)
@@ -3137,6 +3142,125 @@ do
 	ChatSystemLib.PostOnChannel = orig_post_channel
 	Apollo.RegisterSlashCommand = orig_reg_slash_loc
 	_G.Print = orig_print
+end
+
+-- Emotes can be reached directly after selection, without going through More.
+do
+	local function w(name) return A.wndPlacement:FindChild(name) end
+	local function selectMob(moving)
+		A:HandlePlacePayload("select", {ok=true,row="s0000602",row_id=602,creature=27136,unit_kind=0,
+			name="Wildvine Hunter",world=22,zone=483,x=10,y=20,z=30,yaw=0,moving=moving,posture=0,emote=0})
+	end
+	local _, _, buttonEnd = find_control_tag("QuickEmotes")
+	assert_true(xml_src:sub(buttonEnd + 1, buttonEnd + 120):find('Name="ButtonSignal" Function="OnPlacePostureMenu"') ~= nil)
+	for _, tab in ipairs({"PlacePosturesTabBtn", "PlaceEmotesTabBtn"}) do
+		assert_true(find_control_tag(tab):find('BAnchorPoint="1" BAnchorOffset="0"') ~= nil, tab .. " stays inside its row")
+	end
+	local filters = find_control_tag("PlaceEmoteFilters")
+	assert_eq(tonumber(filters:match('RAnchorOffset="(%d+)"')) - tonumber(filters:match('LAnchorOffset="(%d+)"')), 432)
+	local quick = w("QuickEmotes")
+	A:ResetPlacementSessionState()
+	A:HandlePlacePayload("hello", {allowed=true,postures=true,emotes=true,scale=true})
+	A:OpenPlacementWindow()
+	assert_true(not quick:IsShown())
+	selectMob("none")
+	assert_true(w("PageMove"):IsShown() and quick:IsShown() and quick._enabled)
+	assert_eq(quick:GetText(), "Emotes")
+	sent_commands = {}
+	A:OnPlacePostureMenu(quick)
+	assert_true(A.wndPlacePostures:IsShown() and A.wndPlaceEmoteFilters:IsShown())
+	assert_eq(A.strPlacePostureTab, "emotes")
+	assert_true(A.wndPlacePosturesList._offsets[2] > tonumber(filters:match('BAnchorOffset="(%d+)"')))
+	A:OnPlaceEmoteCategory(A.wndPlaceEmoteFilters:FindChild("EmoteCatWildlife"))
+	assert_eq(#A.tPlaceEmoteOptions, 19)
+	assert_eq(#sent_commands, 0)
+	fake_time = fake_time + 0.2
+	for _, option in ipairs(A.tPlaceEmoteOptions) do
+		if option:GetData() == 180 then A:OnPlaceEmotePick(option) break end
+	end
+	assert_eq(sent_commands[1], "/s !place emote 180")
+	A:HandlePlacePayload("emote", {ok=true,row="s0000602",unit=2,posture=7,emote=180,old_emote=0})
+	A:OnStudioAction(w("Review"))
+	assert_true(not quick:IsShown() and w("ReviewBody"):GetText():find("Creature Idle 1", 1, true) ~= nil)
+	assert_eq(#sent_commands, 1, "review does not submit a preview")
+	for _, mode in ipairs({"Rotate","Scale"}) do
+		A:OnStudioAction(w("Mode" .. mode))
+		assert_true(quick:IsShown() and quick._enabled)
+	end
+	A:OnPlacePostureMenu(quick)
+	assert_true(A.wndPlaceEmoteClearBtn._enabled)
+	fake_time = fake_time + 0.2
+	A:OnPlaceEmoteClear()
+	assert_eq(sent_commands[2], "/s !place emote 0")
+	A:OnStudioAction(w("ModeMore"))
+	assert_true(not quick:IsShown() and A.wndPlacePostureBtn:IsShown(), "More keeps the original picker and note row")
+	A:OnStudioAction(w("ModeMove"))
+	for _, moving in ipairs({"wander","patrol"}) do
+		selectMob(moving)
+		assert_true(quick:IsShown() and not quick._enabled and not A.wndPlacePostureBtn._enabled)
+		A:OnPlacePostureMenu(quick)
+		assert_true(not A.wndPlacePostures:IsShown())
+	end
+	selectMob("none")
+	A:HandlePlacePayload("hello", {allowed=true,emotes=true})
+	A:OnPlacePostureMenu(quick)
+	assert_true(A.wndPlaceEmoteFilters:IsShown() and not A.wndPlacePosturesTabBtn:IsShown())
+	A:HandlePlacePayload("hello", {allowed=true,postures=true})
+	assert_eq(quick:GetText(), "Posture")
+	assert_true(not A.wndPlaceEmoteFilters:IsShown() and #A.tPlacePostureOptions > 0)
+	A:HandlePlacePayload("hello", {allowed=true})
+	assert_true(not quick:IsShown() and not A.wndPlacePostures:IsShown())
+end
+
+-- The client can deliver clicks to buttons behind a visible picker.
+-- Check the underlying controls themselves, including after a server refresh.
+do
+	local function w(name) return A.wndPlacement:FindChild(name) end
+	local function tools(shown)
+		for _, name in ipairs({"ObjectName","Choose","Details","ModeMove","ModeRotate","ModeScale","ModeMore",
+			"LineRotate","PlaceBottomSection"}) do
+			assert_eq(w(name):IsShown(), shown, "underlying control " .. name)
+		end
+	end
+	A:ResetPlacementSessionState()
+	A:HandlePlacePayload("hello", {allowed=true,postures=true,emotes=true,views=true,proposals=true,patrols=true,scale=true})
+	A:OpenPlacementWindow()
+	A:HandlePlacePayload("select", {ok=true,row="s0000602",row_id=602,creature=27136,unit_kind=0,
+		name="Wildvine Hunter",world=22,zone=483,x=10,y=20,z=30,yaw=0,moving="none",posture=0,emote=0})
+	A:OnStudioAction(w("ModeRotate"))
+	tools(true)
+	A:OnPlacePostureMenu(w("QuickEmotes"))
+	tools(false)
+	for _, category in ipairs({"Cast","Social","State","Work","Wildlife"}) do
+		A:OnPlaceEmoteCategory(A.wndPlaceEmoteFilters:FindChild("EmoteCat" .. category))
+		assert_eq(A.strPlaceEmoteCategory, category:lower())
+		A:RefreshPlacementControls()
+		assert_true(A.wndPlacePostures:IsShown() and w("GoProposals"):IsShown())
+		tools(false)
+	end
+	A:ClosePlacePostures()
+	tools(true)
+	assert_eq(A.strStudioPage, "Rotate")
+	A:OnPlacePostureMenu(w("QuickEmotes"))
+	A:OnPlacePostureTab(A.wndPlacePosturesTabBtn)
+	tools(false)
+	fake_time = fake_time + 1
+	A:OnPlacePosturePick(A.tPlacePostureOptions[3])
+	assert_eq(sent_commands[#sent_commands], "/s !place posture 2")
+	tools(true)
+	for _, panel in ipairs({"Nearby","Similar","Suggestions","Mine","Patrol"}) do
+		fake_time = fake_time + 1
+		A["OnPlace" .. panel .. (panel == "Patrol" and "Open" or "")](A)
+		assert_true(A["wndPlace" .. panel]:IsShown(), panel)
+		tools(false)
+		A["ClosePlace" .. panel](A)
+		tools(true)
+	end
+	A:OnStudioAction(w("GoProposals"))
+	fake_time = fake_time + 1
+	A:OnPlaceMine()
+	A:ClosePlaceMine()
+	assert_true(w("PageProposals"):IsShown() and not w("ModeMove"):IsShown())
 end
 
 -- Studio navigation, preview recovery and non-destructive report handoff.
