@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.5","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.6","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.5"
+local kAddonVersion  = "0.9.6"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -3464,8 +3464,9 @@ function NexusBugReport:RefreshStudioLayers()
 	for _, name in ipairs({"ObjectIcon","ObjectKind","ObjectName","ObjectMeta"}) do
 		child(name):Show(not covered, true)
 	end
-	child("Choose"):Show(not covered and page ~= "Choose", true)
-	child("Details"):Show(not covered and self.tPlaceTarget ~= nil, true)
+	local header = not covered and not (self.tPlaceDrag and self.tPlaceDrag.orbit)
+	child("Choose"):Show(header and page ~= "Choose", true)
+	child("Details"):Show(header and self.tPlaceTarget ~= nil, true)
 	local tabs = tools and page ~= "Proposals" and page ~= "Choose"
 	for _, name in ipairs({"Move","Rotate","Scale","More"}) do
 		child("Mode" .. name):Show(tabs, true)
@@ -3947,6 +3948,10 @@ function NexusBugReport:OpenPlacementWindow()
 	self:RefreshPlacementControls()
 	self.wndPlacement:Invoke()
 	if self.wndPlacement.ToFront then self.wndPlacement:ToFront() end
+	if not self.wndPlaceOrbitOpen and not self.bOrbitLayoutWarned then
+		self.bOrbitLayoutWarned = true
+		self:PrintPlaceNotice("Orbit is missing from the loaded layout. Restart WildStar to reload the addon. Precision controls still work.")
+	end
 end
 
 function NexusBugReport:ClosePlacementWindow()
@@ -4039,7 +4044,10 @@ local kPlaceDragInterval = 0.10 -- cap verified on the stock-client rig
 local kPlaceDragTimeout = 4
 local ktPlaceDragAxes = { "x", "y", "z" }
 
-local function SamePlaceDragPosition(a, b)
+local function SamePlaceDragPose(a, b)
+	-- The server normalizes TSV yaw and rounds the state reply to four decimals.
+	local yaw = tonumber(b.yaw)
+	if not yaw or math.abs((a.yaw - yaw + math.pi) % (2 * math.pi) - math.pi) > 0.0002 then return false end
 	for _, axis in ipairs(ktPlaceDragAxes) do
 		local n = tonumber(b[axis])
 		if not n or math.abs(a[axis] - n) > 0.004 then return false end
@@ -4048,6 +4056,7 @@ local function SamePlaceDragPosition(a, b)
 end
 
 function NexusBugReport:InitPlaceDragControls()
+	self.wndPlaceOrbitOpen = self.wndPlacement:FindChild("PlaceOrbitOpen")
 	self.wndPlaceDragOpen = self.wndPlacement:FindChild("PlaceDragOpen")
 	self.wndPlaceDrag = self.wndPlacement:FindChild("PlaceDrag")
 	self.wndPlaceDragDone = self.wndPlaceDrag:FindChild("PlaceDragDone")
@@ -4061,8 +4070,13 @@ end
 
 function NexusBugReport:RefreshPlaceDragButton()
 	if self.wndPlaceDragOpen then
-		self.wndPlaceDragOpen:Enable(self.tPlaceDrag == nil and self:CanMovePlacementTarget()
-			and not self.bPlaceSubmitPending and not self.bPlaceFlagDup)
+		local ready = self.tPlaceDrag == nil and self:CanMovePlacementTarget()
+			and not self.bPlaceSubmitPending and not self.bPlaceFlagDup
+		self.wndPlaceDragOpen:Enable(ready)
+		-- The client may still have the pre-Orbit PlacementForm after /reloadui.
+		if self.wndPlaceOrbitOpen then
+			self.wndPlaceOrbitOpen:Enable(ready and Vector3 ~= nil and GameLib.WorldLocToScreenPoint ~= nil)
+		end
 	end
 end
 
@@ -4075,6 +4089,7 @@ end
 
 function NexusBugReport:StopPlaceDrag()
 	if not self.tPlaceDrag then return end
+	self:StopPlaceOrbit()
 	self.tPlaceDrag = nil
 	self:StopPlaceDragTimer()
 	self:SetStudioOverlay(self.wndPlaceDrag, false)
@@ -4086,7 +4101,7 @@ function NexusBugReport:OnPlaceDragOpen()
 		or self.bPlaceSubmitPending or self.bPlaceFlagDup then return end
 	local t = self.tPlaceTarget
 	if not (t.x and t.y and t.z and t.yaw) then return end
-	local origin = { x = t.x, y = t.y, z = t.z }
+	local origin = { x = t.x, y = t.y, z = t.z, yaw = t.yaw }
 	for _, slider in pairs(self.tPlaceDragSliders) do
 		slider:SetValue(0)
 		slider:Enable(true)
@@ -4095,9 +4110,8 @@ function NexusBugReport:OnPlaceDragOpen()
 	self.tPlaceDrag = {
 		target = t,
 		origin = origin,
-		wanted = { x = t.x, y = t.y, z = t.z },
+		wanted = { x = t.x, y = t.y, z = t.z, yaw = t.yaw },
 		applied = origin,
-		yaw = t.yaw,
 		zone = GameLib.GetCurrentZoneId(),
 	}
 	self:RefreshPlaceDragButton()
@@ -4108,7 +4122,7 @@ end
 
 function NexusBugReport:OnPlaceDragAxis(wndHandler, wndControl, value)
 	local drag = self.tPlaceDrag
-	if not drag or drag.finishing or wndHandler ~= wndControl then return end
+	if not drag or drag.orbit or drag.finishing or wndHandler ~= wndControl then return end
 	local axis = wndControl:GetData()
 	if self.tPlaceDragSliders[axis] ~= wndControl then return end
 	local offset = tonumber(value) or wndControl:GetValue()
@@ -4122,6 +4136,11 @@ end
 function NexusBugReport:FinishPlaceDrag(cancel)
 	local drag = self.tPlaceDrag
 	if not drag then return end
+	if drag.orbit and not drag.finishing then
+		if not cancel then self:OnPlaceOrbitFrame() end
+		if self.tPlaceDrag ~= drag then return end
+		self:StopPlaceOrbit()
+	end
 	drag.finishing = true
 	if cancel then drag.wanted = drag.origin end
 	for _, slider in pairs(self.tPlaceDragSliders) do slider:Enable(false) end
@@ -4163,15 +4182,29 @@ function NexusBugReport:OnPlaceDragTick()
 		end
 		return
 	end
-	if SamePlaceDragPosition(drag.wanted, drag.applied) then
+	local move = not SamePlaceDragPose(drag.wanted, drag.applied)
+	if not move and drag.wanted.scale == drag.applied.scale then
 		if drag.finishing then self:StopPlaceDrag() else self:StopPlaceDragTimer() end
 		return
 	end
 	local last = self.fPlaceDragLastSent
 	if last and now >= last and now - last < kPlaceDragInterval then return end
 
-	local p = { x = drag.wanted.x, y = drag.wanted.y, z = drag.wanted.z, sentAt = now }
-	if self:SendPlaceCommand(string.format("/s !place set %.3f %.3f %.3f %.4f", p.x, p.y, p.z, drag.yaw)) then
+	-- Each reply acknowledges one command. Keep the other component at its
+	-- last confirmed value, even when Cancel is queued during a resize.
+	local pose = move and drag.wanted or drag.applied
+	local p = { x = pose.x, y = pose.y, z = pose.z, yaw = pose.yaw, sentAt = now }
+	local command
+	if move then
+		p.kind, p.scale = "state", drag.applied.scale
+		command = string.format("/s !place set %.3f %.3f %.3f %.4f", p.x, p.y, p.z, p.yaw)
+	else
+		if not self:CanScalePlacementTarget() then self:StopPlaceDrag() return end
+		p.kind, p.scale = "scale", drag.wanted.scale
+		-- Preserve the third decimal of the entry scale on Cancel.
+		command = "/s !place scale " .. FormatPlaceNum(p.scale)
+	end
+	if self:SendPlaceCommand(command) then
 		self.fPlaceDragLastSent = now
 		drag.pending = p
 	end
@@ -4182,15 +4215,248 @@ function NexusBugReport:ObservePlaceDragReply(kind, data)
 	if not drag then return end
 	if drag.target ~= self.tPlaceTarget or not self:CanMovePlacementTarget() or kind == "reset" then
 		self:StopPlaceDrag()
-	elseif drag.pending and (kind == "err" or (kind == "state" and data.ok == false)) then
+	elseif drag.pending and (kind == "err" or (kind == drag.pending.kind and data.ok == false)) then
 		self:StopPlaceDrag()
-	elseif drag.pending and kind == "state" and data.ok == true
+	elseif drag.pending and kind == drag.pending.kind and data.ok == true
 		and (data.row == drag.target.row or drag.target.row == "?")
-		and SamePlaceDragPosition(drag.pending, data) then
+		and ((kind == "state" and SamePlaceDragPose(drag.pending, data))
+			or (kind == "scale" and drag.target.scale == drag.pending.scale and tonumber(data.scale) == drag.pending.scale
+				and (not drag.target.add or not data.unit or data.unit == drag.target.unit))) then
 		drag.applied = drag.pending
 		drag.pending = nil
 		self:OnPlaceDragTick()
 	end
+end
+
+-- Orbit is a preview-only alternative to the sliders. Apollo owns the mouse
+-- grab on each Moveable window. Read only deltas from the last known offsets,
+-- never treating a camera pan or a layout change as an edit.
+do
+local handles = {
+	{ "x", "X", "ffff8478" }, { "y", "Y", "ff80efae" }, { "z", "Z", "ff71c4ff" },
+	{ "yaw", "Turn", "ffffd16d" }, { "scale", "Size", "ffdbabff" },
+}
+local function project(x, y, z)
+	local ok, p = pcall(GameLib.WorldLocToScreenPoint, Vector3.New(x, y, z))
+	if ok and p and p.x and p.y and math.abs(p.x) < 1e6 and math.abs(p.y) < 1e6 then return p end
+end
+
+local function hideHandle(h)
+	if h.left then h.wnd:Show(false, true) end
+	h.left, h.top, h.held = nil, nil, nil
+end
+
+local function readHandle(h, drag)
+	if not h.left then return end
+	local l, t = h.wnd:GetAnchorOffsets()
+	local dx, dy = l - h.left, t - h.top
+	h.held = h.held and h.wnd:ContainsMouse()
+	if dx == 0 and dy == 0 then return end
+	h.left, h.top, h.held = l, t, true
+	local w, axis = drag.wanted, h.axis
+	if axis == "yaw" then
+		w.yaw = (w.yaw + math.rad(dx)) % (2 * math.pi)
+	elseif axis == "scale" then
+		w.scale = ClampPlaceScale(w.scale - dy / 100)
+	else
+		local amount = (dx * h.ux + dy * h.uy) / h.pixels
+		local start = drag.origin[axis]
+		w[axis] = math.max(start - 10, math.min(start + 10, w[axis] + amount))
+	end
+	return true
+end
+
+local function line(o, x, y, u, v, width, color)
+	local i = o.count + 1
+	o.count = i
+	local a, b, c, d = math.floor(x), math.floor(y), math.floor(u), math.floor(v)
+	local item = o.lines[i]
+	if item then
+		local n = item.pixie.loc.nOffsets
+		if n[1] == a and n[2] == b and n[3] == c and n[4] == d and item.color == color and item.pixie.fWidth == width then return end
+		n[1], n[2], n[3], n[4] = a, b, c, d
+		item.pixie.fWidth = width
+		item.color, item.pixie.cr = color, ApolloColor.new(color)
+		o.canvas:UpdatePixie(item.id, item.pixie)
+	else
+		local pixie = { loc = { nOffsets = { a,b,c,d } }, bLine = true, fWidth = width, cr = ApolloColor.new(color) }
+		o.lines[i] = { id = o.canvas:AddPixie(pixie), pixie = pixie, color = color }
+	end
+end
+
+local function drawOrbit(self, drag, o)
+	local w = drag.wanted
+	local width, height = o.width, o.height
+	local p = project(w.x, w.y, w.z)
+	if not p or p.x < 0 or p.x > width or p.y < 0 or p.y > height then return false end
+	local x, y = p.x, p.y
+	local px, py, pz = project(w.x+.25,w.y,w.z), project(w.x,w.y+.25,w.z), project(w.x,w.y,w.z+.25)
+	if not px or not py or not pz then return false end
+	-- Local screen basis in pixels/metre. Keep the ring readable at different zooms.
+	local ax, ay, bx, by = 4*(px.x-x), 4*(px.y-y), 4*(pz.x-x), 4*(pz.y-y)
+	local span = math.sqrt(ax*ax + bx*bx)
+	if span < 1 or span > 5000 then return false end
+	local radius = 93 / span
+	local function ring(angle)
+		local s, c = -math.sin(angle)*radius, -math.cos(angle)*radius
+		return x + ax*s + bx*c, y + ay*s + by*c
+	end
+	local l,t,r,b = self.wndPlacement:GetAnchorOffsets()
+	local fl,ft,fr,fb = self.wndPlacement:GetAnchorPoints()
+	l, t, r, b = l+fl*width, t+ft*height, r+fr*width, b+fb*height
+	local taken = {}
+	-- Reserve the pointer's handle first, so crossing another label during
+	-- a long drag hides the idle label instead of stealing the mouse grab.
+	for _,h in ipairs(o) do
+		if h.held then taken[#taken+1] = { h.left, h.top, h.left+2*h.hw, h.top+32, h } end
+	end
+	local function place(h, cx, cy)
+		local hw = h.hw
+		local left, top = math.floor(cx-hw), math.floor(cy-16)
+		if h.held then left, top = h.left, h.top end
+		local right, bottom = left+2*hw, top+32
+		-- Never layer an input window on top of Studio or a second handle.
+		if left < 0 or top < 0 or right > width or bottom > height
+			or (left < r and right > l and top < b and bottom > t) then return false end
+		for _, box in ipairs(taken) do
+			if h ~= box[5] and left < box[3]+4 and right > box[1]-4
+				and top < box[4]+4 and bottom > box[2]-4 then return false end
+		end
+		if not h.held then taken[#taken+1] = { left,top,right,bottom } end
+		local hidden = not h.left
+		if left ~= h.left or top ~= h.top then
+			h.wnd:SetAnchorOffsets(left, top, right, bottom)
+			h.left, h.top = h.wnd:GetAnchorOffsets()
+		end
+		if hidden then h.wnd:Show(true, true) end
+		return true
+	end
+
+	o.count = 0
+	local u,v = ring(0)
+	for i=1,32 do
+		local a,b = ring(i*math.pi/16)
+		line(o,u,v,a,b,2,"e0ffc562")
+		u,v = a,b
+	end
+	-- TSV heading zero faces -Z. The spoke follows the requested yaw.
+	u,v = ring(w.yaw)
+	line(o,x,y,u,v,4,"ffffd16d")
+	local function arrow(h, dx, dy)
+		local len = math.sqrt(dx*dx+dy*dy)
+		if len < 0.08*span or len > 5000 then hideHandle(h) return end
+		local a,b = dx/len, dy/len
+		if not h.held then h.ux,h.uy,h.pixels = a,b,math.max(24,len) end
+		local shown = place(h,x+a*140,y+b*140) or place(h,x+a*185,y+b*185)
+		if not shown then hideHandle(h) return end
+		local tx,ty = x+a*114,y+b*114
+		line(o,x,y,tx,ty,6,"dd091625")
+		line(o,x,y,tx,ty,3,h.color)
+		for _,side in ipairs({-1,1}) do
+			line(o,tx,ty,tx-11*a+side*6*b,ty-11*b-side*6*a,3,h.color)
+		end
+	end
+	arrow(o.x,ax,ay)
+	arrow(o.y,4*(py.x-x),4*(py.y-y))
+	arrow(o.z,bx,by)
+	local function label(h, points)
+		for _,pt in ipairs(points) do
+			if place(h,x+pt[1],y+pt[2]) then
+				line(o,x+pt[1]*.72,y+pt[2]*.72,x+pt[1],y+pt[2],2,h.color)
+				return
+			end
+		end
+		hideHandle(h)
+	end
+	label(o.yaw, {{0,math.max(40,math.sqrt(ay*ay+by*by)*radius)}, {-90,38}, {90,38}})
+	if self:CanScalePlacementTarget() and w.scale then
+		label(o.scale, {{90,-94},{-90,-94},{90,94},{-90,94}})
+	else
+		hideHandle(o.scale)
+	end
+	for i=#o.lines,o.count+1,-1 do
+		o.canvas:DestroyPixie(o.lines[i].id)
+		o.lines[i] = nil
+	end
+	return true
+end
+
+function NexusBugReport:OnPlaceOrbitFrame()
+	local drag = self.tPlaceDrag
+	local o = drag and drag.orbit
+	if not o or drag.finishing then return end
+	if drag.target ~= self.tPlaceTarget or drag.zone ~= GameLib.GetCurrentZoneId()
+		or not self:CanMovePlacementTarget() or not self.wndPlacement:IsShown() then
+		self:StopPlaceDrag()
+		return
+	end
+	local width, height = o.canvas:GetWidth(), o.canvas:GetHeight()
+	if o.width ~= width or o.height ~= height then
+		-- Apollo may clamp floating forms when the screen size changes.
+		for _,h in ipairs(o) do hideHandle(h) end
+		o.width, o.height = width, height
+	end
+	local changed = false
+	for _,h in ipairs(o) do
+		if h.axis ~= "scale" or self:CanScalePlacementTarget() then
+			if readHandle(h,drag) then changed = true end
+		end
+	end
+	if changed then
+		for axis,slider in pairs(self.tPlaceDragSliders) do slider:SetValue(drag.wanted[axis]-drag.origin[axis]) end
+		self:WakePlaceDrag()
+		if self.tPlaceDrag ~= drag then return end
+	end
+	if not drawOrbit(self,drag,o) then
+		for _,h in ipairs(o) do hideHandle(h) end
+		if #o.lines > 0 then o.canvas:DestroyAllPixies() o.lines = {} end
+	end
+end
+
+function NexusBugReport:StopPlaceOrbit()
+	local o = self.tPlaceDrag.orbit
+	if not o then return end
+	if o.timer then o.timer:Stop() end
+	for _,h in ipairs(o) do h.wnd:Destroy() end
+	if o.canvas then o.canvas:Destroy() end
+	self.wndPlaceDrag:FindChild("DragHint"):SetText(o.hint)
+	self.wndPlaceDrag:FindChild("DragTitle"):SetText(o.title)
+	self.tPlaceDrag.orbit = nil
+end
+
+function NexusBugReport:OnPlaceOrbitOpen()
+	if self.tPlaceDrag or not Vector3 or not GameLib.WorldLocToScreenPoint then return end
+	self:OnPlaceDragOpen()
+	local drag = self.tPlaceDrag
+	if not drag then return end
+	local title, hint = self.wndPlaceDrag:FindChild("DragTitle"), self.wndPlaceDrag:FindChild("DragHint")
+	local o = { lines = {}, hint = hint:GetText(), title = title:GetText() }
+	drag.orbit = o
+	if self:CanScalePlacementTarget() then
+		drag.origin.scale = drag.target.scale
+		drag.wanted.scale = drag.origin.scale
+	end
+	o.canvas = Apollo.LoadForm(self.xmlDoc, "PlaceOrbitCanvas", nil, self)
+	if not o.canvas then self:StopPlaceDrag() return end
+	o.canvas:Show(true, true)
+	for _,def in ipairs(handles) do
+		local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceOrbitHandle", nil, self)
+		if not wnd then self:StopPlaceDrag() return end
+		local h = { wnd = wnd, axis = def[1], color = def[3], hw = #def[1] == 1 and 18 or 28 }
+		o[h.axis], o[#o+1] = h, h
+		wnd:SetText(def[2])
+		wnd:SetTextColor(ApolloColor.new(h.color))
+		wnd:AddPixie({ bLine = true, fWidth = 2, cr = ApolloColor.new(h.color),
+			loc = { nOffsets = { 2, 30, h.hw*2-2, 30 } } })
+	end
+	for _,slider in pairs(self.tPlaceDragSliders) do slider:Enable(false) end
+	title:SetText("Orbit   /   Drag X, Y or Z along an arrow (up to 10 m).")
+	hint:SetText("Drag Turn sideways." .. (drag.wanted.scale and " Drag Size up to enlarge or down to shrink." or "")
+		.. " Adjust the camera to reveal hidden handles. Done keeps the preview. Cancel restores it.")
+	self:RefreshStudioLayers()
+	o.timer = ApolloTimer.Create(1/30, true, "OnPlaceOrbitFrame", self)
+	self:OnPlaceOrbitFrame()
+end
 end
 
 function NexusBugReport:OnPlaceSelect()

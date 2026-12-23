@@ -2589,9 +2589,23 @@ do
 	assert_eq(tonumber(background:match(' BAnchorOffset="(%d+)"')) - tonumber(done:match(' BAnchorOffset="(%d+)"')),
 		10, "drag background ends just below the buttons")
 
+	-- A client reload can pair the new Lua with the v0.9.5 form. Run
+	-- the full precision suite with that form and restore Orbit below.
+	local find = A.wndPlacement.FindChild
+	function A.wndPlacement:FindChild(name)
+		if name ~= "PlaceOrbitOpen" then return find(self, name) end
+	end
+	A:InitPlaceDragControls()
+	assert_eq(A.wndPlaceOrbitOpen, nil)
 	A:ResetPlacementSessionState()
 	reply("hello", { allowed = true, proposals = true })
 	assert_true(not A.wndPlaceDragOpen._enabled, "no selection")
+	local before = #printed_notices
+	A:OpenPlacementWindow()
+	A:OpenPlacementWindow()
+	assert_eq(#printed_notices, before + 1, "warn once about the missing Orbit layout")
+	assert_true(printed_notices[before + 1]:find("Restart WildStar", 1, true))
+
 	select("s0000001", "patrol")
 	assert_true(not A.wndPlaceDragOpen._enabled, "patrols cannot be moved")
 	select("s0000001", "none")
@@ -2686,6 +2700,154 @@ do
 	assert_eq(#sent_commands, nSent, "a zone change drops pending input even on the same map")
 	assert_true(not A.wndPlaceDrag:IsShown())
 	GameLib.GetCurrentZoneId = orig_zone
+	A.wndPlacement.FindChild = find
+	A:InitPlaceDragControls()
+end
+
+-- Orbit uses the native drag offsets, not hover, to request placement previews.
+do
+	local load, vector, project = Apollo.LoadForm, Vector3, GameLib.WorldLocToScreenPoint
+	local studio = A.wndPlacement
+	local shown, offsets = studio:IsShown(), studio._offsets
+	local function reply(kind, data)
+		A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = "[NA-PLACE] " .. kind .. " " .. A.JsonEncode(data) } } })
+	end
+	local function getOffsets(self)
+		local a = self._offsets
+		return a[1],a[2],a[3],a[4]
+	end
+	studio.GetAnchorOffsets = getOffsets
+	function studio:GetAnchorPoints() return 1,.5,1,.5 end
+	studio:SetAnchorOffsets(-484,-327,-20,327)
+	studio:Show(true)
+	Apollo.LoadForm = function(doc,name,parent,handler)
+		local w = load(doc,name,parent,handler)
+		w.GetAnchorOffsets = getOffsets
+		function w:ContainsMouse() return self._hover == true end
+		function w:GetWidth() return self.width or 1920 end
+		function w:GetHeight() return 1080 end
+		function w:AddPixie(pixie) self.n = (self.n or 0)+1 return self.n end
+		function w:UpdatePixie(id,pixie) self.updates = (self.updates or 0)+1 end
+		function w:DestroyPixie(id) end
+		function w:DestroyAllPixies() self.n = 0 end
+		return w
+	end
+	local camera, visible = 760, true
+	Vector3 = {New=function(x,y,z) return {x=x,y=y,z=z} end}
+	GameLib.WorldLocToScreenPoint = function(p)
+		if visible then return { x=camera+(p.x-10)*80, y=500-(p.y-20)*80+(p.z-30)*40 } end
+	end
+	local function open(scale)
+		A:ResetPlacementSessionState()
+		reply("hello",{allowed=true,proposals=true,scale=scale})
+		reply("select",{ok=true,row="s0000001",name="Guard",moving="none",x=10,y=20,z=30,yaw=0,scale=1.125})
+		assert_true(A.wndPlaceOrbitOpen._enabled)
+		studio:Show(true)
+		A:OnPlaceOrbitOpen()
+		return A.tPlaceDrag.orbit
+	end
+	local function move(h,dx,dy)
+		local l,t,r,b = h.wnd:GetAnchorOffsets()
+		h.wnd:SetAnchorOffsets(l+dx,t+dy,r+dx,b+dy)
+		A:OnPlaceOrbitFrame()
+	end
+	local function state(x,y,z,yaw)
+		-- Real state replies encode yaw to four places. The addon encoder emits three.
+		local packet = string.format('[NA-PLACE] state {"ok":true,"row":"s0000001","x":%f,"y":%f,"z":%f,"yaw":%.4f,"moved":true}',x,y,z,yaw)
+		A:OnChatMessage(sys_chan,{arMessageSegments={{strText=packet}}})
+	end
+	local function scale(v)
+		reply("scale",{ok=true,row="s0000001",scale=v})
+	end
+	fake_time = 109
+	local o = open(true)
+	assert_true(o.canvas.n > 32)
+	for _,h in ipairs(o) do assert_true(h.wnd:IsShown(),h.axis) end
+	assert_true(not studio:FindChild("Details"):IsShown() and not studio:FindChild("Choose"):IsShown())
+	assert_true(not studio:FindChild("ModeMove"):IsShown() and not A.wndPlaceBottomSection:IsShown())
+	sent_commands = {}
+	local left = o.x.left
+	camera = camera + 50
+	A:OnPlaceOrbitFrame()
+	assert_eq(o.x.left,left+50)
+	assert_true(o.canvas.updates > 0)
+	camera = 1350
+	A:OnPlaceOrbitFrame()
+	assert_true(not o.x.wnd:IsShown(),"a handle under Studio is hidden")
+	visible = false
+	A:OnPlaceOrbitFrame()
+	assert_eq(o.canvas.n,0)
+	for _,h in ipairs(o) do assert_true(not h.wnd:IsShown()) end
+	camera,visible = 760,true
+	A:OnPlaceOrbitFrame()
+	A:OnPlaceOrbitFrame()
+	assert_eq(#sent_commands,0,"camera movement and redraws do not edit the object")
+	-- Keep Apollo's resolution-change clamping separate from drag input.
+	o.canvas.width = 1850
+	move(o.x,-30,0)
+	o.canvas.width = 1920
+	A:OnPlaceOrbitFrame()
+	assert_eq(#sent_commands,0)
+	-- Cross a second handle without dropping the active one. Moving
+	-- vertically on Turn cannot affect yaw.
+	move(o.yaw,0,o.y.top-o.yaw.top)
+	assert_true(o.yaw.wnd:IsShown() and o.y.top + 32 < o.yaw.top)
+	A:OnPlaceOrbitFrame()
+	assert_true(o.y.wnd:IsShown())
+	assert_eq(#sent_commands,0)
+	move(o.x,80,0)
+	assert_eq(sent_commands[1],"/s !place set 11.000 20.000 30.000 0.0000")
+	move(o.y,0,-80)
+	move(o.z,0,40)
+	move(o.yaw,-90,0)
+	move(o.scale,0,-25)
+	assert_eq(#sent_commands,1)
+	fake_time = 109.2
+	state(11,20,30,1)
+	assert_eq(#sent_commands,1,"wrong yaw cannot acknowledge a move")
+	state(11,20,30,0)
+	assert_eq(sent_commands[2],"/s !place set 11.000 21.000 31.000 4.7124")
+	state(11,21,31,4.7124)
+	assert_eq(#sent_commands,2)
+	fake_time = 109.4
+	A:OnPlaceDragTick()
+	assert_eq(sent_commands[3],"/s !place scale 1.38")
+	A:OnPlaceDragCancel()
+	assert_true(o.timer.stopped and o.canvas._destroyed)
+	for _,h in ipairs(o) do assert_true(h.wnd._destroyed) end
+	fake_time = 109.6
+	reply("scale",{ok=true,row="s0000002",scale=1.38})
+	assert_eq(#sent_commands,3)
+	scale(1.38)
+	assert_eq(sent_commands[4],"/s !place set 10.000 20.000 30.000 0.0000")
+	fake_time = 109.8
+	state(10,20,30,6.2832)
+	assert_eq(sent_commands[5],"/s !place scale 1.125")
+	scale(1.125)
+	assert_true(not A.tPlaceDrag and studio:FindChild("Details"):IsShown())
+	fake_time = 110
+	o = open(false)
+	assert_true(not o.scale.wnd:IsShown())
+	move(o.y,0,-800)
+	A:OnPlaceDragDone()
+	assert_true(o.timer.stopped and A.tPlaceDrag.finishing)
+	state(10,30,30,0)
+	assert_true(not A.tPlaceDrag)
+	assert_eq(A.tPlaceTarget.y,30)
+	assert_eq(#sent_commands,6,"Done only previews")
+	o = open(true)
+	move(o.scale,0,-460)
+	assert_true(not o.scale.wnd:IsShown(),"dragging a handle offscreen hides it")
+	A:OnPlaceOrbitFrame()
+	assert_true(o.scale.wnd:IsShown(),"hidden handles can be placed again")
+	reply("hello",{allowed=true,scale=false})
+	A:OnPlaceOrbitFrame()
+	assert_true(not o.scale.wnd:IsShown())
+	A:ResetPlacementSessionState()
+	assert_true(o.timer.stopped and o.canvas._destroyed)
+	studio:Show(shown)
+	studio._offsets,studio.GetAnchorOffsets,studio.GetAnchorPoints = offsets,nil,nil
+	Apollo.LoadForm,Vector3,GameLib.WorldLocToScreenPoint = load,vector,project
 end
 
 -- 18. Reopening a staged draft keeps the staged list until the server accepts an update.
