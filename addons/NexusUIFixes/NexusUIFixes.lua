@@ -146,7 +146,12 @@ local caveExits = {
     [397] = {parent=27, world=990, zone=1420, hex={x=697,y=531}, at={x=673.2974,y=-940.8182,z=-3334.1101}}, -- 40142
 }
 
-local exitParents = {}
+-- #1705. QuestDirections 233, 235 and 2098 all lead to WL2 27094
+-- outside First Strike Mine (map 432). After the entry objective, Alpha
+-- Strike has no static regions. A Call to Arm only marks the lower floor.
+local mineEntrance = {parent=17, world=51, zone=322, hex={x=765,y=521}, at={x=3965.9456,y=-1044.3467,z=-3863.0549}}
+
+local exitParents = {[mineEntrance.parent]=true}
 for _, exit in pairs(caveExits) do exitParents[exit.parent] = true end
 
 local function RegionMap(r)
@@ -156,12 +161,25 @@ local function RegionMap(r)
     end
 end
 
-local function CaveExit(quest, region, child, parentId)
-    local exit = child and caveExits[child.id]
-    if exit and exit.parent == parentId and child.parentZoneId == parentId
-        and region.nWorldId == exit.world and quest:GetState() == 1 then
-        return exit
+-- Visit the stock regions even if there is no extra marker to draw.
+local function QuestExit(quest, parentId, remember)
+    local accepted = exitParents[parentId] and quest:GetState() == 1
+    local id = accepted and parentId == mineEntrance.parent and quest:GetId()
+    local mine = id == 3939 or id == 4294
+    local exit
+    for _, region in pairs(quest:GetMapRegions() or {}) do
+        local zone = RegionMap(region)
+        if remember then remember(quest, region, zone and zone.id) end
+        -- Keep Alpha Strike's own entrance marker until it is complete.
+        if mine and (region.nWorldId ~= mineEntrance.world or (zone and zone.id == parentId)) then
+            mine = false
+        end
+        local cave = accepted and zone and caveExits[zone.id]
+        if not exit and cave and cave.parent == parentId and zone.parentZoneId == parentId and region.nWorldId == cave.world then
+            exit = cave
+        end
     end
+    return mine and mineEntrance or exit
 end
 
 local function QuestPins(map)
@@ -182,19 +200,13 @@ local function QuestPins(map)
         for _, quest in ipairs(episode:GetTrackedQuests(0, map.bQuestTrackerByDistance)) do
             if quest:IsActiveQuest() or map.tToggledIcons.bTracked then
                 number = number + 1
-                local added
-                for _, region in pairs(quest:GetMapRegions() or {}) do
-                    local zone = RegionMap(region)
-                    remember(quest, region, zone and zone.id)
-                    local exit = CaveExit(quest, region, zone, map.idCurrentZone)
-                    if exit and not added then
-                        local hexes = {exit.hex}
-                        map.wndZoneMap:AddRegion(map.eObjectTypeQuest, exit.zone, hexes, quest, exit.at,
-                            tostring(number), map.tPOITypes[map.eObjectTypeQuestNew].strSprite)
-                        -- Include the surface copy in #1130 spacing and redraws.
-                        remember(quest, {nWorldZoneId=exit.zone, tIndicator=exit.at, tRegions=hexes}, exit.parent)
-                        added = true
-                    end
+                local exit = QuestExit(quest, map.idCurrentZone, remember)
+                if exit then
+                    local hexes = {exit.hex}
+                    map.wndZoneMap:AddRegion(map.eObjectTypeQuest, exit.zone, hexes, quest, exit.at,
+                        tostring(number), map.tPOITypes[map.eObjectTypeQuestNew].strSprite)
+                    -- Include the surface copy in #1130 spacing and redraws.
+                    remember(quest, {nWorldZoneId=exit.zone, tIndicator=exit.at, tRegions=hexes}, exit.parent)
                 end
             end
         end
@@ -402,19 +414,16 @@ local function AddMiniMapExits(map)
         for _, quest in pairs(episode:GetTrackedQuests(0, map.bQuestTrackerByDistance)) do
             local active = quest:IsActiveQuest()
             if active or toggles[1] then -- QuestNPC, same condition as MiniMap.lua
-                for _, region in pairs(quest:GetMapRegions() or {}) do
-                    local exit = CaveExit(quest, region, RegionMap(region), current.id)
-                    if exit then
-                        local white = CColor.new(1, 1, 1, 1)
-                        local style = {crObject=white, crEdge=white,
-                            strIcon=active and "ActiveQuestIcon" or "sprMM_QuestTracked",
-                            strIconEdge=active and "sprMM_QuestArrowActivate" or "sprMM_SolidPathArrow"}
-                        -- Category 2 is TrackedQuest. Stock ShowObjectsByType
-                        -- can reveal it later without a quest refresh.
-                        wnd:AddObject(GameLib.CodeEnumMapOverlayType.QuestObjective, exit.at, quest:GetTitle(),
-                            style, {bAboveOverlay=true}, not toggles[2], quest)
-                        break
-                    end
+                local exit = QuestExit(quest, current.id)
+                if exit then
+                    local white = CColor.new(1, 1, 1, 1)
+                    local style = {crObject=white, crEdge=white,
+                        strIcon=active and "ActiveQuestIcon" or "sprMM_QuestTracked",
+                        strIconEdge=active and "sprMM_QuestArrowActivate" or "sprMM_SolidPathArrow"}
+                    -- Category 2 is TrackedQuest. Stock ShowObjectsByType
+                    -- can reveal it later without a quest refresh.
+                    wnd:AddObject(GameLib.CodeEnumMapOverlayType.QuestObjective, exit.at, quest:GetTitle(),
+                        style, {bAboveOverlay=true}, not toggles[2], quest)
                 end
             end
         end

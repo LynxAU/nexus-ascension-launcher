@@ -496,7 +496,7 @@ do
 	GameLib.CodeEnumMapOverlayType = {QuestObjective=kind}
 	GameLib.GetCurrentZoneMap = function() return {id=current} end
 	CColor = {new=function() return "white" end}
-	local children = {[948]={421,17}, [1639]={440,5}, [2432]={397,27}, [666]={363,6}}
+	local children = {[1838]={432,17}, [948]={421,17}, [1639]={440,5}, [2432]={397,27}, [666]={363,6}}
 	GameLib.GetZoneMap = function(world, zone, point)
 		assert_true(point and point.x, "GetZoneMap needs an indicator")
 		local ids=children[zone]
@@ -508,6 +508,7 @@ do
 			tRegions={{x=745,y=501}}}}}
 		function q:GetMapRegions() return self.regions end
 		function q:GetState() return self.state end
+	function q:GetId() return 4530 end
 		function q:GetTitle() return "Survey" end
 		function q:GetColoredDifficulty() return 3 end
 		function q:GetConLevel() return 7 end
@@ -608,6 +609,49 @@ do
 	quests={makeQuest(666,22,{x=10,z=10})}
 	refresh(6,1,0)
 	quests={makeQuest(948,22,{x=10,z=10})}
+	refresh(17,1,0)
+
+	-- #1705. Alpha Strike loses its only surface region after entering the
+	-- mine. A Call to Arm has only a basement region, even at pickup.
+	local alpha=makeQuest(322,51,{x=3978.46,y=-1044.47,z=-3879.98})
+	local arm=makeQuest(1838,51,{x=4129.49,y=-1074.91,z=-3548.04})
+	function alpha:GetId() return 3939 end
+	function arm:GetId() return 4294 end
+	quests={alpha,arm}
+	refresh(17,3,1)
+	assert_eq(wnd.drawn[1].q,alpha)
+	assert_eq(wnd.drawn[1].hexes,alpha.regions[1].tRegions)
+	assert_eq(alpha.regions[1].tIndicator.x,3978.46)
+	assert_eq(wnd.drawn[3].q,arm)
+	assert_eq(wnd.drawn[3].zone,322)
+	assert_eq(wnd.drawn[3].hexes[1].x,765)
+	assert_eq(wnd.drawn[3].hexes[1].y,521)
+	assert_eq(mini.wndMiniMap.drawn[1].point.z,-3863.0549)
+	alpha.regions={}
+	refresh(17,3,2)
+	assert_eq(wnd.drawn[1].n,"1")
+	assert_eq(wnd.drawn[3].n,"2")
+	assert_true(wnd.drawn[1].point.x < 3965.9456 and wnd.drawn[3].point.x > 3965.9456)
+	assert_eq(mini.wndMiniMap.drawn[1].point.x,3965.9456)
+	assert_eq(mini.wndMiniMap.drawn[2].point.x,3965.9456)
+	refresh(432,1,0)
+	assert_eq(wnd.drawn[1].point,arm.regions[1].tIndicator)
+	refresh(5,1,0)
+	map.tToggledIcons.bTracked,mini.tToggledIcons[1]=false,false
+	refresh(17,0,0)
+	alpha.active=true
+	refresh(17,1,1)
+	assert_eq(mini.wndMiniMap.drawn[1].q,alpha)
+	map.tToggledIcons.bTracked,mini.tToggledIcons[1]=true,true
+	arm.regions[1].nWorldId=22
+	refresh(17,2,1)
+	assert_eq(mini.wndMiniMap.drawn[1].q,alpha)
+	arm.regions[1].nWorldId=51
+	alpha.state=2
+	refresh(17,2,1)
+	quests={alpha}
+	refresh(17,0,0)
+	quests={makeQuest(1838,51,{x=4129,z=-3548})}
 	refresh(17,1,0)
 end
 
