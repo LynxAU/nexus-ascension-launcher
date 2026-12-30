@@ -12,7 +12,19 @@ include the game: you need your own copy of the client. All artwork here is orig
 **No launcher?** You can [play without it](docs/playing-without-the-launcher.md). **Problems or ideas:** open an
 [issue](../../issues) ([CONTRIBUTING.md](CONTRIBUTING.md): no pull requests yet). **Security:** [SECURITY.md](SECURITY.md).
 
-## How it signs in
+## Choosing a client
+
+In **Settings → Game installation**, open the folder menu and pick **Choose .exe…**. Select a trusted
+executable and save. Play starts it in its own folder, without WildStar command-line switches or a
+launcher login. Configure the server in the client and sign in there. To restore automatic sign-in,
+choose your WildStar folder or its `Client64/WildStar64.exe` and save.
+
+For [Openstar](https://github.com/TheResinger/openstar), put `openstar.exe` beside `Patch` or set
+`OPENSTAR_DATA_PATH` as described in its documentation. In [`config/client.toml`](https://github.com/TheResinger/openstar/blob/main/config/client.toml)
+under the executable's folder, set the server host and ports shown in Settings. The launcher leaves
+that file alone. Starting the program does not verify server compatibility.
+
+## How the standard client signs in
 
 - **Sign-in** sends the account name (or email) and password once, over authd's launcher API, and gets back a
   revocable device credential. The password is never stored. With "keep me signed in", the device secret goes to the

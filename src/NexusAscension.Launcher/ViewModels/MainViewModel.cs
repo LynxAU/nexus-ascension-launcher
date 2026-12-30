@@ -285,7 +285,7 @@ public partial class MainViewModel : ObservableObject
                     return;
                 }
             }
-            PlayStatus = IsLoggedIn ? "Getting a game login…" : "Launching…";
+            PlayStatus = IsLoggedIn && _config.CustomClientExe is null ? "Getting a game login…" : "Launching…";
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             LaunchResult r = await _launcher.LaunchAsync(_account, cts.Token, DetectGlyphs());
             if (!_account.IsSignedIn && IsLoggedIn)

@@ -28,12 +28,37 @@ public static class GameInstall
         return p;
     }
 
+    /// <summary>Keep the data folder separate from an explicit executable, including a standalone build.</summary>
+    public static (string Folder, string? CustomExe) Selection(string? input, string currentFolder)
+    {
+        string path = (input ?? "").Trim().Trim('"');
+        string folder = Normalize(path);
+        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, Path.Combine(folder, ClientDir, ClientExe),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            return (folder, null);
+
+        if (!Directory.Exists(Path.Combine(folder, "Patch")) && !string.IsNullOrEmpty(currentFolder))
+            folder = currentFolder;
+        return (folder, path);
+    }
+
     public static bool IsInstall(string? dir) =>
         !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, ClientDir, ClientExe));
 
-    /// <summary>Null when the folder can be launched; otherwise a message for the player.</summary>
-    public static string? Problem(string? gamePath)
+    static bool ValidCustomExe(string path) =>
+        Path.IsPathFullyQualified(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        && path.IndexOfAny(['\r', '\n', '"', '*', '?']) < 0
+        && !string.Equals(Path.GetFileName(path), ShimExe, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(Path.GetFileName(path), "NexusAscension.Launcher.exe", StringComparison.OrdinalIgnoreCase)
+        && File.Exists(path);
+
+    /// <summary>Null when the folder can be launched. Otherwise a message for the player.</summary>
+    public static string? Problem(string? gamePath, string? customExe = null)
     {
+        if (customExe is not null)
+            return ValidCustomExe(customExe) ? null
+                : $"Choose an existing client executable with a full path. Invalid selection: {customExe}";
         if (string.IsNullOrWhiteSpace(gamePath))
             return "No game folder set. Choose your WildStar folder in Settings.";
         if (!Directory.Exists(gamePath))

@@ -55,7 +55,7 @@ public partial class SettingsView : UserControl
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Choose WildStar64.exe",
+            Title = "Choose a trusted WildStar client executable",
             SuggestedStartLocation = await StartLocation(),
             FileTypeFilter = [new FilePickerFileType("Programs") { Patterns = ["*.exe"] }],
         });
@@ -66,7 +66,7 @@ public partial class SettingsView : UserControl
     void SetPath(string path)
     {
         if (DataContext is SettingsViewModel vm)
-            vm.GamePath = GameInstall.Normalize(path);
+            vm.GamePath = path;
     }
 
     // Opens the picker where the current path points, when that folder exists.

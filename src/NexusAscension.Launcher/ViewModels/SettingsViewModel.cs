@@ -57,6 +57,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] bool modified;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CustomClient), nameof(CustomHint), nameof(CanRepair))]
     string gamePath;
 
     /// <summary>What the game path check found, shown under the path box.</summary>
@@ -64,6 +65,7 @@ public partial class SettingsViewModel : ObservableObject
     string pathStatus = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRepair))]
     bool pathOk;
 
     [ObservableProperty]
@@ -92,6 +94,7 @@ public partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<ServerProfile> Profiles { get; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CustomHint))]
     ServerProfile selectedProfile;
 
     [ObservableProperty]
@@ -167,7 +170,7 @@ public partial class SettingsViewModel : ObservableObject
         nexusGuide = !config.DisabledAddons.Contains("NexusGuide", StringComparer.OrdinalIgnoreCase);
         nexusHousing = !config.DisabledAddons.Contains("NexusHousing", StringComparer.OrdinalIgnoreCase);
         nexusUIFixes = !config.DisabledAddons.Contains("NexusUIFixes", StringComparer.OrdinalIgnoreCase);
-        gamePath = config.GamePath;
+        gamePath = config.CustomClientExe ?? config.GamePath;
         Profiles = config.AllProfiles;
         selectedProfile = ServerProfiles.Find(Profiles, activeProfile.Id) ?? Profiles[0];
         UpdateAccount(activeProfile, signedInAs, secretStore, signOut);
@@ -236,21 +239,46 @@ public partial class SettingsViewModel : ObservableObject
 
     partial void OnSelectedProfileChanged(ServerProfile value) => CheckProfile();
 
+    (string Folder, string? CustomExe) Selection => GameInstall.Selection(GamePath, _config.GamePath);
+
+    public bool CustomClient => Selection.CustomExe is not null;
+    public bool CanRepair => PathOk && !CustomClient;
+
+    public string CustomHint
+    {
+        get
+        {
+            string? file = System.IO.Path.GetFileName(Selection.CustomExe);
+            if (!string.Equals(file, "openstar.exe", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(file, "openstar-client.exe", StringComparison.OrdinalIgnoreCase))
+                return "Custom clients start in their own folder. Configure the server and sign in inside the client.";
+            if (SelectedProfile is not { } server || server.Problem() is not null)
+                return "Choose a valid server profile to see the Openstar settings.";
+            if (!string.Equals(server.LoginHost, server.StsHost, StringComparison.OrdinalIgnoreCase))
+                return "Openstar uses one host in config/client.toml. This profile has separate login and STS hosts.";
+            return "Update these lines in Openstar’s config/client.toml and sign in inside Openstar.\n\n"
+                + $"host = \"{server.LoginHost}\"\nport = {server.LoginPort}\nsts_port = {server.StsPort}\n\n"
+                + "Keep Patch beside the executable or set data_path in the same file. The launcher leaves this file unchanged.";
+        }
+    }
+
     void CheckPath()
     {
-        string path = GameInstall.Normalize(GamePath);
-        string? problem = path.Length == 0 ? null : GameInstall.Problem(path);
+        var (path, customExe) = Selection;
+        string? problem = path.Length == 0 ? null : GameInstall.Problem(path, customExe);
         PathOk = path.Length > 0 && problem is null;
         PathBad = problem is not null;
         PathStatus = path.Length == 0 ? "Choose your WildStar folder, or press Scan to find it."
-            : problem ?? "WildStar installation found (Client64\\WildStar64.exe).";
+            : problem ?? (customExe is null
+                ? "WildStar installation found (Client64\\WildStar64.exe)."
+                : $"{System.IO.Path.GetFileName(customExe)} · Manual sign-in");
     }
 
     /// <summary>Lists the installed languages for the chosen folder and picks <paramref name="wanted"/>, or the fallback with a note.</summary>
     void RefreshLanguages(string? wanted)
     {
-        string path = GameInstall.Normalize(GamePath);
-        IReadOnlyList<GameLanguage> installed = GameInstall.IsInstall(path) ? GameLanguage.Installed(path) : [];
+        var (path, customExe) = Selection;
+        IReadOnlyList<GameLanguage> installed = customExe is null && GameInstall.IsInstall(path) ? GameLanguage.Installed(path) : [];
         Languages = installed;
         HasLanguages = installed.Count > 0;
         if (installed.Count == 0)
@@ -311,8 +339,8 @@ public partial class SettingsViewModel : ObservableObject
     {
         if (Repairing)
             return;
-        string path = GameInstall.Normalize(GamePath);
-        if (!GameInstall.IsInstall(path))
+        var (path, customExe) = Selection;
+        if (customExe is not null || !GameInstall.IsInstall(path))
             return;
 
         Repairing = true;
@@ -378,7 +406,13 @@ public partial class SettingsViewModel : ObservableObject
             SaveError = problem;
             return;
         }
-        string path = GameInstall.Normalize(GamePath);
+        var (path, customExe) = Selection;
+        if (customExe is not null && GameInstall.Problem(path, customExe) is { } clientProblem)
+        {
+            SaveError = clientProblem;
+            return;
+        }
+        string? oldExe = _config.CustomClientExe;
         bool profileChanged = !string.Equals(_activeId, SelectedProfile.Id, StringComparison.OrdinalIgnoreCase);
         string oldPath = _config.GamePath, oldProfile = _config.Profile, oldLanguage = _config.GameLanguage;
         bool oldAutoAttach = _config.AutoAttachBugScreenshots;
@@ -391,6 +425,7 @@ public partial class SettingsViewModel : ObservableObject
         if (!NexusHousing) _config.DisabledAddons.Add("NexusHousing");
         if (!NexusUIFixes) _config.DisabledAddons.Add("NexusUIFixes");
         _config.GamePath = path;
+        _config.CustomClientExe = customExe;
         _config.Profile = SelectedProfile.Id;
         _config.AutoAttachBugScreenshots = AutoAttachBugScreenshots;
         if (SelectedLanguage is not null)
@@ -413,6 +448,7 @@ public partial class SettingsViewModel : ObservableObject
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
             _config.GamePath = oldPath;
+            _config.CustomClientExe = oldExe;
             _config.Profile = oldProfile;
             _config.GameLanguage = oldLanguage;
             _config.AutoAttachBugScreenshots = oldAutoAttach;

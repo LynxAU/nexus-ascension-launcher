@@ -5,7 +5,8 @@ namespace NexusAscension.Launcher.Core;
 public sealed record LaunchResult(bool Started, bool LoggedIn, string? Warning);
 
 /// <summary>
-/// Starts the standard, unmodified client from the configured game folder (docs/client-launch.md). With a sign-in,
+/// Explicitly selected alternate clients start in their own folder with manual sign-in.
+/// By default, starts the standard, unmodified client from the configured game folder (docs/client-launch.md). With a sign-in,
 /// it first asks authd for a one-time game login and passes it as <c>/account</c> + <c>/password</c>, so the client's
 /// login screen signs in by itself (Nexus Ascension design/LOGIN.md 5.3 B); without one, the player logs in at the
 /// game's own form. Windows: the launcher starts the client itself (WindowsLaunch). Linux: umu runs Proton, which runs
@@ -45,22 +46,36 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
     public string GameAddonsDir => Path.Combine(GameDir, "Addons");
 
     // Linux: the prefix that holds the game folder, else the configured one.
-    string WinePrefix
-    {
-        get
-        {
-            int driveC = GameDir.IndexOf("/drive_c/", StringComparison.Ordinal);
-            return driveC > 0 ? GameDir[..driveC] : config.WinePrefix;
-        }
-    }
+    string WinePrefix => GameSettings.ResolveWinePrefix(config.WinePrefix, GameDir);
 
     /// <summary>Null when the game folder can be launched; otherwise why not, for the player.</summary>
-    public string? InstallProblem => GameInstall.Problem(GameDir);
+    public string? InstallProblem => GameInstall.Problem(GameDir, config.CustomClientExe);
 
     public async Task<LaunchResult> LaunchAsync(AccountService account, CancellationToken ct = default, string? detectedGlyphs = null)
     {
-        if (InstallProblem is { } problem)
+        string gameDir = GameDir;
+        string? custom = config.CustomClientExe;
+        if (GameInstall.Problem(gameDir, custom) is { } problem)
             return new(false, false, problem);
+        // A standalone client owns its config and login. Never request or forward a
+        // one-time login, seed User.ini, or pass the stock client's shifted argv.
+        if (custom is not null)
+        {
+            if (starter is not null)
+                _game = starter(custom, "");
+            else
+            {
+                var info = CustomStartInfo(custom, OperatingSystem.IsWindows());
+                if (OperatingSystem.IsWindows())
+                    _game = Process.Start(info) is { } process ? new ProcessGame(process) : null;
+                else
+                    _game = StartProton(info, Path.GetFileName(custom));
+                if (_game is null)
+                    return new(false, false, "Couldn't start the selected client.");
+            }
+            return new(true, false, "Custom client selected. Sign in manually in the game.");
+        }
+
         // the client exits within seconds, without a window, when its language files are missing (rig38)
         if (InstalledLanguages.Count == 0)
             return new(false, false, "No game language files found: Patch\\ClientDataEN, ClientDataDE or ClientDataFR (.index and .archive) must be in the game folder. Check the install.");
@@ -69,6 +84,8 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         warning ??= langNote;
 
         GameLogin login = await account.RequestGameLoginAsync(ct);
+        if (gameDir != GameDir || config.CustomClientExe is not null)
+            return new(false, false, "Game selection changed. Press Play again.");
         warning ??= login.Warning;
 
         // Without a game login the player logs in at the game's own form: pre-fill the account name
@@ -96,27 +113,9 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         if (LaunchIni.Write(GameDir, GameInstall.ClientExe, existing => ClientCommandLine.Build(profile, login, existing, lang)) is { } iniProblem)
             return new(false, false, iniProblem);
 
-        ProcessStartInfo UmuRun(params string[] programAndArgs)
-        {
-            var info = new ProcessStartInfo { FileName = "python3", UseShellExecute = false };
-            info.ArgumentList.Add(config.UmuRunPath);
-            foreach (string a in programAndArgs)
-                info.ArgumentList.Add(a);
-            info.Environment["PROTONPATH"] = config.ProtonPath;
-            info.Environment["WINEPREFIX"] = WinePrefix;
-            foreach (var (key, value) in config.ProtonEnvironment)
-                info.Environment[key] = value;
-            return info;
-        }
-        var startInfo = UmuRun(Path.Combine(GameDir, GameInstall.ShimExe));
         try
         {
-            Process? umu = Process.Start(startInfo);
-            // the umu-run process is not the client: closing it would not close the game, so Reconnect asks the
-            // client to close from inside the prefix (taskkill = WM_CLOSE, with /F the kill)
-            _game = umu is null ? null : new ProcessGame(umu,
-                close: () => Process.Start(UmuRun("taskkill", "/IM", GameInstall.ClientExe))?.Dispose(),
-                kill: () => Process.Start(UmuRun("taskkill", "/F", "/IM", GameInstall.ClientExe))?.Dispose());
+            _game = StartProton(UmuRun(WinePrefix, Path.Combine(gameDir, GameInstall.ShimExe)), GameInstall.ClientExe);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -131,6 +130,39 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
         return new(true, login.Ok, warning);
     }
 
+    // Openstar, for example, resolves config/client.toml relative to its working directory.
+    internal ProcessStartInfo CustomStartInfo(string exe, bool windows)
+    {
+        var info = windows
+            ? new ProcessStartInfo(exe) { UseShellExecute = false }
+            : UmuRun(GameSettings.ResolveWinePrefix(WinePrefix, exe), exe);
+        info.WorkingDirectory = Path.GetDirectoryName(exe)!;
+        return info;
+    }
+
+    ProcessStartInfo UmuRun(string prefix, params string[] programAndArgs)
+    {
+        var info = new ProcessStartInfo { FileName = "python3", UseShellExecute = false };
+        info.ArgumentList.Add(config.UmuRunPath);
+        foreach (string a in programAndArgs)
+            info.ArgumentList.Add(a);
+        info.Environment["PROTONPATH"] = config.ProtonPath;
+        info.Environment["WINEPREFIX"] = prefix;
+        foreach (var (key, value) in config.ProtonEnvironment)
+            info.Environment[key] = value;
+        return info;
+    }
+
+    IGameProcess? StartProton(ProcessStartInfo info, string imageName)
+    {
+        // Reconnect must address the client in its original prefix even if Settings changed.
+        string prefix = info.Environment["WINEPREFIX"]!;
+        Process? umu = Process.Start(info);
+        return umu is null ? null : new ProcessGame(umu,
+            close: () => Process.Start(UmuRun(prefix, "taskkill", "/IM", imageName))?.Dispose(),
+            kill: () => Process.Start(UmuRun(prefix, "taskkill", "/F", "/IM", imageName))?.Dispose());
+    }
+
     /// <summary>The languages the game folder holds (Patch/ClientData{EN,DE,FR}).</summary>
     public IReadOnlyList<GameLanguage> InstalledLanguages => GameLanguage.Installed(GameDir);
 
@@ -142,7 +174,7 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
 
     /// <summary>Repairs drifted UTC timestamps in the client folder from its own .index manifests (e.g. Archive.org ZIP extracts).</summary>
     public TimestampRepairResult RepairClientTimestamps() =>
-        GameInstall.IsInstall(GameDir) ? PatchIndexTimestamps.Repair(GameDir) : new(0, 0, null);
+        config.CustomClientExe is null && GameInstall.IsInstall(GameDir) ? PatchIndexTimestamps.Repair(GameDir) : new(0, 0, null);
 
     /// <summary>Copies the shim shipped beside the launcher into the game folder when it is missing or older.</summary>
     string? DeployShim()
@@ -169,7 +201,7 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
     public AddonDeploy DeployAddons(string? detectedGlyphs = null)
     {
         // no game folder yet: nothing to deploy into (Play explains what's missing)
-        if (!GameInstall.IsInstall(GameDir))
+        if (config.CustomClientExe is not null || !GameInstall.IsInstall(GameDir))
             return new(0, [], null);
 
         try

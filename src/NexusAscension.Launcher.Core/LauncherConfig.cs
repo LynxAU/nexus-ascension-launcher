@@ -26,6 +26,9 @@ public class LauncherConfig
     /// <summary>The WildStar install folder (holds Client64, and on Linux the shim and launch.ini). See GameInstall.</summary>
     public string GamePath { get; set; } = "";
 
+    /// <summary>Explicit selection only. Null uses Client64/WildStar64.exe and normal sign-in.</summary>
+    public string? CustomClientExe { get; set; }
+
     // Linux only: the shim runs inside a Wine/Proton prefix through umu (docs/client-launch.md).
     public string UmuRunPath { get; set; } = Home(".local/share/lutris/runtime/umu/umu-run");
     public string ProtonPath { get; set; } = Home(".local/share/lutris/runners/wine/proton-cachyos-x86_64");

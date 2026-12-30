@@ -62,8 +62,8 @@
                         <ScrollViewer IsVisible="{Binding IsGame}" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="0,0,12,0">
                                 <!-- Game path: text box with a browse button on the end. -->
-                                <TextBlock Classes="caption" Text="GAME FOLDER" Margin="2,18,0,6"/>
-                                <TextBlock Text="The WildStar folder that holds Client64 — or pick WildStar64.exe inside it."
+                                <TextBlock Classes="caption" Text="GAME FOLDER OR EXECUTABLE" Margin="2,18,0,6"/>
+                                <TextBlock Text="Choose a game folder for the default client or a trusted .exe for manual sign-in." TextWrapping="Wrap"
                                            FontSize="13" Foreground="{StaticResource NxTextSecondaryBrush}" Margin="2,0,0,10"/>
                                 <Grid ColumnDefinitions="*,Auto">
                                     <TextBox Classes="nx" Text="{Binding GamePath}" PlaceholderText="{Binding PathPlaceholder}"/>
@@ -98,7 +98,7 @@
                                     </Button>
                                     <Button Grid.Column="1" Theme="{StaticResource NxGlassButton}" Height="34" Padding="12,0"
                                             Margin="8,0,0,0" Command="{Binding RepairTimestampsCommand}"
-                                            IsVisible="{Binding PathOk}" IsEnabled="{Binding !Repairing}"
+                                            IsVisible="{Binding CanRepair}" IsEnabled="{Binding !Repairing}"
                                             ToolTip.Tip="Fix file timestamps from Patch/*.index for Archive.org / ZIP installs">
                                         <Panel VerticalAlignment="Center">
                                             <TextBlock Text="REPAIR TIMESTAMPS" FontWeight="SemiBold" LetterSpacing="1.2"
@@ -125,12 +125,17 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <!-- Game language: only the languages the install holds. -->
-                                <TextBlock Classes="caption" Text="GAME LANGUAGE" Margin="2,18,0,6"/>
-                                <ComboBox Classes="nx" ItemsSource="{Binding Languages}" SelectedItem="{Binding SelectedLanguage}"
-                                          IsEnabled="{Binding HasLanguages}" HorizontalAlignment="Stretch" Height="42"/>
-                                <TextBlock Classes="pathStatus" Classes.ok="{Binding HasLanguages}" Text="{Binding LanguageStatus}"
-                                           FontSize="13" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                                <SelectableTextBlock IsVisible="{Binding CustomClient}" Text="{Binding CustomHint}"
+                                           Foreground="{StaticResource NxTextSecondaryBrush}" TextWrapping="Wrap"
+                                           FontSize="14" Margin="2,18,0,6"/>
+                                <StackPanel IsVisible="{Binding !CustomClient}">
+                                    <!-- Game language: only the languages the install holds. -->
+                                    <TextBlock Classes="caption" Text="GAME LANGUAGE" Margin="2,18,0,6"/>
+                                    <ComboBox Classes="nx" ItemsSource="{Binding Languages}" SelectedItem="{Binding SelectedLanguage}"
+                                              IsEnabled="{Binding HasLanguages}" HorizontalAlignment="Stretch" Height="42"/>
+                                    <TextBlock Classes="pathStatus" Classes.ok="{Binding HasLanguages}" Text="{Binding LanguageStatus}"
+                                               FontSize="13" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
                         <ScrollViewer IsVisible="{Binding IsServer}" HorizontalScrollBarVisibility="Disabled">
