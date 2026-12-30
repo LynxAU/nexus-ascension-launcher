@@ -45,7 +45,14 @@ public sealed record LauncherBugReport(
 public sealed record LauncherBugList(
     IReadOnlyList<LauncherBugReport> Reports,
     long? AttachmentMaxBytes,
-    int? AttachmentMaxPerReport);
+    int? AttachmentMaxPerReport,
+    IReadOnlyList<TicketScreenshot>? TicketScreenshots = null);
+
+/// <summary>Owner-requested screenshot on a reply. Time is the game PC's Unix second.</summary>
+public sealed record TicketScreenshot(
+    [property: JsonPropertyName("ref")] string Ref,
+    [property: JsonPropertyName("captured_at")] long CapturedAt,
+    [property: JsonPropertyName("manual")] bool Manual = false);
 
 /// <summary>The server's confirmation for an uploaded bug report screenshot.</summary>
 public sealed record BugAttachmentUploaded(
@@ -215,7 +222,7 @@ public sealed partial class AscensionAuthClient : IDisposable
                             .Select(a => new LauncherBugAttachmentItem(a.Id, a.CreatedAt ?? "", a.ContentType ?? "", a.Size, a.Width, a.Height))
                             .ToList()))
                     .ToList();
-                return new(new LauncherBugList(reports, reply.AttachmentMaxBytes, reply.AttachmentMaxPerReport), null);
+                return new(new LauncherBugList(reports, reply.AttachmentMaxBytes, reply.AttachmentMaxPerReport, reply.TicketScreenshots), null);
             }
 
             ErrorReply? err = await ReadErrorAsync(resp, ct);
@@ -438,7 +445,8 @@ public sealed partial class AscensionAuthClient : IDisposable
     sealed record LatestBugsReply(
         [property: JsonPropertyName("reports")] List<LatestBugReportReply>? Reports,
         [property: JsonPropertyName("attachment_max_bytes")] long? AttachmentMaxBytes,
-        [property: JsonPropertyName("attachment_max_per_report")] int? AttachmentMaxPerReport);
+        [property: JsonPropertyName("attachment_max_per_report")] int? AttachmentMaxPerReport,
+        [property: JsonPropertyName("ticket_screenshots")] List<TicketScreenshot>? TicketScreenshots);
 
     sealed record LatestBugReportReply(
         [property: JsonPropertyName("ref")] string? Ref,

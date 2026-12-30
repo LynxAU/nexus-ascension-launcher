@@ -546,7 +546,7 @@ assert_true(not A.wndQuestPickerRow:IsShown(), "QuestPickerRow hidden for defaul
 assert_eq(A.wndDescriptionLabel._offsets[2], 74)
 assert_eq(A.wndDescriptionLabel._offsets[4], 96)
 assert_eq(A.wndDescription._offsets[2], 100)
-assert_eq(A.wndDescription._offsets[4], -166)
+assert_eq(A.wndDescription._offsets[4], -111)
 
 -- OnCategoryOpen closes QuestList, unchecks QuestBtn, shows CategoryList and brings to front
 A.wndQuestList:Show(true)
@@ -570,7 +570,7 @@ assert_true(A.wndQuestPickerRow:IsShown(), "QuestPickerRow shown for quest categ
 assert_eq(A.wndDescriptionLabel._offsets[2], 108)
 assert_eq(A.wndDescriptionLabel._offsets[4], 130)
 assert_eq(A.wndDescription._offsets[2], 134)
-assert_eq(A.wndDescription._offsets[4], -166)
+assert_eq(A.wndDescription._offsets[4], -111)
 
 -- Opening Quest dropdown closes CategoryList, populates "(None / not listed)" + sorted active quests
 A.wndCategoryList:Show(true)
@@ -694,9 +694,12 @@ assert_true(new_panel_tag:find('IgnoreMouse="1"') ~= nil, "NewReportPanel must h
 assert_true(tickets_panel_tag:find('IgnoreMouse="1"') ~= nil, "MyTicketsPanel must have IgnoreMouse=\"1\"")
 local new_panel_top = tonumber(new_panel_tag:match('TAnchorOffset="(%d+)"'))
 local tickets_panel_top = tonumber(tickets_panel_tag:match('TAnchorOffset="(%d+)"'))
-assert_true(new_panel_top ~= nil and new_panel_top >= 104, "NewReportPanel TAnchorOffset must be >= 104")
-assert_true(tickets_panel_top ~= nil and tickets_panel_top >= 104, "MyTicketsPanel TAnchorOffset must be >= 104")
+assert_true(new_panel_top ~= nil and new_panel_top >= 52, "NewReportPanel TAnchorOffset must be >= 52")
+assert_true(tickets_panel_top ~= nil and tickets_panel_top >= 52, "MyTicketsPanel TAnchorOffset must be >= 52")
 
+for _, tag in ipairs({new_panel_tag, tickets_panel_tag}) do
+	assert_true(tonumber(tag:match('BAnchorOffset="(%-?%d+)"')) <= -52, "leave space below the content for the navigation dock")
+end
 local _, close_pos = find_control_tag("CloseBtn")
 local _, tab_new_pos = find_control_tag("TabNewReport")
 local _, tab_tickets_pos = find_control_tag("TabMyTickets")
@@ -1766,9 +1769,9 @@ assert_true(not A.wndPlacement:IsShown())
 A.wndMain:Show(true)
 A:SwitchTab("new")
 A:HandleBugiPayload("hello", {ok = true, tester_feedback = true})
-assert_true(A.wndReportToolsBtn:IsShown())
+assert_true(A.wndReportTools:IsShown() and A.wndReportFields:IsShown())
 sent_commands = {}
-A:OnReportTools()
+A:RefreshEvidence(true)
 assert_eq(sent_commands[1], "/s !bugi tools")
 A:HandleBugiPayload("tools", {
 	ok = true, has_disconnect = true, disconnect_zone = "Lightreach",
@@ -1785,7 +1788,7 @@ assert_eq(sent_commands[#sent_commands], "/s !bugi pin")
 A:HandleBugiPayload("pin", {ok = true})
 assert_true(A.bReportPinned)
 assert_eq(A.tNearbyChoice, nil)
-A:OnCloseReportTools()
+A:ResetEvidenceResults()
 A.tQueue = {"draft note"}
 A.strQueueMode = "details"
 A.bSimilarPosting = true
@@ -2131,7 +2134,7 @@ do
 	A:ClosePlaceSuggestions()
 
 	-- Looping Emote workflow: switch to Emotes tab, filter category, pick Salute (#74), clear back to Stand, reset
-	assert_eq(A.wndPlacePostureBtn:GetText(), "Posture / Emote")
+	assert_eq(A.fnStudioChild("PlacePostureBtnTitle"):GetText(), "Posture / Emote")
 	click(A.OnPlacePostureMenu)
 	assert_true(A.wndPlacePostures:IsShown())
 	assert_true(A.wndPlacePostureTabs:IsShown())
@@ -2159,7 +2162,7 @@ do
 	placeChat([[emote {"ok":true,"row":"s0000601","unit":2,"posture":7,"emote":74,"label":"Salute","old_emote":0}]])
 	assert_eq(A.tPlaceTarget.emote, 74)
 	assert_eq(A.tPlaceTarget.posture, 7)
-	assert_eq(A.wndPlacePostureBtn:GetText(), "Emote edited")
+	assert_eq(A.fnStudioChild("PlacePostureBtnTitle"):GetText(), "Emote edited")
 	assert_true(A.wndPlaceDeltaText:GetText():find("Emote: Salute", 1, true) ~= nil)
 	assert_true(not A.wndActionRemoveDup._enabled, "Flag Duplicate disabled when emote changed")
 	assert_eq(A.wndPlaceSubmitBtn:GetText(), "Submit Posture")
@@ -2286,9 +2289,9 @@ do
 	local copy_label = find_control_tag("PlaceDupLabel")
 	assert_true(copy_label:find('IgnoreMouse="0"', 1, true) ~= nil, "Copy help can be hovered while its buttons are disabled")
 	assert_true(copy_label:find("Select an editable NPC or prop", 1, true) ~= nil, "Copy help explains how to start")
-	assert_true(copy_label:find("Stage &amp; Dup keeps your current edit", 1, true) ~= nil, "Copy help explains how to keep an edit")
+	assert_true(copy_label:find("Stage &amp; copy keeps your current edit", 1, true) ~= nil, "Copy help explains how to keep an edit")
 	local report_duplicate = find_control_tag("ActionRemoveDupBtn")
-	assert_true(report_duplicate:find('Text="Report Duplicate"', 1, true) ~= nil, "the removal proposal is labelled as a report")
+	assert_true(find_control_tag("ActionRemoveDupBtnTitle"):find('Text="Flag duplicate"', 1, true) ~= nil, "the removal proposal is labelled as a report")
 	assert_true(report_duplicate:find("Propose removing a duplicate", 1, true) ~= nil, "the report tooltip explains its effect")
 	for name, fn in pairs({
 		PlaceDupBtn = "OnPlaceDuplicate", PlaceStageDupBtn = "OnPlaceSubmit", PlaceMultiplyCountBtn = "OnPlaceMultiplyCount",
@@ -2316,15 +2319,15 @@ do
 	placeChat([[select {"ok":true,"row":"s0000800","row_id":800,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
 	assert_true(A.wndPlaceDupBtn._enabled)
 	assert_true(A.wndPlaceMultiplyBtn._enabled)
-	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "x3")
-	assert_eq(A.wndPlaceMultiplySpacingBtn:GetText(), "2 m")
+	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "3 copies")
+	assert_eq(A.wndPlaceMultiplySpacingBtn:GetText(), "2 m apart")
 	click(A.OnPlaceDuplicate)
 	assert_eq(sent_commands[#sent_commands], "/s !place dup")
 	assert_eq(status(), "Placing a copy...")
 	placeChat([[new {"ok":true,"unit":9001,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":11.755,"y":20,"z":29.04,"yaw":0.5,"posture":0,"scale":1.000,"pitch":0.0000,"roll":0.0000,"emote":0}]])
 	assert_true(A.tPlaceTarget.add, "the copy is a new spawn")
 	assert_eq(A.tPlaceTarget.unit, 9001)
-	assert_eq(status(), "Copy ready: nudge it into place, then Stage & Dup again.")
+	assert_eq(status(), "Position this copy, then use Stage & copy to continue.")
 	assert_true(not A.wndPlaceDupBtn._enabled, "a copy not staged yet cannot be duplicated directly")
 	assert_true(A.wndPlaceStageDupBtn._enabled)
 
@@ -2341,7 +2344,7 @@ do
 	placeChat([[new {"ok":true,"unit":9002,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":13.5,"y":20,"z":28.1,"yaw":0.5,"posture":0,"scale":1.000,"pitch":0.0000,"roll":0.0000,"emote":0}]])
 	assert_eq(A.tPlaceTarget.unit, 9002)
 	assert_eq(A.wndPlaceNote:GetText(), "crate row", "the note carries over to the next stamp")
-	assert_eq(status(), "Copy ready: nudge it into place, then Stage & Dup again.")
+	assert_eq(status(), "Position this copy, then use Stage & copy to continue.")
 	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (1)")
 
 	-- an edited live object: Duplicate is off (Stage & Dup keeps the edit); a remove flag cannot be stage-duplicated
@@ -2349,7 +2352,7 @@ do
 	assert_true(A.wndPlaceDupBtn._enabled)
 	placeChat([[scale {"ok":true,"row":"s0000801","unit":5,"scale":1.25,"old":1.0}]])
 	assert_true(not A.wndPlaceDupBtn._enabled, "scaled: not staged yet")
-	assert_true(A.wndPlaceDupBtn._tooltip:find("Stage & Dup", 1, true) ~= nil)
+	assert_true(A.wndPlaceDupBtn._tooltip:find("Stage & copy", 1, true) ~= nil)
 	local nSent = #sent_commands
 	click(A.OnPlaceDuplicate)
 	assert_eq(#sent_commands, nSent, "disabled Duplicate sends nothing")
@@ -2364,9 +2367,9 @@ do
 
 	-- Multiply: the count and spacing cycle; the reply updates the staged count and keeps the selection
 	click(A.OnPlaceMultiplyCount)
-	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "x5")
+	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "5 copies")
 	click(A.OnPlaceMultiplySpacing)
-	assert_eq(A.wndPlaceMultiplySpacingBtn:GetText(), "3 m")
+	assert_eq(A.wndPlaceMultiplySpacingBtn:GetText(), "3 m apart")
 	click(A.OnPlaceMultiply)
 	assert_eq(sent_commands[#sent_commands], "/s !place multiply 5 3")
 	assert_true(A.bPlaceSubmitPending)
@@ -2374,13 +2377,13 @@ do
 	assert_true(not A.bPlaceSubmitPending)
 	assert_eq(A.nPlaceStageCount, 6)
 	assert_eq(A.tPlaceTarget.row, "s0000801", "the source stays selected")
-	assert_eq(status(), "Staged 5 copies (6/25 staged).")
+	assert_eq(status(), "Staged 5 copies (6/25). Select one or open Staged to adjust it.")
 	assert_eq(A.wndPlaceQueueBtn:GetText(), "Staged (6)")
 	for _ = 1, 3 do click(A.OnPlaceMultiplyCount) end
-	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "x3", "x5 -> x10 -> x2 -> x3")
+	assert_eq(A.wndPlaceMultiplyCountBtn:GetText(), "3 copies", "x5 -> x10 -> x2 -> x3")
 	click(A.OnPlaceMultiply)
 	placeChat([[multiplied {"ok":true,"made":2,"asked":3,"spacing":3.000,"n":25,"max":25}]])
-	assert_eq(status(), "Staged 2 of 3 copies: the batch is full (25/25).")
+	assert_eq(status(), "Staged 2 of 3 copies. Batch full (25/25). Open Staged to edit.")
 	assert_true(not A.wndPlaceMultiplyBtn._enabled, "batch full")
 	nSent = #sent_commands
 	click(A.OnPlaceMultiply)
@@ -2544,7 +2547,7 @@ do
 	-- The task panels share one fixed footprint. Only the active page can receive clicks.
 	local function bounds(name)
 		local tag = find_control_tag(name)
-		return tonumber(tag:match('TAnchorOffset="(%-?%d+)"')), tonumber(tag:match('BAnchorOffset="(%-?%d+)"'))
+		return (tag:find('TAnchorPoint="1"') and 654 or 0) + tonumber(tag:match('TAnchorOffset="(%-?%d+)"')), (tag:find('BAnchorPoint="1"') and 654 or 0) + tonumber(tag:match('BAnchorOffset="(%-?%d+)"'))
 	end
 	local function inside(name, top, bottom)
 		local y, b = bounds(name)
@@ -2553,14 +2556,14 @@ do
 	local height = tonumber(place_form_tag:match('BAnchorOffset="(%-?%d+)"')) - tonumber(place_form_tag:match('TAnchorOffset="(%-?%d+)"'))
 	assert_eq(height, 654, "fixed placement height fits 720p at default scale")
 	inside("PlaceBottomSection", 0, height)
-	inside("PlaceScaleRow", 215, 502)
-	inside("PlaceTiltRow", 350, 502)
-	inside("PlaceDupRow", 333, 449)
-	inside("PlacePatrolRow", 450, 502)
-	inside("PlaceNoteInput", 502, 545)
-	inside("PlaceStatusText", 545, 595)
-	inside("PlaceStageBtn", 596, height)
-	inside("PlaceSubmitBtn", 596, height)
+	inside("PlaceScaleRow", 170, 461)
+	inside("PlaceTiltRow", 306, 461)
+	inside("PlaceDupRow", 370, 465)
+	inside("PlacePatrolRow", 309, 370)
+	inside("PlaceNoteInput", 470, 508)
+	inside("PlaceStatusText", 509, 552)
+	inside("PlaceStageBtn", 555, 605)
+	inside("PlaceSubmitBtn", 555, 605)
 
 	-- Selecting an object enables both Copy/Dup controls and Patrol Route button together
 	placeChat([[select {"ok":true,"row":"s0000802","row_id":802,"creature":27031,"unit_kind":10,"supports_3d":true,"name":"Crates","world":426,"zone":595,"x":10,"y":20,"z":30,"yaw":0.5,"moving":"none","posture":0,"scale":1.0,"pitch":0,"roll":0,"emote":0}]])
@@ -2659,7 +2662,7 @@ do
 	assert_eq(last(), "/s !place set 104.000 203.000 297.000 1.2500")
 	state(104, 203, 297)
 	assert_true(not A.wndPlaceDrag:IsShown())
-	assert_true(A.wndPlacement:FindChild("ModeMove"):IsShown() and A.wndPlaceBottomSection:IsShown())
+	assert_true(A.wndPlacement:FindChild("PageMove"):IsShown() and A.wndPlaceBottomSection:IsShown())
 	assert_true(A.timerPlaceDrag == nil)
 
 	tick(101)
@@ -2840,7 +2843,7 @@ do
 	state(10,20,30,6.2832)
 	assert_eq(sent_commands[5],"/s !place scale 1.125")
 	scale(1.125)
-	assert_true(not A.tPlaceDrag and studio:FindChild("Details"):IsShown())
+	assert_true(not A.tPlaceDrag and studio:FindChild("ObjectPicker"):IsShown())
 	fake_time = 110
 	o = open(false)
 	assert_true(not o.scale.wnd:IsShown())
@@ -3299,8 +3302,8 @@ do
 	local replyCoordsBarB = tonumber(replyCoordsBarTag:match('BAnchorOffset="(%-?%d+)"'))
 	local replyBoxT = tonumber(replyBoxTag:match('TAnchorOffset="(%-?%d+)"'))
 	local replyBoxB = tonumber(replyBoxTag:match('BAnchorOffset="(%-?%d+)"'))
-	assert_eq(detailScrollB, -142, "DetailScroll leaves room for 30px ReplyCoordsBar")
-	assert_eq(replySecT, -138, "ReplySection height accommodates 30px ReplyCoordsBar")
+	assert_eq(detailScrollB, -174, "DetailScroll leaves room for 30px ReplyCoordsBar")
+	assert_eq(replySecT, -170, "ReplySection height accommodates 30px ReplyCoordsBar")
 	assert_eq(replyCoordsBarB, 30, "ReplyCoordsBar is 30px tall")
 	assert_eq(tonumber(replyReadoutTag:match('TAnchorOffset="(%-?%d+)"')), 0, "ReplyCoordsReadout fills full 30px ReplyCoordsBar height (top)")
 	assert_eq(tonumber(replyReadoutTag:match('BAnchorOffset="(%-?%d+)"')), 0, "ReplyCoordsReadout fills full 30px ReplyCoordsBar height (bottom)")
@@ -3343,7 +3346,7 @@ do
 	assert_true(not quick:IsShown())
 	selectMob("none")
 	assert_true(w("PageMove"):IsShown() and quick:IsShown() and quick._enabled)
-	assert_eq(quick:GetText(), "Emotes")
+	assert_eq(quick:GetText(), "     Emotes")
 	sent_commands = {}
 	A:OnPlacePostureMenu(quick)
 	assert_true(A.wndPlacePostures:IsShown() and A.wndPlaceEmoteFilters:IsShown())
@@ -3384,7 +3387,7 @@ do
 	A:OnPlacePostureMenu(quick)
 	assert_true(A.wndPlaceEmoteFilters:IsShown() and not A.wndPlacePosturesTabBtn:IsShown())
 	A:HandlePlacePayload("hello", {allowed=true,postures=true})
-	assert_eq(quick:GetText(), "Posture")
+	assert_eq(quick:GetText(), "     Posture")
 	assert_true(not A.wndPlaceEmoteFilters:IsShown() and #A.tPlacePostureOptions > 0)
 	A:HandlePlacePayload("hello", {allowed=true})
 	assert_true(not quick:IsShown() and not A.wndPlacePostures:IsShown())
@@ -3494,7 +3497,7 @@ do
 	assert_true(w("ScaleCursor")._offsets[1] < 212, "0.6x appears below the 1x center mark")
 	click("ModeMore")
 	page("More")
-	assert_true(A.wndPlaceNote:IsShown())
+	assert_true(not A.wndPlaceNote:IsShown())
 	assert_true(not w("Help"):IsShown() and not w("Reset"):IsShown() and not w("Undo"):IsShown(), "note field has its own row")
 	click("Details")
 	page("Details")
@@ -3601,6 +3604,287 @@ do
 	A:OpenPlacementWindow()
 	A:HandlePlacePayload("hello", { allowed = false })
 	assert_true(not studio._interrupt, "loss of placement access releases Studio")
+end
+
+-- Precision shares the existing private preview with Orbit. A copy selected
+-- from Nearby rejoins its original queue slot even at the 25-edit limit.
+do
+	local function w(n) return A.wndPlacement:FindChild(n) end
+	local function last() return sent_commands[#sent_commands] end
+	local function click(n)
+		fake_time = fake_time + 0.2
+		A:OnStudioAction(w(n))
+	end
+	local function reply(k,d)
+		A:OnChatMessage(sys_chan,{arMessageSegments={{strText="[NA-PLACE] "..k.." "..A.JsonEncode(d)}}})
+	end
+	local function rail(k,n)
+		local s=w("Rail"..k)
+		A:OnPrecisionSlide(s,s,n)
+	end
+	local function enter(k,n)
+		local field=w("Value"..k)
+		field:SetText(n)
+		A:OnPrecisionReturn(field)
+	end
+	local function tick()
+		fake_time=fake_time+0.2
+		A:OnPlaceDragTick()
+	end
+	local function state(x,y,z,yaw)
+		-- The realm sends yaw to four decimals. The addon report encoder rounds to three.
+		local line = string.format('[NA-PLACE] state {"ok":true,"row":"s0000000","x":%.3f,"y":%.3f,"z":%.3f,"yaw":%.4f,"moved":true}',x,y,z,yaw)
+		A:OnChatMessage(sys_chan,{arMessageSegments={{strText=line}}})
+	end
+	local function copy()
+		reply("new",{ok=true,editing_staged=true,unit=122,creature=11063,name="Guard",
+			x=10,y=20,z=30,yaw=0,scale=1,note="gate"})
+	end
+	A:ResetPlacementSessionState()
+	sent_commands={}
+	reply("hello",{allowed=true,proposals=true,duplicate=true,scale=true,queued=25,postures=true})
+	A:OpenPlacementWindow()
+	fake_time=fake_time+1
+	A:OnPlaceNearby()
+	reply("nearby",{ok=true,r=A.nPlaceNearbyRadius,items={
+		{eid=121,cid=11063,name="Guard",row=0,d=1,stage=4},
+		{eid=122,cid=11063,name="Guard",row=0,d=2,stage=5},
+		{eid=123,cid=11063,name="Guard",row=0,d=3}}})
+	A:OnPlaceNearbyFilter(A.wndPlaceNearby:FindChild("PlaceNearbyEditable"))
+	assert_eq(#A.tPlaceNearbyRows,2)
+	assert_true(A.tPlaceNearbyRows[2]:FindChild("NearbyBadges"):GetText():find("Staged #5",1,true))
+	fake_time=fake_time+0.2
+	A:OnPlaceNearbyRow(A.tPlaceNearbyRows[2])
+	assert_eq(last(),"/s !place select 122")
+	copy()
+	assert_true(A:IsEditingStaged() and A:CanMovePlacementTarget())
+	assert_true(w("PageMove"):IsShown() and not w("PrecisionQuick"):IsShown())
+	assert_true(not w("ModeMove"):IsShown() and not w("PageNudge"):IsShown())
+	assert_eq(w("QuickStage"):GetText(),"     Update")
+	assert_eq(w("ValueY"):GetText(),"+0.0")
+	assert_true(not w("PrecisionCopy")._enabled)
+	local start=#sent_commands
+	for _,k in ipairs({"X","Y","Z","Turn","Size"}) do
+		local xml=find_control_tag("Rail"..k)
+		assert_true(xml:find('Class="SliderBar"',1,true))
+		assert_true(w("Rail"..k)._enabled)
+	end
+	for _,v in ipairs({"1e500","nan","-11","1 /s !place submit add",""}) do enter("Y",v) end
+	assert_eq(#sent_commands,start)
+	fake_time=fake_time+0.2
+	rail("X",2)
+	assert_eq(last(),"/s !place set 12.000 20.000 30.000 0.0000")
+	rail("Y",1)
+	enter("Z","-2.5")
+	rail("Turn",90)
+	rail("Size",-100)
+	assert_true(not w("QuickStage")._enabled)
+	click("QuickStage")
+	assert_eq(#sent_commands,start+1,"one command outstanding, cannot commit a stale pose")
+	state(12,20,30,0)
+	assert_eq(last(),"/s !place set 12.000 21.000 27.500 1.5708")
+	tick()
+	state(12,21,27.5,1.5708)
+	assert_eq(last(),"/s !place scale 0.1")
+	reply("scale",{ok=true,row="s0000000",unit=121,scale=0.1})
+	assert_true(A.tPlaceDrag and not w("QuickStage")._enabled)
+	reply("scale",{ok=true,row="s0000000",unit=122,scale=0.1})
+	assert_true(not A.tPlaceDrag and w("QuickStage")._enabled)
+	assert_eq(w("ValueSize"):GetText(),"0.10")
+	click("PrecStep0")
+	A:OnPrecisionStep(w("PlusY"))
+	assert_eq(last(),"/s !place set 12.000 21.100 27.500 1.5708")
+	state(12,21.1,27.5,1.5708)
+	click("QuickStage")
+	assert_eq(last(),"/s !place stage add gate")
+	reply("staged",{n=25,replaced=true})
+	assert_eq(A.nPlaceStageCount,25)
+	assert_true(not A:IsEditingStaged() and w("PageChoose"):IsShown())
+	click("BrowseQueue")
+	assert_eq(last(),"/s !place batch")
+	reply("batch",{n=2,items={{action="add",creature=11063,edit_key=50,x=1,y=2,z=3},
+		{action="add",creature=11063,edit_key=51,x=4,y=5,z=6}}})
+	assert_true(A.tPlaceSuggestionRows[2]:FindChild("SuggestionTitle"):GetText():find("#2",1,true))
+	fake_time=fake_time+0.2
+	A:OnPlaceViewSuggestion(A.tPlaceSuggestionRows[2])
+	assert_eq(last(),"/s !place batch edit 51")
+	copy()
+	click("Review")
+	fake_time=fake_time+0.2
+	A:OnPlaceSubmit(A.wndPlaceSubmitBtn)
+	assert_eq(last(),"/s !place batch cancel")
+	reply("edit_cancelled",{ok=true})
+	reply("select",{ok=true,row="s0000012",unit=111,creature=11063,name="Guard",x=1,y=2,z=3,yaw=0,scale=1})
+	click("PrecisionCopy")
+	assert_true(w("PrecisionCopies"):IsShown() and not w("PrecisionQuick"):IsShown())
+	assert_true(A.wndPlaceMultiplyBtn._enabled)
+	click("Align")
+	assert_true(w("PrecisionAlign"):IsShown() and not w("PrecisionCopies"):IsShown())
+	click("PrecAlignHere")
+	assert_eq(last(),"/s !place to_me_face")
+	click("Align")
+	click("Nudge")
+	assert_true(w("PageNudge"):IsShown() and not w("PageMove"):IsShown())
+	click("NudgeBack")
+	assert_true(w("PageMove"):IsShown())
+	rail("Size",100)
+	assert_eq(last(),"/s !place scale 10")
+	reply("err",{code="bad_arg",msg="Rejected"})
+	assert_true(not A.tPlaceDrag)
+	assert_eq(w("ValueSize"):GetText(),"1.00")
+	reply("state",{ok=true,row="s0000012",x=101,y=2,z=3,yaw=0,moved=true})
+	assert_eq(w("ValueX"):GetText(),"+0.0")
+	fake_time=fake_time+0.2
+	rail("X",0.5)
+	assert_eq(last(),"/s !place set 101.500 2.000 3.000 0.0000","a long move rebases the rails without teleporting back")
+	reply("state",{ok=true,row="s0000012",x=101.5,y=2,z=3,yaw=0,moved=true})
+	assert_eq(A.tPlaceTarget.ox,1,"reset origin preserved")
+	A.bTesterFeedback=true
+	A:RefreshEvidence(true)
+	assert_true(A.wndReportTools:IsShown() and A.wndReportFields:IsShown())
+	A:ResetEvidenceResults()
+	assert_true(A.wndReportFields:IsShown() and A.wndReportTools:IsShown())
+	A:ResetPlacementSessionState()
+	A:ClosePlacementWindow()
+end
+
+-- Precision home is deliberately sparse. Searching reveals controls without
+-- firing the matching action or silently changing the proposal.
+do
+	local function w(name) return A.wndPlacement:FindChild(name) end
+	local function action(name) A:OnStudioAction(w(name)) end
+	local function search(name)
+		local field = w("StudioSearch")
+		field:SetText(name)
+		A:OnFieldSearch(field)
+	end
+	A:ResetPlacementSessionState()
+	A:HandlePlacePayload("hello",{allowed=true,scale=true,proposals=true,duplicate=true,emotes=true,postures=true})
+	A:OpenPlacementWindow()
+	local function selectTarget()
+		A:HandlePlacePayload("select",{ok=true,unit=122,creature=11063,row="s0001427",world=22,zone=11,moving="none",name="Exile Scout",x=10,y=20,z=30,yaw=0,scale=1})
+	end
+	selectTarget()
+	sent_commands={}
+	assert_true(w("ObjectPicker"):IsShown() and not w("ObjectKind"):IsShown())
+	assert_true(w("RemoveObject"):IsShown() and w("RemoveObject")._enabled)
+	assert_true(not w("PrecisionQuick"):IsShown() and not w("PrecisionCopies"):IsShown())
+	assert_true(not A.wndPlaceOrbitOpen:IsShown())
+	A:OnOpenSearch(w("StudioFind"))
+	assert_true(w("StudioResults"):IsShown() and w("StudioNext"):IsShown())
+	A:OnFieldPage(w("StudioNext"))
+	assert_eq(A.tFieldSearch.first,11)
+	search("orBIT")
+	assert_eq(#A.tFieldSearch.items,1)
+	A:OnFieldReturn()
+	assert_true(w("PageMore"):IsShown() and A.wndPlaceOrbitOpen:IsShown())
+	assert_true(not w("RemoveObject"):IsShown() and not A.wndPlaceNote:IsShown())
+	action("ToolSteps")
+	assert_true(w("PageMove"):IsShown() and w("PrecisionQuick"):IsShown())
+	action("GoPlacement")
+	assert_true(not w("PrecisionQuick"):IsShown())
+	search("remove object")
+	A:OnFieldReturn()
+	assert_true(not A.bPlaceFlagDup and w("PageMove"):IsShown())
+	A:OnRemoveObject()
+	assert_true(w("PageReview"):IsShown() and A.bPlaceFlagDup)
+	assert_eq(A.wndPlaceSubmitBtn:GetText(),"Submit removal")
+	action("Back")
+	assert_true(not A.bPlaceFlagDup and w("PageMove"):IsShown())
+	assert_eq(#sent_commands,0)
+	A:OnRemoveObject()
+	fake_time=fake_time+1
+	A.wndPlaceNote:SetText("Unwanted guard")
+	A:OnPlaceSubmit(A.wndPlaceSubmitBtn)
+	assert_eq(sent_commands[1],"/s !place submit remove_dup Unwanted guard")
+	A:ClearPlaceSubmitPending()
+	selectTarget()
+	A.tPlaceTarget.editing_staged=true
+	A:OnRemoveObject()
+	assert_true(not A.bPlaceFlagDup and not A.tRemovalTarget)
+	A.tPlaceTarget.editing_staged=nil
+	A.tPlaceTarget.script_spawn=true
+	A:OnRemoveObject()
+	assert_true(not A.bPlaceFlagDup)
+	A.tPlaceTarget.script_spawn=nil
+	A.strPlaceEmoteCategory="all"
+	search("Emotes")
+	A:OnFieldReturn()
+	assert_true(A.wndPlacePostures:IsShown())
+	local box=A.wndPlacePostures:FindChild("EmoteSearch")
+	box:SetText("#180")
+	A:OnEmoteSearch()
+	assert_eq(#A.tPlaceEmoteOptions,1)
+	assert_eq(A.tPlaceEmoteOptions[1]:GetData(),180)
+	box:SetText("[missing")
+	A:OnEmoteSearch()
+	assert_eq(#A.tPlaceEmoteOptions,0)
+	assert_true(A.wndPlacePostures:FindChild("EmoteEmpty"):IsShown())
+	A:OnClearEmoteSearch()
+	assert_true(#A.tPlaceEmoteOptions>20)
+	assert_eq(#sent_commands,1)
+	A:ClosePlacePostures()
+	A:ClosePlacementWindow()
+	A:ResetPlacementSessionState()
+end
+
+-- Inline evidence and reply captures bind to one open, still-selected ticket.
+do
+	A:OpenWindow("new")
+	A:HandleBugiPayload("hello",{tester_feedback=true})
+	assert_true(A.wndReportFields:IsShown() and A.wndReportTools:IsShown())
+	assert_eq(A.wndDescription._offsets[4],-315)
+	A.wndAttachScreenshot:SetCheck(true)
+	A:OnScreenshotToggle()
+	assert_true(A.wndAttachScreenshot:GetText():find("On",1,true))
+	A:OnClearReportEvidence()
+	assert_true(not A.wndAttachScreenshot:IsChecked())
+	local field=A.wndMain:FindChild("DeskSearch")
+	field:SetText("orbit")
+	A:OnFieldSearch(field)
+	assert_eq(#A.tFieldSearch.items,0,"no placement results for ordinary accounts")
+	A:OnClearSearch()
+	assert_true(A.wndNewPanel:IsShown())
+	A:SwitchTab("tickets")
+	local function ticket(id,open)
+		A:HandleBugiPayload("detail",{id=id,ok=true,status=open and "posted" or "withdrawn",can_reply=open})
+	end
+	local function attach()
+		A.wndReplyScreenshot:SetCheck(true)
+		A:OnReplyScreenshot()
+		A:OnSendReply()
+	end
+	ticket(51,true)
+	A.wndReplyBox:SetText("Door still blocked")
+	GameLib.TakeScreenshot=function() return true end
+	attach()
+	assert_true(not A.wndMain:IsShown() and not A.tQueue)
+	A:OnCaptureReportScreenshot()
+	A:OnSendCapturedReport()
+	assert_true(A.wndMain:IsShown() and A.tQueue[1]:find("[ticket-screenshot:",1,true))
+	assert_true(A.tQueue[#A.tQueue]:find("!bugi reply 51 #",1,true))
+	A:StopSending()
+	assert_true(not A.wndReplyScreenshot:IsChecked())
+	ticket(52,true)
+	attach()
+	A:OnCaptureReportScreenshot()
+	ticket(53,true)
+	A:OnSendCapturedReport()
+	assert_true(not A.tQueue,"a delayed screenshot cannot follow the player to a different ticket")
+	GameLib.TakeScreenshot=function() return false end
+	attach()
+	A:OnCaptureReportScreenshot()
+	A:OnSendCapturedReport()
+	assert_true(not A.tQueue and A.wndMain:IsShown())
+	GameLib.TakeScreenshot=nil
+	A.wndReplyBox:SetText("")
+	attach()
+	assert_true(A.tQueue[1]:find("[ticket-print:",1,true))
+	assert_true(A.tQueue[#A.tQueue]:find("!bugi reply 53 #",1,true))
+	A:StopSending()
+	ticket(54,false)
+	assert_true(not A.wndReplyScreenshot:IsShown())
+	A:CloseWindow()
 end
 
 GameLib.GetGameTime = orig_get_game_time

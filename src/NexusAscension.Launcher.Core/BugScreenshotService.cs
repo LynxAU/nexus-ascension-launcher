@@ -79,6 +79,8 @@ public sealed class BugScreenshotService : IDisposable
     readonly SemaphoreSlim _uploadGate = new(1, 1);
     readonly ConcurrentDictionary<string, byte> _seenFileKeys = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, byte> _uploadedContentKeys = new(StringComparer.Ordinal);
+    // Protected by _uploadGate. One capture request can consume at most one file.
+    readonly HashSet<long> _usedReplyShots = [];
     readonly object _watchLock = new();
 
     List<FileSystemWatcher> _watchers = [];
@@ -467,34 +469,38 @@ public sealed class BugScreenshotService : IDisposable
         if (fileKey.Length == 0 || !_seenFileKeys.TryAdd(fileKey, 0))
             return new(false, null, Path.GetFileName(filePath), null, "Already processed.", Skipped: true);
 
+        // The reply can arrive after the file watcher fires. Do not let the wide
+        // window of a previously filed report win while the reply is in transit.
+        var latest = await _api.GetLatestBugsAsync(limit: 5, ct);
+        long second = fileTimeUtc.ToUnixTimeSeconds();
+        if (latest.Value is { } initial && ReportArrivalDelay > TimeSpan.Zero && !ReplyMatches(initial, second).Any())
+        {
+            await Task.Delay(ReportArrivalDelay, ct);
+            latest = await _api.GetLatestBugsAsync(limit: 5, ct);
+        }
+        if (latest.Value is not { } list || !_api.IsSignedIn)
+            return new(false, null, Path.GetFileName(filePath), null, latest.Error ?? "Could not check screenshot requests.", Skipped: true);
+
         await _uploadGate.WaitAsync(ct);
         try
         {
-            (LauncherBugList? bugList, LauncherBugReport? matched, string? fetchError) =
-                await FindCorrelatedReportAsync(fileTimeUtc, ct);
+            if (list.AttachmentMaxBytes is null || list.AttachmentMaxPerReport is null)
+                return new(false, null, Path.GetFileName(filePath), null, "Screenshot attachments aren't enabled on this server.", Skipped: true);
 
-            if (matched is null && fetchError is null && ReportArrivalDelay > TimeSpan.Zero)
+            var updates = ReplyMatches(list, second).ToArray();
+            string? target;
+            if (updates.Length > 0)
             {
-                // The addon may capture the screenshot a couple of seconds before chunked !bugp submission lands in DB.
-                _uploadGate.Release();
-                try
-                {
-                    await Task.Delay(ReportArrivalDelay, ct);
-                }
-                finally
-                {
-                    await _uploadGate.WaitAsync(ct);
-                }
-                (bugList, matched, fetchError) = await FindCorrelatedReportAsync(fileTimeUtc, ct);
+                if (updates.Length != 1 || !_usedReplyShots.Add(updates[0].CapturedAt))
+                    return new(false, null, Path.GetFileName(filePath), null, "Check the ticket and attach this screenshot manually.", Skipped: true);
+                target = updates[0].Ref;
             }
+            else
+                target = MatchReportForAutoAttach(list.Reports, fileTimeUtc, PreSubmitWindow, PostSubmitWindow)?.Ref;
 
-            if (fetchError is not null || bugList is null || matched is null)
-                return new(false, null, Path.GetFileName(filePath), null, fetchError ?? "No recent bug report matched this screenshot.", Skipped: true);
-
-            if (bugList.AttachmentMaxBytes is null || bugList.AttachmentMaxPerReport is null)
-                return new(false, matched.Ref, Path.GetFileName(filePath), null, "Screenshot attachments aren't enabled on this server.", Skipped: true);
-
-            BugScreenshotAttachResult res = await PrepareAndUploadLockedAsync(filePath, matched.Ref, bugList.AttachmentMaxBytes.Value, isAuto: true, ct);
+            if (string.IsNullOrWhiteSpace(target))
+                return new(false, null, Path.GetFileName(filePath), null, "No recent bug report matched this screenshot.", Skipped: true);
+            BugScreenshotAttachResult res = await PrepareAndUploadLockedAsync(filePath, target, list.AttachmentMaxBytes.Value, isAuto: true, ct);
             if (res.Success || !res.Skipped)
                 StatusChanged?.Invoke(res.Message);
             return res;
@@ -505,14 +511,10 @@ public sealed class BugScreenshotService : IDisposable
         }
     }
 
-    async Task<(LauncherBugList? List, LauncherBugReport? Match, string? Error)> FindCorrelatedReportAsync(DateTimeOffset fileTimeUtc, CancellationToken ct)
-    {
-        AscensionResult<LauncherBugList> latest = await _api.GetLatestBugsAsync(limit: 5, ct);
-        if (latest.Value is not { } bugList)
-            return (null, null, latest.Error);
-        LauncherBugReport? matched = MatchReportForAutoAttach(bugList.Reports, fileTimeUtc, PreSubmitWindow, PostSubmitWindow);
-        return (bugList, matched, null);
-    }
+    // The game and file share the PC clock. Allow one second for capture, or
+    // five for the user to press Print Screen on clients without capture APIs.
+    static IEnumerable<TicketScreenshot> ReplyMatches(LauncherBugList list, long second) =>
+        (list.TicketScreenshots ?? []).Where(s => s.CapturedAt <= second && second - s.CapturedAt <= (s.Manual ? 5 : 1));
 
     async Task<BugScreenshotAttachResult> PrepareAndUploadLockedAsync(
         string filePath,

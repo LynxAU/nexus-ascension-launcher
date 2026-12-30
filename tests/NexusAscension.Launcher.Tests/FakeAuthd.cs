@@ -66,6 +66,7 @@ public sealed class FakeAuthd : IDisposable
         public List<(long Id, string ContentType, byte[] Bytes)> Attachments { get; } = [];
     }
 
+    public List<(string Account, string Ref, long CapturedAt, bool Manual)> TicketScreenshots { get; } = [];
     public List<BugReportRecord> BugReports { get; } = [];
     public long BugAttachmentMaxBytes { get; set; } = 8 * 1024 * 1024;
     public int BugAttachmentMaxPerReport { get; set; } = 5;
@@ -399,6 +400,9 @@ public sealed class FakeAuthd : IDisposable
         var payload = new Dictionary<string, object?> { ["reports"] = reports };
         if (BugAttachmentsEnabled)
         {
+            payload["ticket_screenshots"] = TicketScreenshots
+                .Where(s => string.Equals(s.Account, dev.Account, StringComparison.OrdinalIgnoreCase))
+                .Select(s => new { @ref = s.Ref, captured_at = s.CapturedAt, manual = s.Manual }).ToArray();
             payload["attachment_max_bytes"] = BugAttachmentMaxBytes;
             payload["attachment_max_per_report"] = BugAttachmentMaxPerReport;
         }

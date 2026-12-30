@@ -298,6 +298,67 @@ public class BugScreenshotTests
         Assert.Null(BugScreenshotService.MatchReportForAutoAttach([closed], now, pre, post));
     }
 
+    [Theory]
+    [InlineData(true, 5, true)]
+    [InlineData(true, 6, false)]
+    [InlineData(false, 1, true)]
+    [InlineData(false, 2, false)]
+    public async Task TicketCapture_RespectsWindow_AndUploadsOnlyOnce(bool manual, int seconds, bool expected)
+    {
+        using var srv = new FakeAuthd().WithAccount("Alpha", "a@example.invalid", Pw);
+        using var dir = new TempDir();
+        string folder = dir.Sub("Screenshots");
+        var (_, store) = Folder(dir);
+        var account = new AccountService(ProfileFor(srv), store);
+        Assert.True((await account.SignInAsync("Alpha", Pw, remember: true)).Ok);
+        var report = new FakeAuthd.BugReportRecord { Account = "Alpha", Ref = "1-33", CreatedAt = DateTimeOffset.UtcNow.AddDays(-1) };
+        srv.BugReports.Add(report);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        srv.TicketScreenshots.Add(("Alpha", report.Ref, now - seconds, manual));
+        using var svc = new BugScreenshotService(new AccountBugScreenshotApi(() => account), () => [folder])
+        {
+            FileSettleDelay = TimeSpan.Zero,
+            ReportArrivalDelay = TimeSpan.Zero,
+        };
+        for (int i = 0; i < 2; i++)
+        {
+            string path = Path.Combine(folder, $"update{i}.png");
+            File.WriteAllBytes(path, MakeValidPng(6 + i, 6));
+            File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeSeconds(now).UtcDateTime);
+            var result = await svc.TryAutoAttachFileAsync(path);
+            Assert.Equal(expected && i == 0, result.Success);
+        }
+        Assert.Equal(expected ? 1 : 0, report.Attachments.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TicketUpdate_BeatsEarlierReport_AndNeverGuesses(bool ambiguous)
+    {
+        using var dir = new TempDir();
+        string folder = dir.Sub("Screenshots");
+        string path = Path.Combine(folder, "update.png");
+        File.WriteAllBytes(path, MakeValidPng(6, 6));
+        DateTimeOffset time = new(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
+        var recent = new LauncherBugReport("1-99", time.AddSeconds(-5), 5, "ui", "new", "[attach-screenshot]", "received", true, 0, []);
+        var list = new LauncherBugList([recent], 8 * 1024 * 1024, 5);
+        var requests = new List<TicketScreenshot> { new("1-23", time.ToUnixTimeSeconds()) };
+        if (ambiguous) requests.Add(new("1-24", time.ToUnixTimeSeconds()));
+        var api = new MockBugApi();
+        api.ListResponses.Enqueue(new(list, null));
+        api.ListResponses.Enqueue(new(list with { TicketScreenshots = requests }, null));
+        using var svc = new BugScreenshotService(api, () => [folder])
+        {
+            FileSettleDelay = TimeSpan.Zero,
+            ReportArrivalDelay = TimeSpan.FromMilliseconds(10),
+        };
+        var result = await svc.TryAutoAttachFileAsync(path);
+        if (ambiguous) Assert.Empty(api.Uploads);
+        else Assert.Equal("1-23", Assert.Single(api.Uploads).BugRef);
+        Assert.Equal(!ambiguous, result.Success);
+    }
+
     [Fact]
     public async Task AutoAttach_Skips_Unmarked_Report_While_Manual_Attach_Still_Works()
     {

@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.9","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.10","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.9"
+local kAddonVersion  = "0.9.10"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -723,6 +723,7 @@ function NexusBugReport:Init()
 end
 
 function NexusBugReport:OnLoad()
+	if Apollo.LoadSprites then Apollo.LoadSprites("NexusPrecisionSprites.xml") end
 	self.tErrors = {}
 	self.strCategory = "other"
 	self.tSelectedQuest = nil
@@ -820,6 +821,7 @@ function NexusBugReport:OnDocumentReady()
 	self.wndTabTickets = self.wndMain:FindChild("TabMyTickets")
 	self.wndUnreadBadge = self.wndMain:FindChild("UnreadBadge")
 	self.wndNewPanel = self.wndMain:FindChild("NewReportPanel")
+	self.wndReportFields = self.wndMain:FindChild("ReportFields")
 	self.wndTicketsPanel = self.wndMain:FindChild("MyTicketsPanel")
 
 	-- New Report controls
@@ -870,7 +872,7 @@ function NexusBugReport:OnDocumentReady()
 	if self.wndReplyBox then self.wndReplyBox:SetMaxTextLength(kReplyMaxChars) end
 
 	self.wndReportTools = self.wndMain:FindChild("ReportToolsPanel")
-	self.wndReportToolsBtn = self.wndMain:FindChild("ReportToolsBtn")
+	self.wndReplyScreenshot = self.wndMain:FindChild("ReplyScreenshot")
 	self.wndAttachScreenshot = self.wndMain:FindChild("AttachScreenshotBtn")
 	if self.wndAttachScreenshot then
 		self.wndAttachScreenshot:SetCheck(false)
@@ -1039,10 +1041,12 @@ function NexusBugReport:OnWorldEntered()
 		self.wndAttachScreenshot:SetCheck(false)
 		self.wndAttachScreenshot:Show(false)
 	end
-	if self.wndReportToolsBtn then self.wndReportToolsBtn:Show(false) end
+	self.tReportTools = nil
+	self:ResetReplyScreenshot()
 	if self.wndRetestGoto then self.wndRetestGoto:Show(false) end
 	self:ClearReportEvidence()
-	self:OnCloseReportTools()
+	self:ResetEvidenceResults()
+	self:RefreshEvidence(false)
 	self:StopCoordsTimer()
 	self.strLastCoordsReadout = nil
 	self.strLastTargetInfo = nil
@@ -1184,18 +1188,18 @@ function NexusBugReport:HandleBugiPayload(strKey, vData)
 		self.bGuideRouting = vData.guide == true
 		if vData.mouselook == true then MouseLook.Enable(self) end
 		self.bTesterFeedback = vData.tester_feedback == true
-		if self.wndReportToolsBtn then self.wndReportToolsBtn:Show(self.bTesterFeedback) end
-		if self.wndAttachScreenshot then
-			self.wndAttachScreenshot:Show(self.bTesterFeedback)
-			self.wndAttachScreenshot:SetText(type(GameLib.TakeScreenshot) == "function" and "Attach screenshot" or "Attach recent screenshot")
+		if not self.bTesterFeedback then
+			self:ClearReportEvidence()
+			self:ResetReplyScreenshot()
 		end
+		self:RefreshEvidence(true)
 	elseif strKey == "guide" then
 		Event_FireGenericEvent("NexusGuide_Route", vData)
 	elseif strKey == "mouselook" then
 		MouseLook.OnReply(self, vData)
 	elseif strKey == "tools" then
 		self.tReportTools = vData
-		self:RenderNearbyNpcs()
+		if not self.bShowingSimilar then self:RenderNearbyNpcs() end
 	elseif strKey == "pin" then
 		if vData.ok and self.bWaitingForPin then
 			self.bWaitingForPin = false
@@ -1700,6 +1704,8 @@ local function MatchToolLabel(tItem)
 end
 
 function NexusBugReport:ClearReportEvidence()
+	if self.wndAttachScreenshot then self.wndAttachScreenshot:SetCheck(false) end
+	self:OnScreenshotToggle()
 	self.bReportPinned = false
 	self.bWaitingForPin = false
 	self.bUseDisconnect = false
@@ -1715,22 +1721,45 @@ end
 function NexusBugReport:ReportToolStatus(strText)
 	if not self.wndReportTools then return end
 	local wnd = self.wndReportTools:FindChild("ReportToolsStatus")
-	if wnd then wnd:SetText(strText) end
+	if wnd then wnd:SetText(strText) wnd:SetTooltip(strText) end
 end
 
-function NexusBugReport:OnReportTools()
-	if not self.bTesterFeedback or not self.wndReportTools then return end
-	self.wndReportTools:Show(true)
-	self.wndReportTools:ToFront()
-	self:OnRefreshNearby()
+function NexusBugReport:OnScreenshotToggle()
+	local button = self.wndAttachScreenshot
+	if not button then return end
+	local label = type(GameLib.TakeScreenshot) == "function" and "Screenshot" or "Recent shot"
+	button:SetText(label .. (button:IsChecked() and ": On" or ": Off"))
 end
 
-function NexusBugReport:OnCloseReportTools()
-	if self.wndReportTools then self.wndReportTools:Show(false) end
+-- Evidence occupies the lower part of the form. Ordinary realms keep the
+-- full-sized editor. Fetch nearby units only when the report is actually open.
+function NexusBugReport:RefreshEvidence(fetch)
+	if not self.wndReportTools then return end
+	local show = self.bTesterFeedback == true and self.strActiveTab == "new"
+	self.wndReportTools:Show(show, true)
+	self.wndReportFields:Show(true, true)
+	self.wndAttachScreenshot:Show(show)
+	self:OnScreenshotToggle()
+	self:UpdateCategoryLayout()
+	if fetch and show and self.wndMain:IsShown() then
+		self.wndReportTools:FindChild("DisconnectBtn"):Enable(false)
+		self:OnRefreshNearby()
+	end
+end
+
+function NexusBugReport:ResetEvidenceResults()
 	self.bSendAfterSimilar = false
+	self.bShowingSimilar = false
+	if self.wndReportTools and self.tReportToolRows then
+		self:RenderReportToolRows({}, "npc")
+		self:ReportToolStatus("")
+	end
 end
 
 function NexusBugReport:OnRefreshNearby()
+	if not self.bTesterFeedback then return end
+	self.bShowingSimilar = false
+	self:RenderReportToolRows({}, "npc")
 	self:ReportToolStatus("Looking for nearby NPCs…")
 	pcall(ChatSystemLib.Command, "/s !bugi tools")
 end
@@ -1795,7 +1824,7 @@ end
 function NexusBugReport:FindSimilar(bThenSend)
 	if self.bWaitingForSimilar or self.bSimilarPosting or self.tQueue then return end
 	if self.bReportPinned or (not self.tNearbyChoice and not self:IncludeTarget()) then
-		if bThenSend then self:SendReport() end
+		if bThenSend then self:SendReport() else self:ReportToolStatus("Choose a target or nearby NPC first. Clear any pinned position.") end
 		return
 	end
 	self.bSendAfterSimilar = bThenSend
@@ -1827,7 +1856,7 @@ function NexusBugReport:OnSimilarResults(t)
 		return
 	end
 	if not self.wndReportTools or not self.wndMain or not self.wndMain:IsShown() or self.strActiveTab ~= "new" then return end
-	if bThenSend then self.wndReportTools:Show(true) self.wndReportTools:ToFront() end
+	self.bShowingSimilar = true
 	if not self.wndReportTools:IsShown() then return end
 	self:RenderReportToolRows(tItems, "similar")
 	self:ReportToolStatus(not t.ok and "Similar tickets are unavailable right now."
@@ -1866,7 +1895,7 @@ function NexusBugReport:OnSimilarPosted(t)
 		self.wndDescription:SetText("")
 		self:UpdateCounter()
 		self:ClearReportEvidence()
-		self:OnCloseReportTools()
+		self:ResetEvidenceResults()
 		self:ShowStatus("Your notes were added to the existing ticket.", true)
 	else
 		self:ReportToolStatus("Could not add your notes. Check that the ticket is open and the NPC is still selected.")
@@ -1879,7 +1908,7 @@ end
 
 function NexusBugReport:OnSendNewInstead()
 	if self.bSimilarPosting then return end
-	self:OnCloseReportTools()
+	self:ResetEvidenceResults()
 	self:SendReport()
 end
 
@@ -2125,9 +2154,11 @@ function NexusBugReport:OnSlashTickets()
 end
 
 function NexusBugReport:SwitchTab(strTab)
+	self:OnClearSearch()
+	self:ResetReplyScreenshot()
 	self:OnKeepReport()
 	self.strActiveTab = strTab
-	self:OnCloseReportTools()
+	self:ResetEvidenceResults()
 	local bTickets = (strTab == "tickets")
 	self.wndMain:FindChild("DeskActive0"):Show(not bTickets)
 	self.wndMain:FindChild("DeskActive1"):Show(bTickets)
@@ -2139,6 +2170,7 @@ function NexusBugReport:SwitchTab(strTab)
 	if self.wndTabTickets then self.wndTabTickets:SetCheck(bTickets) end
 	if self.wndNewPanel then self.wndNewPanel:Show(not bTickets) end
 	if self.wndTicketsPanel then self.wndTicketsPanel:Show(bTickets) end
+	self:RefreshEvidence(true)
 	if self.wndHeader then
 		self.wndHeader:SetText(bTickets and "My Bug Tickets" or "Report a Bug")
 	end
@@ -2170,11 +2202,13 @@ function NexusBugReport:CloseWindow()
 end
 
 function NexusBugReport:OnMainWindowClosed()
+	self:OnClearSearch()
+	self:ResetReplyScreenshot()
 	if self.timerCapture then self.timerCapture:Stop() self.timerCapture = nil end
 	self.tShotReport = nil
 	self:StopCoordsTimer()
 	self:OnKeepReport()
-	self:OnCloseReportTools()
+	self:ResetEvidenceResults()
 	if self.wndCategoryList then self.wndCategoryList:Show(false) end
 	if self.wndCategoryBtn then self.wndCategoryBtn:SetCheck(false) end
 	if self.wndQuestList then self.wndQuestList:Show(false) end
@@ -2183,6 +2217,7 @@ end
 
 function NexusBugReport:ShowStatus(strText, bGood)
 	self.wndStatus:SetText(strText or "")
+	self.wndStatus:SetTooltip(strText or "")
 	self.wndStatus:SetTextColor(ApolloColor.new(bGood and "UI_TextHoloBodyHighlight" or "ffff6a6a"))
 end
 
@@ -2236,18 +2271,16 @@ function NexusBugReport:UpdateCategoryLayout()
 	end
 	if self.wndDescriptionLabel and self.wndDescriptionLabel.SetAnchorOffsets then
 		if bQuest then
-			self.wndDescriptionLabel:SetAnchorOffsets(45, 108, -45, 130)
+			self.wndDescriptionLabel:SetAnchorOffsets(16, 108, -16, 130)
 		else
-			self.wndDescriptionLabel:SetAnchorOffsets(45, 74, -45, 96)
+			self.wndDescriptionLabel:SetAnchorOffsets(16, 74, -16, 96)
 		end
 	end
-	if self.wndDescription and self.wndDescription.SetAnchorOffsets then
-		if bQuest then
-			self.wndDescription:SetAnchorOffsets(45, 134, -45, -166)
-		else
-			self.wndDescription:SetAnchorOffsets(45, 100, -45, -166)
-		end
-	end
+	local top = bQuest and 108 or 74
+	self.wndCounter:SetAnchorOffsets(330, top, 448, top+22)
+	local bottom = self.bTesterFeedback and -315 or -111
+	self.wndDescription:SetAnchorOffsets(16, top+26, -16, bottom)
+	self.wndMain:FindChild("CoordsBar"):SetAnchorOffsets(16, bottom+4, -16, bottom+34)
 end
 
 function NexusBugReport:OnCategoryOpen()
@@ -2456,6 +2489,9 @@ end
 
 function NexusBugReport:RenderTicketDetail(d)
 	if not self.wndTicketDetail or not self.xmlDoc then return end
+	self:ResetReplyScreenshot()
+	self.wndReplyScreenshot:Show(self.bTesterFeedback == true and d.can_reply == true)
+	self.wndReplyScreenshot:Enable(true)
 	self.nSelectedTicketId = d.id
 	if self.wndTicketsList then self.wndTicketsList:Show(false) end
 	if self.wndTicketsEmpty then self.wndTicketsEmpty:Show(false) end
@@ -2467,7 +2503,7 @@ function NexusBugReport:RenderTicketDetail(d)
 		self.wndDetailHeader:SetText(string.format("#%d - %s (%s%s)", d.id or 0, FormatStatusLabel(d.status), strCat, strZone))
 	end
 	local nYCursor = 6
-	local nDescH = EstimateWrappedHeight(d.desc or "", 64, 17, 42)
+	local nDescH = EstimateWrappedHeight(d.desc or "", 48, 17, 42)
 	if self.wndDetailDescription then
 		self.wndDetailDescription:SetText(d.desc or "")
 		if self.wndDetailDescription.SetAnchorOffsets then
@@ -2480,7 +2516,7 @@ function NexusBugReport:RenderTicketDetail(d)
 	if self.wndDetailResolution then
 		if bHasNote then
 			local strNote = "Resolution note: " .. tostring(d.note)
-			local nNoteH = EstimateWrappedHeight(strNote, 64, 17, 26)
+			local nNoteH = EstimateWrappedHeight(strNote, 48, 17, 26)
 			self.wndDetailResolution:SetText(strNote)
 			if self.wndDetailResolution.SetAnchorOffsets then
 				self.wndDetailResolution:SetAnchorOffsets(8, nYCursor, -22, nYCursor + nNoteH)
@@ -2513,10 +2549,12 @@ function NexusBugReport:RenderTicketDetail(d)
 			wndTime:SetText(FormatTimestamp(c.at))
 		end
 		if wndBody then
-			wndBody:SetText(c.body or "")
+			local text = (c.body or ""):gsub(" %[ticket%-screenshot:%d+%]", "  •  Screenshot requested")
+				:gsub(" %[ticket%-print:%d+%]", "  •  Screenshot requested")
+			wndBody:SetText(text)
 			wndBody:SetTextColor(ApolloColor.new(bTeam and "UI_TextHoloBodyHighlight" or "UI_TextHoloBody"))
 		end
-		local nBodyH = EstimateWrappedHeight(c.body or "", 60, 17, 22)
+		local nBodyH = EstimateWrappedHeight(c.body or "", 44, 17, 22)
 		local nH = 26 + nBodyH
 		wndC:SetAnchorOffsets(0, nY, 0, nY + nH)
 		nY = nY + nH + 4
@@ -2685,10 +2723,53 @@ function NexusBugReport:BuildReplyLines(nReportId, strBody, strKind)
 	return tLines
 end
 
+function NexusBugReport:ResetReplyScreenshot()
+	if not self.wndReplyScreenshot then return end
+	self.wndReplyScreenshot:SetCheck(false)
+	self:OnReplyScreenshot()
+end
+
+function NexusBugReport:OnReplyScreenshot()
+	local btn = self.wndReplyScreenshot
+	if not btn then return end
+	local on = btn:IsChecked()
+	btn:SetText(on and "Screenshot on send: On" or "Attach new screenshot")
+	if on then
+		self:ShowReplyStatus(type(GameLib.TakeScreenshot) == "function" and "Capture on send. Enable launcher auto-attach."
+			or "Press Print Screen within 5s after sending.", true)
+	else
+		self:ShowReplyStatus("", true)
+	end
+end
+
 function NexusBugReport:OnSendReply()
-	if self.tQueue then return end
+	if self.tQueue or self.tShotReport or self.fReplyAckUntil > 0 then return end
 	if not self.nSelectedTicketId then return end
 	local strBody = TrimText(self.wndReplyBox and self.wndReplyBox:GetText() or "")
+	if self.bTesterFeedback and self.wndReplyScreenshot:IsChecked() then
+		local d = self.tCurrentDetail
+		if not d or d.id ~= self.nSelectedTicketId or not d.can_reply or self.nPendingWithdraw or self.nConfirmWithdraw then return end
+		if strBody == "" then strBody = "Screenshot update." end
+		if Utf8Len(strBody) + #" [ticket-screenshot:0000000000]" > kReplyMaxChars then
+			self:ShowReplyStatus("Leave 31 characters for the screenshot.", false)
+			return
+		end
+		if type(GameLib.TakeScreenshot) ~= "function" then
+			self:ResetReplyScreenshot()
+			self:QueueTicketReply(d.id, strBody .. " [ticket-print:" .. os.time() .. "]")
+			self:ShowTicketsStatus("Press Print Screen now for ticket #" .. d.id .. " (5 seconds).", true)
+			self:PrintPlaceNotice("Press Print Screen now for ticket #" .. d.id .. " (5 seconds).")
+			return
+		end
+		self.tShotReport = { ticket = d.id, body = strBody }
+		self.wndMain:Show(false, true)
+		self.timerCapture = ApolloTimer.Create(0.05, false, "OnCaptureReportScreenshot", self)
+		return
+	end
+	self:QueueTicketReply(self.nSelectedTicketId, strBody)
+end
+
+function NexusBugReport:QueueTicketReply(ticket, strBody)
 	if Apollo.StringLength(strBody) < 1 then
 		self:ShowReplyStatus("Please enter a reply.", false)
 		return
@@ -2697,7 +2778,7 @@ function NexusBugReport:OnSendReply()
 		self:ShowReplyStatus("Replies are limited to " .. kReplyMaxChars .. " characters.", false)
 		return
 	end
-	local tLines, strProblem = self:BuildReplyLines(self.nSelectedTicketId, strBody)
+	local tLines, strProblem = self:BuildReplyLines(ticket, strBody)
 	if not tLines then
 		self:ShowReplyStatus(strProblem, false)
 		return
@@ -2839,6 +2920,9 @@ end
 function NexusBugReport:OnCaptureReportScreenshot()
 	self.timerCapture = nil
 	if not self.tShotReport then return end
+	if self.tShotReport.ticket then
+		self.tShotReport.at = os.time()
+	end
 	local ok, v = pcall(GameLib.TakeScreenshot)
 	self.bShotCaptured = ok and v ~= false
 	self.timerCapture = ApolloTimer.Create(0.10, false, "OnSendCapturedReport", self)
@@ -2850,6 +2934,19 @@ function NexusBugReport:OnSendCapturedReport()
 	self.tShotReport = nil
 	if not t then return end
 	self.wndMain:Show(true)
+	if t.ticket then
+		local d = self.tCurrentDetail
+		local captured = self.bShotCaptured
+		self.bShotCaptured = false
+		if not captured or not self.bTesterFeedback or not d or d.id ~= t.ticket or self.nSelectedTicketId ~= t.ticket
+			or self.strActiveTab ~= "tickets" or not d.can_reply or self.tQueue then
+			self:ShowReplyStatus("Screenshot cancelled. Reply not sent.", false)
+			return
+		end
+		self:ResetReplyScreenshot()
+		self:QueueTicketReply(t.ticket, t.body .. " [ticket-screenshot:" .. t.at .. "]")
+		return
+	end
 	self:QueueNewReport(self.bShotCaptured and t.withShot or t.normal)
 end
 
@@ -3119,6 +3216,7 @@ function NexusBugReport:InitPlacementForm()
 		return controls[name]
 	end
 
+	self.bPrecision = self.fnStudioChild("RailX") ~= nil
 	self.wndPlaceRowText = self.wndPlacement:FindChild("PlaceRowText")
 	self.wndPlaceWorldText = self.wndPlacement:FindChild("PlaceWorldText")
 	self.wndPlaceCreatureText = self.wndPlacement:FindChild("PlaceCreatureText")
@@ -3212,6 +3310,7 @@ function NexusBugReport:PrintPlaceNotice(strMsg)
 end
 
 function NexusBugReport:ResetPlacementSessionState()
+	self:CancelRemovalReview()
 	self.strStudioPage, self.strStudioMode = "Choose", "Move"
 	if self.wndPlacement then self.wndPlacement:FindChild("CreatureId"):SetText("") end
 	self:StopPlaceDrag()
@@ -3269,14 +3368,16 @@ function NexusBugReport:UpdatePlacementGateUI()
 		self.wndMain:FindChild("DeskProposals"):Show(proposals)
 		-- Distribute only the tabs this account can use.
 		local count = (proposals and 4) or (bAllowed and 3) or 2
-		local width = math.floor(555 / count)
+		local width = math.floor((self.bPrecision and 448 or 555) / count)
 		local tabs = { self.wndTabTickets, self.wndTabNew, self.wndMain:FindChild("DeskProposals"), self.wndPlacementBtn }
 		for i, tab in ipairs(tabs) do
 			if i <= 2 or (i == 3 and proposals) or (i == 4 and bAllowed) then
-				local left = 600 - math.min(i, count) * width
-				tab:SetAnchorOffsets(left, 50, left + width - 5, 91)
+				local left = (self.bPrecision and 458 or 600) - math.min(i, count) * width
+				local y = self.bPrecision and 612 or 50
+				local bottom = self.bPrecision and 649 or 91
+				tab:SetAnchorOffsets(left, y, left + width - 5, bottom)
 				if i <= 2 then
-					self.wndMain:FindChild("DeskActive" .. (2-i)):SetAnchorOffsets(left, 91, left + width - 5, 94)
+					self.wndMain:FindChild("DeskActive" .. (2-i)):SetAnchorOffsets(left, bottom, left + width - 5, bottom+3)
 				end
 			end
 		end
@@ -3355,7 +3456,12 @@ function NexusBugReport:ShowPlacementStatus(strText, strTone)
 	if not self.wndPlaceStatusText then return end
 	self.wndPlaceStatusText:SetText(strText or "")
 	self.wndPlaceStatusText:SetTooltip(strText or "")
-	if self.tPlaceDrag and self.wndPlaceDrag then
+	self.bPlaceAlert = strTone == "warn" or strTone == "err" or strTone == "error"
+		or (strTone == "ok" and not (strText or ""):match("^Selected "))
+	if self.bPrecision and (self.strStudioPage == "Move" or self.strStudioPage == "More") then
+		self.wndPlaceStatusText:Show(self.bPlaceAlert == true and self.wndPlaceBottomSection:IsShown())
+	end
+	if self.tPlaceDrag and not self.tPlaceDrag.inline and self.wndPlaceDrag then
 		self.wndPlaceDrag:FindChild("DragFeedback"):SetText(self.wndPlaceCoordsText:GetText() .. "\n" .. (strText or ""))
 	end
 	local strColor = ktPlaceStatusColors[strTone] or ktPlaceStatusColors.info
@@ -3441,25 +3547,249 @@ function NexusBugReport:StudioDistance(t)
 	return string.format("Last check    %.1f m away    /    %+.1f m vertically", dist, dy)
 end
 
+-- A result identifies a destination, never a command to run. Aliases cover
+-- both the visible labels and common names for each control.
+local ktFields = {
+	{"Placement", "Choose", "Choose object / use my target", "select npc prop"},
+	{"Placement", "Choose", "Creature ID / new spawn", "preview add", "CreatureId"},
+	{"Placement", "Choose", "Browse nearby", "10m 25m 50m editable only props all radius"},
+	{"Placement", "Details", "Object details", "source coordinates row spawn id delta"},
+	{"Placement", "Move", "Position X", "across move horizontal offset", "ValueX"},
+	{"Placement", "Move", "Height Y", "position move vertical offset", "ValueY"},
+	{"Placement", "Move", "Position Z", "move depth offset", "ValueZ"},
+	{"Placement", "Move", "Turn / yaw", "rotation facing angle degrees", "ValueTurn"},
+	{"Placement", "Move", "Size / scale", "resize", "ValueSize"},
+	{"Placement", "Move", "Placement note", "edit comment", "PlaceNoteInput"},
+	{"Placement", "Move", "Remove object", "delete npc removal despawn"},
+	{"Placement", "Steps", "Move by / step size", "distance precision 0.1 0.5 2.0"},
+	{"Placement", "Move", "Bring to me / snap to ground", "terrain feet"},
+	{"Placement", "Steps", "Fine drag", "axis slider"},
+	{"Placement", "Move", "Undo / reset", "restore discard"},
+	{"Placement", "Move", "Stage / review edit", "update cancel submit fix"},
+	{"Placement", "Nudge", "Nudge pad", "forward back left right up down move"},
+	{"Placement", "Align", "Align facing", "match yaw face me to me"},
+	{"Placement", "Rotate", "Rotation presets", "turn angle 45 90 180"},
+	{"Placement", "Rotate", "Tilt / pitch / roll", "step level"},
+	{"Placement", "Scale", "Size presets", "scale reset normal"},
+	{"Placement", "Recover", "Find missing preview", "lift distance can't see it forward normal size draft bug report"},
+	{"Tools", "More", "Orbit", "handles gizmo"},
+	{"Tools", "More", "Similar props / original", "swap replace"},
+	{"Tools", "More", "Report duplicate", "remove duplicate move rotate"},
+	{"Tools", "Copies", "Copy / stage and duplicate", "duplicate stage & dup"},
+	{"Tools", "Copies", "Row count and spacing", "copy stage row multiply"},
+	{"Tools", "Emotes", "Emotes", "animations clear emote wildlife combat cast state social work", "EmoteSearch"},
+	{"Tools", "Postures", "Posture", "pose stand sit"},
+	{"Tools", "Patrol", "Patrol route / target", "selected staged loop ping pong"},
+	{"Tools", "Patrol", "Waypoint dwell time", "patrol wait pause seconds add undo clear", "PlacePatrolDwellEdit"},
+	{"Proposals", "Proposals", "Staged edits", "batch queue clear submit"},
+	{"Proposals", "Proposals", "Active previews", "views nearby suggestions"},
+	{"Proposals", "Proposals", "My proposals", "withdraw verify note confirm fixed unfixed newest older"},
+	{"Report", "new", "Category / quest", "combat instance ui other quest picker"},
+	{"Report", "new", "Include my target", "npc position coordinates"},
+	{"Report", "new", "What happened?", "description expected bug report", "Description"},
+	{"Evidence", "new", "Screenshot", "attach screenshot recent shot"},
+	{"Evidence", "new", "Pin position", "spot facing location"},
+	{"Evidence", "new", "Last disconnect", "connection"},
+	{"Evidence", "new", "Nearby NPCs", "target"},
+	{"Evidence", "new", "Similar reports", "send new report instead clear evidence"},
+	{"Tickets", "tickets", "My tickets", "bug inbox refresh status"},
+	{"Tickets", "tickets", "Reply / attach new screenshot", "update comment position target coordinates", "ReplyBox"},
+	{"Tickets", "tickets", "Withdraw / retest", "confirmed fixed still broken take me there"},
+}
+
+local function matchesWords(text, query)
+	text = text:lower()
+	for word in query:lower():gmatch("%S+") do
+		if not text:find(word, 1, true) then return false end
+	end
+	return true
+end
+
+function NexusBugReport:FieldAvailable(entry)
+	local section, page, field = entry[1], entry[2], entry[5]
+	if section == "Evidence" then return self.bTesterFeedback end
+	if page == "new" or page == "tickets" then return true end
+	if not self.bPlacementAllowed then return false end
+	if field == "CreatureId" then return self:CanPreviewNewObject() end
+	if page == "Proposals" then return self:HasStudioProposals() end
+	if page == "Copies" then return self.bPlaceDuplicate end
+	if page == "Scale" or field == "ValueSize" then return self.bPlaceScale end
+	if page == "Emotes" then return self.bPlaceEmotes end
+	if page == "Postures" then return self.bPlacePostures end
+	if page == "Patrol" then return self.bPlacePatrols end
+	return true
+end
+
+function NexusBugReport:RenderFieldResults()
+	local q = self.tFieldSearch
+	if not q then return end
+	local function child(id) return q.root:FindChild(q.tag .. id) end
+	local n = #q.items
+	child("MatchCount"):SetText(n == 0 and "No matches. Try another term." or
+		string.format("Settings and tools    %d–%d of %d", q.first, math.min(q.first+9,n), n))
+	for i=1,10 do
+		local btn, item = child("Match"..i), q.items[q.first+i-1]
+		btn:Show(item ~= nil, true)
+		btn:SetData(item)
+		if item then btn:SetText(item[1] .. "   /   " .. item[3]) end
+	end
+	child("Prev"):Show(n > 10)
+	child("Next"):Show(n > 10)
+	child("Prev"):Enable(q.first > 1)
+	child("Next"):Enable(q.first+10 <= n)
+end
+
+function NexusBugReport:OnOpenSearch(button)
+	if self.tPlaceDrag or self.tShotReport then return end
+	local studio = button:GetName() == "StudioFind"
+	local box = (studio and self.wndPlacement or self.wndMain):FindChild(studio and "StudioSearch" or "DeskSearch")
+	self:OnFieldSearch(box)
+	box:SetFocus()
+end
+
+function NexusBugReport:OnFieldSearch(box)
+	if self.bClearingSearch or self.tPlaceDrag then return end
+	local query = TrimText(box:GetText() or "")
+	local studio = box:GetName() == "StudioSearch"
+	local root, tag = studio and self.wndPlacement or self.wndMain, studio and "Studio" or "Desk"
+	root:FindChild(tag.."SearchHint"):Show(query == "")
+	root:FindChild(tag.."Find"):Show(false)
+	root:FindChild(studio and "PlaceTitle" or "Header"):Show(false)
+	box:Show(true,true)
+	local q = {root=root, tag=tag, first=1, items={}, box=box}
+	self.tFieldSearch = q
+	for _, entry in ipairs(ktFields) do
+		if self:FieldAvailable(entry) and matchesWords(table.concat(entry, " "),query) then
+			q.items[#q.items+1] = entry
+		end
+	end
+	if studio then
+		self:RefreshStudioLayers()
+	else
+		self.wndNewPanel:Show(false,true)
+		self.wndTicketsPanel:Show(false,true)
+	end
+	local panel = root:FindChild(tag.."Results")
+	panel:Show(true,true)
+	panel:ToFront()
+	self:RenderFieldResults()
+end
+
+function NexusBugReport:OnClearSearch()
+	local q = self.tFieldSearch
+	if not q then return end
+	self.tFieldSearch = nil
+	q.root:FindChild(q.tag.."Results"):Show(false,true)
+	self.bClearingSearch = true
+	q.root:FindChild(q.tag.."Find"):Show(true)
+	q.root:FindChild(q.tag == "Desk" and "Header" or "PlaceTitle"):Show(true)
+	q.box:Show(false,true)
+	q.root:FindChild(q.tag.."SearchHint"):Show(false)
+	if q.box:GetText() ~= "" then q.box:SetText("") end
+	if q.box.ClearFocus then q.box:ClearFocus() end
+	self.bClearingSearch = false
+	if q.tag == "Studio" then
+		self:RefreshStudioLayers()
+	else
+		self.wndNewPanel:Show(self.strActiveTab == "new",true)
+		self.wndTicketsPanel:Show(self.strActiveTab == "tickets",true)
+	end
+end
+
+function NexusBugReport:OnFieldPage(button)
+	local q = self.tFieldSearch
+	if not q then return end
+	local first = q.first + (button:GetName() == q.tag.."Prev" and -10 or 10)
+	if first >= 1 and first <= #q.items then q.first = first self:RenderFieldResults() end
+end
+
+function NexusBugReport:OnFieldReturn()
+	local q = self.tFieldSearch
+	if q and q.items[q.first] then self:OnFieldPick(q.root:FindChild(q.tag.."Match1")) end
+end
+
+function NexusBugReport:OnFieldPick(button)
+	local q, entry = self.tFieldSearch, button:GetData()
+	if not q or not entry then return end
+	self:OnClearSearch()
+	if not self:FieldAvailable(entry) or self.tPlaceDrag or self.tShotReport then return end
+	local page, field = entry[2], entry[5]
+	if page == "new" or page == "tickets" then
+		if q.tag == "Studio" then self:StudioReport(page)
+		elseif self.strActiveTab ~= page then self:SwitchTab(page) end
+		if field == "ReplyBox" and not (self.wndTicketDetail:IsShown() and self.wndReplySection:IsShown()) then
+			self:ShowTicketsStatus("Open a ticket to reply or attach a screenshot.",true)
+		elseif field then self.wndMain:FindChild(field):SetFocus() end
+		return
+	end
+	if q.tag == "Desk" then self:OnPlacementModeBtn() end
+	local child = self.fnStudioChild
+	self:OnStudioAction(child("GoPlacement"))
+	if page == "Patrol" and not self:IsEditingStaged() then
+		self:OnPlacePatrolOpen()
+	elseif page == "Proposals" or page == "Choose" then
+		self:OnStudioAction(child(page == "Choose" and "Choose" or "GoProposals"))
+	elseif not self.tPlaceTarget then
+		self:ShowPlacementStatus("Select an object first to use " .. entry[3] .. ".", "info")
+		return
+	elseif page == "Emotes" or page == "Postures" then
+		self:OnPlacePostureMenu(child("QuickEmotes"))
+		if not self.wndPlacePostures:IsShown() then
+			self:ShowPlacementStatus("Select a stationary NPC to preview animations.", "warn")
+			return
+		end
+		self:OnPlacePostureTab(child(page == "Emotes" and "PlaceEmotesTabBtn" or "PlacePosturesTabBtn"))
+	elseif page == "Copies" then
+		self:OnStudioAction(child("ToolCopy"))
+	elseif page == "Align" or page == "Steps" then
+		self.tPlaceTarget.precisionFold = page
+		self:RefreshPlacementControls()
+	elseif page ~= "Move" then
+		self:OnStudioAction(child(({Recover="Help",Rotate="ModeRotate",Scale="ModeScale",More="ModeMore"})[page] or page))
+	end
+	if field and child(field):IsShown() then child(field):SetFocus() end
+end
+
 -- Apollo can deliver clicks to buttons behind a sibling panel even when
 -- the panel highlights on hover. Precision drag starts below the object
 -- header. All other panels cover both the header and the editing tools.
+function NexusBugReport:SizePrecision(height)
+	local wnd = self.wndPlacement
+	if not self.bPrecision or not wnd.GetAnchorOffsets then return end
+	local l,t,r,b = wnd:GetAnchorOffsets()
+	if b and b-t ~= height then wnd:SetAnchorOffsets(l,t,r,t+height) end
+end
+
 function NexusBugReport:RefreshStudioLayers()
 	if not self.wndPlaceBottomSection then return end
 	local child = self.fnStudioChild
-	local covered = self.wndPlaceNearby:IsShown() or self.wndPlaceSimilar:IsShown()
+	local searching = self.tFieldSearch ~= nil
+	for _, overlay in ipairs({self.wndPlaceNearby, self.wndPlaceSimilar, self.wndPlaceSuggestions,
+		self.wndPlaceMine, self.wndPlacePostures, self.wndPlacePatrol}) do
+		overlay:Enable(not searching)
+	end
+	child("StudioFind"):Enable(not self.tPlaceDrag)
+	local covered = self.wndPlaceNearby:IsShown() or self.tFieldSearch ~= nil or self.wndPlaceSimilar:IsShown()
 		or self.wndPlaceSuggestions:IsShown() or self.wndPlaceMine:IsShown()
 		or self.wndPlacePostures:IsShown() or self.wndPlacePatrol:IsShown()
 	local tools = not covered and not self.wndPlaceDrag:IsShown()
 	local page = self.strStudioPage
+	local home = self.bPrecision and page == "Move"
+	local menu = self.bPrecision and page == "More"
+	local compact = tools and home and self.tPlaceTarget and not self.tPlaceTarget.precisionFold
+	self:SizePrecision(compact and 556 or 654)
 	self.wndPlaceBottomSection:Show(tools, true)
+	child("PlaceReadoutBg"):Show(not home and not menu)
+	child("ObjectPicker"):Show(home and tools)
+	child("PlaceTitle"):SetText(menu and "Placement tools" or "Placement Studio")
+	self.wndPlaceStatusText:Show(tools and (not home and not menu or self.bPlaceAlert == true))
 	for _, name in ipairs({"ObjectIcon","ObjectKind","ObjectName","ObjectMeta"}) do
-		child(name):Show(not covered, true)
+		child(name):Show(not covered and not menu and (not home or not tools), true)
 	end
-	local header = not covered and not (self.tPlaceDrag and self.tPlaceDrag.orbit)
+	local header = not covered and not menu and (not home or not tools) and not (self.tPlaceDrag and self.tPlaceDrag.orbit)
 	child("Choose"):Show(header and page ~= "Choose", true)
 	child("Details"):Show(header and self.tPlaceTarget ~= nil, true)
-	local tabs = tools and page ~= "Proposals" and page ~= "Choose"
+	local tabs = tools and not menu and page ~= "Proposals" and page ~= "Choose" and not home
 	for _, name in ipairs({"Move","Rotate","Scale","More"}) do
 		child("Mode" .. name):Show(tabs, true)
 		child("Line" .. name):Show(tabs and page == name, true)
@@ -3487,7 +3817,8 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	if page == "Choose" and self:IsEditingStaged() then page = mode end
 	self.strStudioMode, self.strStudioPage = mode, page
 	self:RefreshStudioLayers()
-	local editing = page == "Move" or page == "Rotate" or page == "Scale" or page == "More"
+	local editing = page == "Nudge" or page == "Move" or page == "Rotate" or page == "Scale" or (page == "More" and not self.bPrecision)
+	if self.bPrecision then child("PageNudge"):Show(page == "Nudge") end
 	local review = page == "Review"
 	local queue = page == "Proposals"
 	local busy = self.bPlaceSubmitPending or self.tPlaceDrag ~= nil
@@ -3515,12 +3846,15 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	local kind = not t and "GET STARTED" or not self:CanEditPlacementTarget() and "READ ONLY"
 		or self:IsEditingStaged() and "STAGED EDIT" or t.add and "NEW PREVIEW" or "PRIVATE PREVIEW"
 	child("ObjectKind"):SetText(queue and "PROPOSALS" or kind)
-	child("ObjectName"):SetText(queue and "Edits and previews" or (not t and "Placement Studio" or name))
+	child("ObjectName"):SetText(queue and "Edits and previews" or name)
 	child("ObjectName"):SetTooltip(queue and "Staged edits, submissions and active previews" or name)
-	local meta = t and ("#" .. tostring(visible.creature or "?")) or "Select a target or search nearby."
-	if t and t.scale then meta = meta .. string.format("     /     %.2fx", t.scale) end
-	if t and t.yaw then meta = meta .. string.format("     /     %.0f°", RadToDeg(t.yaw)) end
+	local meta = t and ("#" .. tostring(visible.creature or "?")) or "Target or browse nearby."
+	if t and t.scale then meta = meta .. string.format("  /  %.2fx", t.scale) end
+	if t and t.yaw then meta = meta .. string.format("  /  %.0f°", RadToDeg(t.yaw)) end
 	child("ObjectMeta"):SetText(queue and (t and name or "No object selected") or meta)
+	child("ObjectPicker"):SetText(self:IsEditingStaged() and ("Staged edit   /   "..name) or (name.."   #"..tostring(visible and visible.creature or "?")))
+	child("ObjectPicker"):SetTooltip(name .. "   " .. meta)
+	child("ObjectPicker"):Enable(canChoose)
 	child("Choose"):Enable(canChoose)
 	child("Details"):Enable(t ~= nil)
 	child("SpawnTools"):Show(self:CanPreviewNewObject())
@@ -3537,7 +3871,7 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	local hasPicker = self.bPlaceEmotes or self.bPlacePostures
 	local quick = child("QuickEmotes")
 	quick:Show(showTools and hasPicker == true)
-	quick:SetText(self.bPlaceEmotes and "Emotes" or "Posture")
+	quick:SetText(self.bPlaceEmotes and "     Emotes" or "     Posture")
 	quick:Enable(not busy and (self:CanSetPlaceEmote() or self:CanSetPlacePosture()))
 	if t and (t.moving == "patrol" or t.moving == "wander") then
 		quick:SetTooltip("Only stationary NPCs and mobs can preview animations.")
@@ -3546,32 +3880,41 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	else
 		quick:SetTooltip("Preview a posture.")
 	end
-	child("Help"):SetAnchorOffsets(hasPicker and 123 or 16, 508, 236, 543)
+	if not self.bPrecision then child("Help"):SetAnchorOffsets(hasPicker and 123 or 16, 508, 236, 543) end
 	child("Help"):Show(showTools)
 	child("Undo"):Show(showTools)
 	child("Undo"):Enable(canMove and t.studioUndo ~= nil)
 	child("Reset"):Show(showTools)
 	child("Reset"):Enable(self:CanEditPlacementTarget() and not busy)
-	child("PlaceNoteLabel"):Show(review or page == "More")
-	self.wndPlaceNote:Show(review or page == "More")
-	child("Back"):Show(not editing and (t ~= nil or queue))
+	child("PlaceNoteLabel"):Show(review or (self.bPrecision and editing))
+	self.wndPlaceNote:Show(review or (self.bPrecision and editing))
+	child("Back"):Show(not editing and page ~= "More" and (t ~= nil or queue))
 	child("ToQueue"):Show(editing and proposals)
 	child("QuickStage"):Show(editing and self.bPlaceProposals == true and not self.bPlaceFlagDup)
-	child("QuickStage"):SetText(self:IsEditingStaged() and "Update" or "Stage")
+	child("QuickStage"):SetText(self:IsEditingStaged() and "     Update" or "     Stage")
 	child("QuickStage"):Enable(bCanSubmit == true)
 	child("Review"):Show(editing)
-	child("Review"):Enable(bCanSubmit == true)
+	child("Review"):Enable(bCanSubmit == true and not busy)
+	if self.bPrecision then
+		child("Review"):SetText(self:IsEditingStaged() and "     Review" or "     Submit...")
+		child("QuickStage"):Enable(bCanSubmit == true and not busy)
+		local y = page == "Move" and t and not t.precisionFold and 373 or 471
+		self.wndPlaceNote:SetAnchorOffsets(59,y,review and 448 or (hasPicker and 289 or 395),y+35)
+		self:RefreshPrecision()
+	end
 	child("GoldRail"):Show(editing or review)
 	self.wndPlaceSubmitBtn:Show(review)
 	self.wndPlaceStageBtn:Show(review and self.bPlaceProposals == true)
 	if page == "Choose" then
 		child("IntroHelp"):SetText(t and "Changing objects replaces this preview. Save your edit first."
 			or "Only you can see your preview.")
-		child("IntroFooter"):SetText(t and "" or "Select an object to unlock the controls. You can check your changes before submitting.")
+		child("IntroFooter"):SetText(t and "" or "Already staged? Select the copy in the world or open Staged edits.")
 	elseif page == "More" then
-		child("MoreTip"):Show(t.add == true)
-		child("MoreTip"):SetText(self.bPlaceDuplicate and self.bPlaceProposals and "Use Stage & Dup to keep this edit and start a copy."
-			or "Use Review edit to check this new placement.")
+		child("MoreTip"):Show(false)
+		child("ToolChoose"):Enable(canChoose)
+		child("ToolCopy"):Enable(self.bPlaceDuplicate and not self:IsEditingStaged() and not busy)
+		child("ToolTilt"):Enable(canMove)
+		child("ToolSteps"):Enable(not busy)
 	elseif page == "Scale" then
 		-- Equal visual space on either side of normal size (0.1x to 10x).
 		local scale = ClampPlaceScale(t.scale)
@@ -3584,13 +3927,23 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	elseif review then
 		local body = string.format("%s   /   #%s\nX %.2f     Y %.2f     Z %.2f\nMoved %.2f m     /     Turned %+.1f°",
 			name, tostring(visible.creature or "?"), t.x, t.y, t.z, t.dist or 0, t.dyaw_deg or 0)
-		if t.scale then body = body .. string.format("     /     %.2fx", t.scale) end
+		if t.scale then body = body .. string.format("  /  %.2fx", t.scale) end
 		if t.supports_3d then body = body .. string.format("\nPitch %+.1f°    /    Roll %+.1f°", t.pitch_deg or 0, t.roll_deg or 0) end
 		if HasPlaceEmoteChange(t) then body = body .. "\nEmote   " .. FormatPlaceEmote(t.emote or 0)
 		elseif HasPlacePostureChange(t) then body = body .. "\nPosture   " .. (ktPlacePostureLabels[t.posture] or tostring(t.posture)) end
+		local removal = self.tRemovalTarget == t
+		child("ReviewTitle"):SetText(removal and "Review removal" or "Review edit")
+		if removal then
+			self.wndPlaceActionHint:SetText("Remove spawn")
+			self.wndPlaceSubmitBtn:SetText("Submit removal")
+			self.wndPlaceStageBtn:SetText("Stage removal")
+			body = string.format("%s   /   #%s\nSpawn   %s\nX %.2f     Y %.2f     Z %.2f", name, tostring(t.creature or "?"),
+				tostring(t.row), t.ox or t.x, t.oy or t.y, t.oz or t.z)
+		end
 		child("ReviewBody"):SetText(body)
 		child("ReviewBody"):SetTooltip(body)
 		child("ReviewTip"):SetText(self:IsEditingStaged() and "Update the staged version or cancel to leave it unchanged."
+			or removal and "Request removal of this spawn. Add a reason below. The live object stays until approval."
 			or self.bPlaceFlagDup and "You are reporting this object as a duplicate."
 			or self.bPlaceProposals and "Stage to include this edit in a batch, or submit it now for review."
 			or "Submit this edit for review.")
@@ -3603,7 +3956,16 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 	end
 end
 
+-- Both forms share a top edge. Restore full height when following a dragged
+-- panel when switching between the reporting and placement controls.
+function NexusBugReport:SyncStudioPosition(source, dest)
+	if not self.bPrecision or not source or not dest or not source.GetAnchorOffsets then return end
+	local l,t,r,b = source:GetAnchorOffsets()
+	if l and t and r and b then dest:SetAnchorOffsets(l,t,r,t+654) end
+end
+
 function NexusBugReport:StudioReport(tab)
+	self:SyncStudioPosition(self.wndPlacement, self.wndMain)
 	-- Closing the placement form would cancel a staged edit.
 	if not self:IsEditingStaged() then self:ClosePlacementWindow() end
 	self:OpenWindow(tab)
@@ -3630,10 +3992,69 @@ function NexusBugReport:DraftPreviewReport()
 	self:ShowStatus("Preview details added. Check the target and add what you tried.", true)
 end
 
+-- A removal is a review-only proposal for one existing spawn. The original
+-- remove_dup action is the realm's removal wire format, including non-duplicates.
+function NexusBugReport:CanRequestRemoval()
+	local t = self.tPlaceTarget
+	return self:CanEditPlacementTarget() and not self:IsEditingStaged() and not t.script_spawn
+		and not t.swap and not t.add and not HasPlacePostureChange(t)
+		and not HasPlaceScaleChange(t) and not HasPlaceTiltChange(t)
+end
+
+function NexusBugReport:OnRemoveObject()
+	if self.tPlaceDrag or self.bPlaceSubmitPending or not self:CanRequestRemoval() then return end
+	self.tRemovalTarget = self.tPlaceTarget
+	self.tDuplicateTarget = nil
+	self.bPlaceFlagDup = true
+	self.strStudioPage = "Review"
+	self:RefreshPlacementControls()
+end
+
+function NexusBugReport:CancelRemovalReview()
+	if not self.tRemovalTarget and not self.tDuplicateTarget then return end
+	self.tRemovalTarget, self.tDuplicateTarget = nil, nil
+	self.bPlaceFlagDup = false
+	if self.strStudioPage == "Review" then self.strStudioPage = self.strStudioMode or "Move" end
+end
+
 function NexusBugReport:OnStudioAction(button)
 	if not self.bPlacementAllowed or not self.wndPlacement or self.tPlaceDrag then return end
+	self:OnClearSearch()
+	self:CancelRemovalReview()
 	local action = button:GetName()
 	local t = self.tPlaceTarget
+	if self.bPrecision then
+		if action == "BrowseQueue" or (action == "ToQueue" and self.bPlaceProposals) then
+			if not self.bPlaceSubmitPending then self:OnPlaceQueue() end
+			return
+		elseif action == "ToolCopy" or action == "ToolSteps" then
+			if not t or self.bPlaceSubmitPending then return end
+			t.precisionFold = action == "ToolCopy" and "Copy" or "Steps"
+			action = "ModeMove"
+		elseif action == "ObjectPicker" or action == "ToolChoose" then action = "Choose"
+		elseif action == "ToolRecover" then action = "Help"
+		elseif action == "ToolDetails" then action = "Details"
+		elseif action == "ToolTilt" then action = "ModeRotate"
+		elseif action == "ToolHome" then action = "GoPlacement"
+		elseif action == "PrecisionTools" then action = "ModeMore"
+		elseif action == "Tilt" then action = "ModeRotate"
+		elseif action == "SizePresets" then action = "ModeScale"
+		elseif action == "NudgeBack" then action = "ModeMove"
+		elseif t and (action == "PrecisionCopy" or action == "Align") then
+			local fold = action == "PrecisionCopy" and "Copy" or "Align"
+			if t.precisionFold == fold then t.precisionFold = nil else t.precisionFold = fold end
+			self:RefreshPlacementControls()
+			return
+		elseif action:match("^PrecStep") then
+			local steps = {PrecStep0=0.1,PrecStep1=0.5,PrecStep2=2}
+			self.nPlaceStep = steps[action] or self.nPlaceStep
+			self:RefreshPlacementControls()
+			return
+		elseif action:match("^PrecAlign") then
+			local ids = {PrecAlignMatch="AlignMatchYawBtn",PrecAlignFace="AlignFaceMeBtn",PrecAlignHere="AlignToMeFaceBtn"}
+			return self:OnPlaceAlign(self.fnStudioChild(ids[action]))
+		end
+	end
 	local page = self.strStudioMode or "Move"
 	if action == "GoReport" or action == "GoTickets" then
 		self:ClosePlaceNearby()
@@ -3664,6 +4085,10 @@ function NexusBugReport:OnStudioAction(button)
 		page = action:sub(5)
 		if page == "Scale" and not self.bPlaceScale then return end
 		self.strStudioMode = page
+	elseif action == "GoPlacement" then
+		page, self.strStudioMode = "Move", "Move"
+		if t then t.precisionFold = nil end
+	elseif action == "Nudge" then page = "Nudge"
 	elseif action == "Help" or action == "CheckDistance" then page = "Recover"
 	elseif action == "Align" or action == "Face" then page = "Align"
 	elseif action == "Details" or action == "Reset" or action == "Review" then page = action
@@ -3693,6 +4118,7 @@ function NexusBugReport:OnStudioAction(button)
 	self:ClosePlacePatrol()
 	self.strStudioPage = page
 	if action == "DeskProposals" then
+		self:SyncStudioPosition(self.wndMain, self.wndPlacement)
 		self:CloseWindow()
 		self:OpenPlacementWindow()
 	else
@@ -3811,11 +4237,13 @@ function NexusBugReport:RefreshPlacementControls()
 	local bAdd = bCanEdit and t.add == true
 	local bCanMove = self:CanMovePlacementTarget()
 	local bScaleChanged = HasPlaceScaleChange(t)
-	local bTiltChanged = HasPlaceTiltChange(t)
 	local bEmoteChanged = HasPlaceEmoteChange(t)
 	local bPostureChanged = HasPlacePostureChange(t)
-	local bAnyExtraChange = bPostureChanged or bScaleChanged or bTiltChanged
-	local bCanFlag = bCanEdit and not bEditingStaged and not t.script_spawn and not bSwap and not bAdd and not bAnyExtraChange
+	local bCanFlag = self:CanRequestRemoval()
+	local removal = self.tRemovalTarget or self.tDuplicateTarget
+	if removal and (removal ~= t or not bCanFlag or self.strStudioPage ~= "Review") then
+		self:CancelRemovalReview()
+	end
 	local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, t)
 	for _, wndBtn in ipairs(self.tPlaceEditBtns or {}) do
 		if wndBtn and wndBtn.Enable then wndBtn:Enable(bCanMove) end
@@ -3868,6 +4296,7 @@ function NexusBugReport:RefreshPlacementControls()
 	self.wndPlaceResetBtn:Enable(bCanEdit)
 	self.wndPlaceResetBtn:SetTooltip(bEditingStaged and "Restore the last staged pose." or "Reset the preview.")
 	self.wndPlaceSimilarBtn:Enable(self:CanComparePlacementTarget())
+	self.wndPlaceSimilarBtn:Show(not bSwap)
 	self.wndPlaceOriginalBtn:Show(bSwap)
 	self.wndPlaceOriginalBtn:Enable(bSwap)
 	self.wndPlaceSimilarOriginal:Enable(bSwap)
@@ -3875,13 +4304,13 @@ function NexusBugReport:RefreshPlacementControls()
 	self.wndPlacePostureBtn:Show(self.bPlacePostures == true or self.bPlaceEmotes == true)
 	self.wndPlacePostureBtn:Enable(self:CanSetPlacePosture() or self:CanSetPlaceEmote())
 	if bEmoteChanged then
-		self.wndPlacePostureBtn:SetText("Emote edited")
+		self.fnStudioChild("PlacePostureBtnTitle"):SetText("Emote edited")
 	elseif bPostureChanged then
-		self.wndPlacePostureBtn:SetText("Posture edited")
+		self.fnStudioChild("PlacePostureBtnTitle"):SetText("Posture edited")
 	elseif self.bPlaceEmotes then
-		self.wndPlacePostureBtn:SetText("Posture / Emote")
+		self.fnStudioChild("PlacePostureBtnTitle"):SetText("Posture / Emote")
 	else
-		self.wndPlacePostureBtn:SetText("Posture")
+		self.fnStudioChild("PlacePostureBtnTitle"):SetText("Posture")
 	end
 	if t and type(t.emote) == "number" and t.emote > 0 then
 		self.wndPlacePostureBtn:SetTooltip("Current preview: Emote — " .. FormatPlaceEmote(t.emote))
@@ -3901,12 +4330,12 @@ function NexusBugReport:RefreshPlacementControls()
 		self.wndPlaceNote:Enable(bCanEdit)
 	end
 	if self.wndActionMoveRotate and self.wndActionMoveRotate.SetCheck then
-		self.wndActionMoveRotate:Show(not bSwap and not bAdd)
-		self.wndActionMoveRotate:Enable(bCanMove)
+		self.wndActionMoveRotate:Show(self.bPlaceFlagDup == true and not self.tRemovalTarget and not self.tDuplicateTarget)
+		self.wndActionMoveRotate:Enable(bCanMove or self.bPlaceFlagDup)
 		self.wndActionMoveRotate:SetCheck(bCanMove and not self.bPlaceFlagDup)
 	end
 	if self.wndActionRemoveDup and self.wndActionRemoveDup.SetCheck then
-		self.wndActionRemoveDup:Show(not bSwap and not bAdd)
+		self.wndActionRemoveDup:Show(not bSwap and not bAdd and not self.bPlaceFlagDup)
 		self.wndActionRemoveDup:Enable(bCanFlag)
 		self.wndActionRemoveDup:SetCheck(bCanFlag and self.bPlaceFlagDup == true)
 	end
@@ -3964,8 +4393,9 @@ function NexusBugReport:OnPlacementModeBtn()
 		self:UpdatePlacementGateUI()
 		return
 	end
+	self:SyncStudioPosition(self.wndMain, self.wndPlacement)
 	self:CloseWindow()
-	self.strStudioPage = self.strStudioMode or "Move"
+	self.strStudioPage, self.strStudioMode = "Move", "Move"
 	self:OpenPlacementWindow()
 end
 
@@ -3974,6 +4404,9 @@ function NexusBugReport:OnPlaceClose()
 end
 
 function NexusBugReport:OnPlacementClosed()
+	self:OnClearSearch()
+	self:CancelRemovalReview()
+	if self.tPlaceDrag and self.tPlaceDrag.inline then self:StopPlaceDrag() end
 	if self:IsEditingStaged() then
 		self:StopPlaceDrag()
 		self:CancelStagedPlacement()
@@ -4044,6 +4477,163 @@ local function SamePlaceDragPose(a, b)
 		if not n or math.abs(a[axis] - n) > 0.004 then return false end
 	end
 	return true
+end
+
+-- The five main controls use the Orbit sender, including its one outstanding
+-- command limit. Scale and movement can be changed during the same round trip.
+do
+local axes = {"X","Y","Z","Turn","Size"}
+local function pose(t)
+	return {x=t.x, y=t.y, z=t.z, yaw=t.yaw, scale=t.scale}
+end
+
+-- Teleports and ground snapping can go well beyond a slider's travel. Rebase
+-- the rails on the new point without touching the saved pose used by Reset.
+local function axisBase(t, axis)
+	return t.precisionBase and t.precisionBase[axis] or t["o"..axis] or t[axis]
+end
+
+local function axisValue(t, p, key)
+	if key == "Size" then return p.scale or 1 end
+	if key == "Turn" then
+		local degrees = math.deg(p.yaw - (t.oyaw or 0))
+		return (degrees + 180) % 360 - 180
+	end
+	local axis = key:lower()
+	return p[axis] - axisBase(t,axis)
+end
+
+function NexusBugReport:RefreshPrecision(sliding)
+	local child, t = self.fnStudioChild, self.tPlaceTarget
+	local drag = self.tPlaceDrag
+	local busy = self.bPlaceSubmitPending or drag ~= nil
+	local home = self.strStudioPage == "Move" and t ~= nil
+	local canMove = self:CanMovePlacementTarget() and not self.bPlaceFlagDup
+	if not sliding then
+		local more = self.strStudioPage == "More"
+		local fold = home and t.precisionFold
+		local copies = self.bPlaceDuplicate and not self:IsEditingStaged()
+		if not copies and fold == "Copy" then fold = nil end
+		child("PrecisionTools"):Show(home)
+		child("PrecisionTools"):Enable(not busy)
+		child("PrecisionQuick"):Show(fold == "Steps")
+		child("PrecisionAlign"):Show(fold == "Align")
+		child("PrecisionCopies"):Show(fold == "Copy")
+		self.wndPlaceDupRow:SetAnchorOffsets(16,373,448,462)
+		child("PrecisionCopy"):SetText(fold == "Copy" and "     Close" or "     Copy")
+		child("PrecisionCopy"):Enable(copies and not busy and self:CanEditPlacementTarget())
+		child("Align"):SetText(fold == "Align" and "     Close" or "     Align")
+		for _, name in ipairs({"PrecAlignHere","PrecAlignMatch","PrecAlignFace","AlignToMeBtn","AlignGroundBtn","Align"}) do
+			child(name):Enable(canMove and not busy)
+		end
+		for i, step in ipairs({0.1,0.5,2}) do
+			child("PrecMark"..(i-1)):Show((self.nPlaceStep or 0.5) == step)
+		end
+		child("Tilt"):Enable(canMove and not busy)
+		child("Nudge"):Enable(canMove and not busy)
+		child("SizePresets"):Enable(self:CanScalePlacementTarget() and not busy)
+		child("BrowseQueue"):Show(self.bPlaceProposals == true)
+		child("BrowseQueue"):SetText(string.format("Staged edits (%d)",self.nPlaceStageCount or 0))
+		child("BrowseQueue"):Enable(not busy)
+		child("ToQueue"):Enable(not busy)
+		if self.wndPlaceOrbitOpen then self.wndPlaceOrbitOpen:Show(more) end
+		local remove = child("RemoveObject")
+		remove:Show(home)
+		remove:Enable(not busy and self:CanRequestRemoval())
+		remove:SetTooltip(self:CanRequestRemoval() and "Request removal of this spawn for review."
+			or "Select an existing editable spawn without changes to its appearance.")
+	end
+	if not home or not (t.x and t.y and t.z and t.yaw) then return end
+	local p = drag and drag.inline and drag.target == t and drag.wanted or t
+	if not drag then
+		for _,axis in ipairs(ktPlaceDragAxes) do
+			if math.abs(t[axis] - axisBase(t,axis)) > 10.001 then
+				t.precisionBase = pose(t)
+				break
+			end
+		end
+	end
+	-- SetValue may synchronously raise a Changed event.
+	self.bSyncPrecision = true
+	for _,key in ipairs(axes) do
+		local value = axisValue(t, p, key)
+		local size = key == "Size"
+		local limit = size and 100 or key == "Turn" and 180 or 10
+		local rail = size and math.log(math.max(0.1,value)) * 100 / math.log(10) or value
+		local enabled = not self.bPlaceSubmitPending and (not drag or drag.inline)
+			and ((size and self:CanScalePlacementTarget()) or (not size and canMove))
+		if not sliding then
+			for _,prefix in ipairs({"Rail","Minus","Plus","Value"}) do child(prefix..key):Enable(enabled == true) end
+		end
+		local slider, field = child("Rail"..key), child("Value"..key)
+		local thumb = math.max(-limit,math.min(limit,rail))
+		if slider:GetValue() ~= thumb then slider:SetValue(thumb) end
+		local display = size and string.format("%.2f",value) or string.format("%+.1f",value)
+		if not size and key ~= "Turn" and math.abs(value*10 - math.floor(value*10+0.5)) > 0.001 then
+			display = FormatPlaceNum(value)
+		end
+		if field:GetText() ~= display and not (field.HasFocus and field:HasFocus()) then field:SetText(display) end
+	end
+	self.bSyncPrecision = false
+end
+
+function NexusBugReport:SetPrecisionValue(key, value)
+	local t, drag = self.tPlaceTarget, self.tPlaceDrag
+	if not t or not (t.x and t.y and t.z and t.yaw) or self.strStudioPage ~= "Move" or self.bPlaceSubmitPending or self.bPlaceFlagDup
+		or (drag and (not drag.inline or drag.target ~= t)) then return end
+	local size = key == "Size"
+	if size and not self:CanScalePlacementTarget() or not size and not self:CanMovePlacementTarget() then return end
+	local limit = size and 10 or key == "Turn" and 180 or 10
+	if not value or value ~= value or value > limit or value < (size and 0.1 or -limit) then
+		self:RefreshPrecision()
+		self:ShowPlacementStatus(size and "Enter a size from 0.1 to 10." or key=="Turn" and "Enter -180 to 180 degrees."
+			or "Enter an offset from -10 to 10 metres. Use Orbit or the nudge pad for longer moves.", "warn")
+		return
+	end
+	local sliding = drag ~= nil
+	if not drag then
+		local start = pose(t)
+		drag = {inline=true,target=t,origin=start,applied=start,wanted=pose(t),zone=GameLib.GetCurrentZoneId()}
+		self.tPlaceDrag = drag
+	end
+	if size then
+		drag.wanted.scale = ClampPlaceScale(value)
+	elseif key == "Turn" then
+		drag.wanted.yaw = ((t.oyaw or 0) + math.rad(value)) % (2*math.pi)
+	else
+		local axis = key:lower()
+		drag.wanted[axis] = axisBase(t,axis) + value
+	end
+	if sliding then self:RefreshPrecision(true) else self:RefreshPlacementControls() end
+	self:WakePlaceDrag()
+end
+
+function NexusBugReport:OnPrecisionSlide(handler, control, value)
+	if self.bSyncPrecision or handler ~= control then return end
+	local key = control:GetName():sub(5)
+	local n = tonumber(value) or control:GetValue()
+	if not n then return end
+	self:SetPrecisionValue(key, key=="Size" and 10^(n/100) or n)
+end
+
+function NexusBugReport:OnPrecisionStep(button)
+	local key = button:GetName():match("^Plus(.+)$")
+	local direction = key and 1 or -1
+	key = key or button:GetName():sub(6)
+	local t,drag = self.tPlaceTarget,self.tPlaceDrag
+	if not t then return end
+	local v = axisValue(t, drag and drag.wanted or t, key)
+	local step = key=="Turn" and 5 or key=="Size" and 0.1 or self.nPlaceStep or 0.5
+	local nextValue = v + step * direction
+	if key=="Turn" then nextValue = (nextValue + 180) % 360 - 180 end
+	self:SetPrecisionValue(key, nextValue)
+end
+
+function NexusBugReport:OnPrecisionReturn(field)
+	local raw = TrimText(field:GetText() or "")
+	if field.ClearFocus then field:ClearFocus() end
+	self:SetPrecisionValue(field:GetName():sub(6), raw:match("^[+-]?%d*%.?%d+$") and tonumber(raw))
+end
 end
 
 function NexusBugReport:InitPlaceDragControls()
@@ -4154,28 +4744,32 @@ function NexusBugReport:WakePlaceDrag()
 	self:OnPlaceDragTick()
 end
 
+local function CanContinueDrag(self, drag)
+	return drag.target == self.tPlaceTarget and (self:CanMovePlacementTarget()
+		or (drag.inline and self:CanScalePlacementTarget() and SamePlaceDragPose(drag.wanted, drag.applied)))
+end
+
 function NexusBugReport:OnPlaceDragTick()
 	local drag = self.tPlaceDrag
 	if not drag then return end
-	if drag.target ~= self.tPlaceTarget or drag.zone ~= GameLib.GetCurrentZoneId()
-		or not self:CanMovePlacementTarget() then
+	if drag.zone ~= GameLib.GetCurrentZoneId() or not CanContinueDrag(self, drag) then
 		self:StopPlaceDrag()
 		return
 	end
 	local now = GameLib.GetGameTime()
 	if drag.pending then
 		if now - drag.pending.sentAt >= kPlaceDragTimeout then
-			self.tPlaceTarget = nil
+			if self:IsEditingStaged() then self:CancelStagedPlacement() else self.tPlaceTarget = nil end
 			self:StopPlaceDrag()
 			self:RefreshPlacementReadout()
 			self:RefreshPlacementControls()
-			self:ShowPlacementStatus("Drag preview timed out. Select the object again to continue.", "err")
+			self:ShowPlacementStatus("Preview timed out. Select the object again to continue.", "err")
 		end
 		return
 	end
 	local move = not SamePlaceDragPose(drag.wanted, drag.applied)
 	if not move and drag.wanted.scale == drag.applied.scale then
-		if drag.finishing then self:StopPlaceDrag() else self:StopPlaceDragTimer() end
+		if drag.finishing or drag.inline then self:StopPlaceDrag() else self:StopPlaceDragTimer() end
 		return
 	end
 	local last = self.fPlaceDragLastSent
@@ -4204,7 +4798,7 @@ end
 function NexusBugReport:ObservePlaceDragReply(kind, data)
 	local drag = self.tPlaceDrag
 	if not drag then return end
-	if drag.target ~= self.tPlaceTarget or not self:CanMovePlacementTarget() or kind == "reset" then
+	if not CanContinueDrag(self, drag) or kind == "reset" then
 		self:StopPlaceDrag()
 	elseif drag.pending and (kind == "err" or (kind == drag.pending.kind and data.ok == false)) then
 		self:StopPlaceDrag()
@@ -4512,8 +5106,9 @@ function NexusBugReport:RenderPlaceNearby()
 	for _, tItem in ipairs(tItems or {}) do
 		local nRow = tonumber(tItem.row) or 0
 		local bUntargetable = tItem.t == false
+		local stage = tonumber(tItem.stage)
 		local bScript = self.bPlaceScriptSpawns and tItem.script_spawn == true and nRow == 0
-		if strFilter == "all" or (strFilter == "props" and bUntargetable) or (strFilter == "editable" and (nRow > 0 or bScript)) then
+		if strFilter == "all" or (strFilter == "props" and bUntargetable) or (strFilter == "editable" and (stage or nRow > 0 or bScript)) then
 			local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceNearbyRow", wndList, self)
 			local nTop = #self.tPlaceNearbyRows * 42
 			wnd:SetAnchorOffsets(0, nTop, -18, nTop + 42)
@@ -4521,10 +5116,13 @@ function NexusBugReport:RenderPlaceNearby()
 			local strName = tItem.name ~= "" and tItem.name or nil
 			wnd:FindChild("NearbyName"):SetText(strName or string.format("Creature #%.0f", tonumber(tItem.cid) or 0))
 			local wndBadges = wnd:FindChild("NearbyBadges")
-			local strSource = nRow > 0 and string.format("s%07.0f", nRow)
+			local strSource = stage and string.format("Staged #%d  •  Edit preview",stage) or nRow > 0 and string.format("s%07.0f", nRow)
 				or bScript and "[Script spawn]" or self.bPlaceScriptSpawns and "[Read-only]" or "[Script]"
 			wndBadges:SetText((bUntargetable and "[Untargetable]  " or "") .. strSource)
-			if bScript then wnd:SetTooltip(PlaceScriptSource(tItem) or "Script spawn. Suggestions are applied manually.")
+			if stage then
+				wndBadges:SetTextColor(ApolloColor.new("ff88edc6"))
+				wnd:SetTooltip("Edit this staged preview. Update saves it in the same queue slot.")
+			elseif bScript then wnd:SetTooltip(PlaceScriptSource(tItem) or "Script spawn. Suggestions are applied manually.")
 			elseif nRow == 0 then wndBadges:SetTextColor(ApolloColor.new("ff93a5b3")) end
 			wnd:FindChild("NearbyDistance"):SetText(string.format("%.1fm", tonumber(tItem.d) or 0))
 			self.tPlaceNearbyRows[#self.tPlaceNearbyRows + 1] = wnd
@@ -4625,7 +5223,8 @@ function NexusBugReport:RefreshPlaceSuggestionButtons()
 	local bProposals = self.bPlacementAllowed and self.bPlaceProposals == true
 	self.wndPlaceQueueBtn:Show(bProposals or self.bPlaceScriptSpawns == true)
 	self.wndPlaceQueueBtn:SetText(bProposals and string.format("Staged (%d)", self.nPlaceStageCount or 0) or "Queue")
-	self.wndPlacement:FindChild("ToQueue"):SetText(bProposals and string.format("Staged (%d)", self.nPlaceStageCount or 0) or "Proposals")
+	if self.bPrecision then self.fnStudioChild("BrowseQueue"):SetText(string.format("Staged edits (%d)",self.nPlaceStageCount or 0)) end
+	self.wndPlacement:FindChild("ToQueue"):SetText(bProposals and string.format("     Queue  %d", self.nPlaceStageCount or 0) or "Proposals")
 	self.wndPlaceMineBtn:Show(bProposals)
 	self.wndPlaceSuggestionsBtn:SetText(tPending and ("Suggestions (" .. #tPending .. ")") or "Suggestions")
 	self.wndPlaceViewingBtn:SetText("Viewing (" .. #(self.tPlaceViews or {}) .. ")")
@@ -4917,9 +5516,9 @@ function NexusBugReport:RenderPlaceSuggestions()
 			if bQueue then wnd:SetData(tItem.edit_key) else wnd:SetData(tItem.id) end
 			local bRemove = bQueue and self.bPlaceProposals == true
 			local bReopen = bRemove and IsPositivePlaceId(tItem.edit_key)
-			wnd:Enable(bRemove or (not bQueue and not bViewed and not bViewing))
+			wnd:Enable((bRemove and not self:IsEditingStaged()) or (not bQueue and not bViewed and not bViewing))
 			local strAction = ktPlaceSuggestionActions[tItem.action] or "Suggestion"
-			wnd:FindChild("SuggestionTitle"):SetText(bQueue and strAction or string.format("#%.0f  %s", tItem.id, strAction))
+			wnd:FindChild("SuggestionTitle"):SetText(bReopen and string.format("#%d   %s    /    Edit", nIndex, strAction) or bQueue and strAction or string.format("#%.0f  %s", tItem.id, strAction))
 			wnd:FindChild("SuggestionState"):SetText(bRemove and "" or bQueue and "Queued" or bViewed and "Viewing" or "View")
 			local wndRemove = wnd:FindChild("PlaceStageRemove")
 			wndRemove:Show(bRemove)
@@ -4984,6 +5583,10 @@ function NexusBugReport:RenderPlaceSuggestions()
 				tTooltip[#tTooltip + 1] = Truncate(tItem.note, 160)
 				if tItem.action ~= "posture" then strDetail = strDetail .. "  •  " .. Truncate(tItem.note, 52) end
 			end
+			if bReopen and tItem.x and tItem.y and tItem.z then
+				tTooltip[#tTooltip+1] = strDetail
+				strDetail = string.format("#%d    X %.1f    Y %.1f    Z %.1f", tItem.creature or 0, tItem.x,tItem.y,tItem.z)
+			end
 			wnd:SetTooltip(table.concat(tTooltip, "\n"))
 			wnd:FindChild("SuggestionDetail"):SetText(strDetail)
 			self.tPlaceSuggestionRows[#self.tPlaceSuggestionRows + 1] = wnd
@@ -5024,7 +5627,7 @@ end
 function NexusBugReport:OnPlaceViewSuggestion(wndHandler)
 	if self.bPlaceShowingQueue and self.wndPlaceSuggestions:IsShown() then
 		local key = wndHandler:GetData()
-		if self.bPlaceProposals and not self.bPlaceSubmitPending and IsPositivePlaceId(key)
+		if self.bPlaceProposals and not self:IsEditingStaged() and not self.bPlaceSubmitPending and IsPositivePlaceId(key)
 			and self:SendPlaceCommand(string.format("/s !place batch edit %.0f", key)) then
 			self.bPlaceSubmitPending = true
 			self.timerPlaceSubmit = ApolloTimer.Create(kPlaceSubmitTimeoutSec, false, "OnPlaceSubmitTimeout", self)
@@ -5058,6 +5661,18 @@ end
 
 function NexusBugReport:ClosePlacePostures()
 	self:SetStudioOverlay(self.wndPlacePostures, false)
+end
+
+function NexusBugReport:OnEmoteSearch()
+	if self.wndPlacePostures:IsShown() and self.strPlacePostureTab == "emotes" then
+		self:RenderPlacePosturePicker()
+		if self.wndPlacePosturesList.SetVScrollPos then self.wndPlacePosturesList:SetVScrollPos(0) end
+	end
+end
+
+function NexusBugReport:OnClearEmoteSearch()
+	self.wndPlacePostures:FindChild("EmoteSearch"):SetText("")
+	self:OnEmoteSearch()
 end
 
 function NexusBugReport:RenderPlacePosturePicker()
@@ -5098,8 +5713,12 @@ function NexusBugReport:RenderPlacePosturePicker()
 		self.wndPlaceEmoteClearBtn:Show(bEmoteTab)
 		self.wndPlaceEmoteClearBtn:Enable(self:CanSetPlaceEmote() and (tonumber(t.emote) or 0) > 0)
 	end
+	for _, name in ipairs({"EmoteLabel","EmoteSearch","EmoteReset"}) do
+		self.wndPlacePostures:FindChild(name):Show(bEmoteTab)
+	end
+	local query = self.wndPlacePostures:FindChild("EmoteSearch"):GetText() or ""
 	if self.wndPlacePosturesList and self.wndPlacePosturesList.SetAnchorOffsets then
-		local nListTop = bEmoteTab and 144 or 40
+		local nListTop = bEmoteTab and 181 or 40
 		self.wndPlacePosturesList:SetAnchorOffsets(6, nListTop, -6, -6)
 	end
 
@@ -5108,7 +5727,8 @@ function NexusBugReport:RenderPlacePosturePicker()
 		local strCat = self.strPlaceEmoteCategory or "all"
 		for _, tPreset in ipairs(ktPlaceEmotePresets) do
 			local bWildlife = tPreset.category == "wildlife" or tPreset.wildlife
-			if strCat == "all" or tPreset.category == strCat or (strCat == "wildlife" and bWildlife) then
+			if (strCat == "all" or tPreset.category == strCat or (strCat == "wildlife" and bWildlife))
+				and matchesWords(tPreset.label .. " #" .. tPreset.id .. " " .. tPreset.category,query) then
 				local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceEmoteOption", self.wndPlacePosturesList, self)
 				local nIndex = #self.tPlaceEmoteOptions + 1
 				local nTop = (nIndex - 1) * 24
@@ -5134,6 +5754,7 @@ function NexusBugReport:RenderPlacePosturePicker()
 			self.tPlacePostureOptions[nIndex] = wnd
 		end
 	end
+	self.wndPlacePostures:FindChild("EmoteEmpty"):Show(bEmoteTab and #self.tPlaceEmoteOptions == 0)
 	self.wndPlacePosturesList:ArrangeChildrenVert()
 end
 
@@ -5325,8 +5946,12 @@ function NexusBugReport:OnPlaceAction(wndHandler)
 		if self.tPlaceTarget.add then return end
 		local bAnyExtra = HasPlacePostureChange(self.tPlaceTarget) or HasPlaceScaleChange(self.tPlaceTarget) or HasPlaceTiltChange(self.tPlaceTarget)
 		if strName == "ActionRemoveDupBtn" and (self.tPlaceTarget.script_spawn or bAnyExtra) then return end
-		if strName == "ActionMoveRotateBtn" and not self:CanMovePlacementTarget() then return end
+		if strName == "ActionMoveRotateBtn" and not self.bPlaceFlagDup and not self:CanMovePlacementTarget() then return end
 		self.bPlaceFlagDup = (strName == "ActionRemoveDupBtn")
+		if self.bPlaceFlagDup and self.strStudioPage == "More" then
+			self.strStudioPage = "Review"
+			self.tDuplicateTarget = self.tPlaceTarget
+		end
 		self:RefreshPlacementControls()
 	end)
 end
@@ -5375,6 +6000,7 @@ function NexusBugReport:OnPlaceSubmitTimeout()
 end
 
 function NexusBugReport:OnPlaceSubmit(wndHandler)
+	if self.tPlaceDrag then return end
 	pcall(function()
 		if not self:CanEditPlacementTarget() then return end
 		if self.bPlaceSubmitPending then return end
@@ -5388,6 +6014,9 @@ function NexusBugReport:OnPlaceSubmit(wndHandler)
 		if bStage and not self.bPlaceProposals then return end
 		if bThenDup and not self.bPlaceDuplicate then return end
 		local strAction = ResolvePlaceSubmitAction(self.bPlaceFlagDup, self.tPlaceTarget)
+		local removal = self.tRemovalTarget or self.tDuplicateTarget
+		if removal and (removal ~= self.tPlaceTarget or self.strStudioPage ~= "Review"
+			or not self:CanRequestRemoval() or strAction ~= "remove_dup") then return end
 		if bThenDup and strAction == "remove_dup" then return end
 		if self.tPlaceTarget.moving == "patrol" and (strAction == "move" or strAction == "rotate") then
 			self:ShowPlacementStatus("Report patrol route issues in the Bug tab.", "warn")
@@ -5395,6 +6024,7 @@ function NexusBugReport:OnPlaceSubmit(wndHandler)
 		end
 		if not self:CheckPlaceDebounce() then return end
 		local strNote = SanitizePlaceNote(self.wndPlaceNote and self.wndPlaceNote:GetText() or "")
+		if self.tRemovalTarget and strNote == "" then strNote = "Request removal of this spawn." end
 		local strCmd = "/s !place " .. (bThenDup and "stagedup " or bStage and "stage " or "submit ") .. strAction
 		self.strPlaceDupNote = bThenDup and strNote or nil
 		if strNote ~= "" then strCmd = strCmd .. " " .. strNote end
@@ -5459,7 +6089,7 @@ function NexusBugReport:InitPlaceDupRow()
 end
 
 function NexusBugReport:CanDuplicatePlacementTarget()
-	return self.bPlaceDuplicate == true
+	return self.bPlaceDuplicate == true and not self.tPlaceDrag
 		and self:CanEditPlacementTarget()
 		and not self:IsEditingStaged()
 		and not self.bPlaceSubmitPending
@@ -5467,7 +6097,7 @@ function NexusBugReport:CanDuplicatePlacementTarget()
 end
 
 function NexusBugReport:CanMultiplyPlacementTarget()
-	return self.bPlaceDuplicate == true
+	return self.bPlaceDuplicate == true and not self.tPlaceDrag
 		and self.bPlaceProposals == true
 		and self:CanEditPlacementTarget()
 		and not self:IsEditingStaged()
@@ -5484,22 +6114,22 @@ function NexusBugReport:RefreshPlaceDupControls(bCanSubmit, strAction)
 	if self.wndPlaceDupBtn then
 		self.wndPlaceDupBtn:Enable(bCanDup)
 		self.wndPlaceDupBtn:SetTooltip(bEdited
-			and "This edit is not staged yet: Stage & Dup keeps it and copies it."
+			and "Stage & copy saves your current edit and previews the next copy."
 			or "Preview a copy 2 m to its right, ready to nudge.")
 	end
 	if self.wndPlaceStageDupBtn then
 		self.wndPlaceStageDupBtn:Enable(self.bPlaceDuplicate == true and self.bPlaceProposals == true
-			and not self:IsEditingStaged() and bCanSubmit == true and strAction ~= "remove_dup")
+			and not self:IsEditingStaged() and not self.tPlaceDrag and bCanSubmit == true and strAction ~= "remove_dup")
 	end
 	local bCanMultiply = self:CanMultiplyPlacementTarget()
 	local nFree = math.max(0, kPlaceBatchMax - (self.nPlaceStageCount or 0))
 	if self.wndPlaceMultiplyCountBtn then
 		self.wndPlaceMultiplyCountBtn:Enable(bCanMultiply)
-		self.wndPlaceMultiplyCountBtn:SetText(string.format("x%d", self.nPlaceMultiplyCount or 3))
+		self.wndPlaceMultiplyCountBtn:SetText(string.format("%d copies", self.nPlaceMultiplyCount or 3))
 	end
 	if self.wndPlaceMultiplySpacingBtn then
 		self.wndPlaceMultiplySpacingBtn:Enable(bCanMultiply)
-		self.wndPlaceMultiplySpacingBtn:SetText(string.format("%d m", self.nPlaceMultiplySpacing or 2))
+		self.wndPlaceMultiplySpacingBtn:SetText(string.format("%d m apart", self.nPlaceMultiplySpacing or 2))
 	end
 	if self.wndPlaceMultiplyBtn then
 		self.wndPlaceMultiplyBtn:Enable(bCanMultiply)
@@ -5563,9 +6193,9 @@ function NexusBugReport:HandlePlaceMultiplied(vData)
 	end
 	local nStaged = self.nPlaceStageCount or 0
 	if nMade < nAsked then
-		self:ShowPlacementStatus(string.format("Staged %d of %d copies: the batch is full (%d/%d).", nMade, nAsked, nStaged, kPlaceBatchMax), "warn")
+		self:ShowPlacementStatus(string.format("Staged %d of %d copies. Batch full (%d/%d). Open Staged to edit.", nMade, nAsked, nStaged, kPlaceBatchMax), "warn")
 	else
-		self:ShowPlacementStatus(string.format("Staged %d copies (%d/%d staged).", nMade, nStaged, kPlaceBatchMax), "ok")
+		self:ShowPlacementStatus(string.format("Staged %d copies (%d/%d). Select one or open Staged to adjust it.", nMade, nStaged, kPlaceBatchMax), "ok")
 	end
 end
 
@@ -5576,7 +6206,7 @@ function NexusBugReport:FinishPlaceDupCopy()
 	local strNote = self.strPlaceDupNote
 	self.strPlaceDupNote = nil
 	if strNote and strNote ~= "" and self.wndPlaceNote then self.wndPlaceNote:SetText(strNote) end
-	self:ShowPlacementStatus("Copy ready: nudge it into place, then Stage & Dup again.", "ok")
+	self:ShowPlacementStatus("Position this copy, then use Stage & copy to continue.", "ok")
 	return true
 end
 
@@ -5985,7 +6615,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			self:RefreshPlacementControls()
 			if bEditingStaged then
 				self.wndPlaceNote:SetText(type(vData.note) == "string" and vData.note or "")
-				self:ShowPlacementStatus("Editing staged preview. Update it to save your changes.", "info")
+				self:ShowPlacementStatus("Editing staged preview. Update saves this copy in place.", "info")
 			elseif bAdd and self:FinishPlaceDupCopy() then
 				-- Duplicate / Stage & Dup: the copy is the new selection
 			elseif bAdd then
@@ -6059,7 +6689,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 		t.dyaw_deg = tonumber(vData.dyaw_deg) or 0
 		t.moved = vData.moved == true
 		if before.x ~= t.x or before.y ~= t.y or before.z ~= t.z or before.yaw ~= t.yaw then
-			t.studioUndo = before
+			t.studioUndo = self.tPlaceDrag and self.tPlaceDrag.inline and self.tPlaceDrag.origin or before
 		end
 		self:RefreshPlacementReadout()
 		self:RefreshPlacementControls()
