@@ -11,6 +11,8 @@
 
 require "Apollo"
 require "GameLib"
+require "PathMission"
+require "PlayerPathLib"
 require "Tooltip"
 require "Unit"
 require "Window"
@@ -442,11 +444,103 @@ function NexusUIFixes:HookMiniMapExits()
     if map.tEpisodeList then AddMiniMapExits(map) end
 end
 
+-- #1794. Area and Vista nodes already have an orange range meter on the
+-- tracker. The stock rapid timer paints zero before reading the ratio, and
+-- the separate signal window counts every possible state as lit.
+local function IsExplorerNode(pm)
+    if not pm then return false end
+    local kind = pm:GetType()
+    return kind == PathMission.PathMissionType_Explorer_Area
+        or kind == PathMission.PathMissionType_Explorer_Vista
+end
+
+local function IsHintTarget(pm)
+    local hint = GameLib.GetInteractHintArrowObject()
+    return hint and hint.objTarget == pm
+end
+
+local function PaintNode(check)
+    local pm = check.pmMission
+    local bg = check.wndListItemMeterBG
+    if not bg:IsValid() then return false end
+    local node = not pm:IsComplete() and pm:GetExplorerNodeInfo()
+    -- fRatio is already normalized to the placement threshold and may exceed 1.
+    local fill = math.max(0, math.min(1, node and node.fRatio or 0))
+    local visible = node and (fill > 0 or IsHintTarget(pm)) or false
+    bg:Show(visible)
+    check.wndListItemMeter:SetProgress(fill)
+    check.wndListItemMeter:EnableGlow(fill > 0)
+    check.wndListItemCompleteBtn:Show(node and node.bCanPlace or false)
+    local changed = check.bNexusVisible ~= visible
+    check.bNexusVisible = visible
+    return changed
+end
+
+function NexusUIFixes:HookExplorerTracker()
+    local tracker = Apollo.GetAddon("PathTracker")
+    if not tracker or tracker.bNexusNodeHook then return end
+    local priority, update = tracker.HelperMissionHasPriority, tracker.OnRapidDistanceCheckTimer
+    local open, hint = tracker.OnListItemSubscreenBtn, tracker.OnListItemHintArrow
+    if not (priority and update and open and hint and tracker.BuildMission) then return end
+
+    -- A selected mission needs an active row even outside signal range.
+    -- Use the client's selection so changing targets also clears the override.
+    tracker.HelperMissionHasPriority = function(self, pm)
+        if IsExplorerNode(pm) and IsHintTarget(pm) and not pm:IsComplete() and pm:GetExplorerNodeInfo() then
+            return true
+        end
+        return priority(self, pm)
+    end
+    tracker.OnRapidDistanceCheckTimer = function(self, ...)
+        update(self, ...)
+        local resize = false
+        for _, check in pairs(self.tRapidDistanceChecks) do
+            if IsExplorerNode(check.pmMission) and PaintNode(check) then resize = true end
+        end
+        if resize then self.timerResizeDelay:Start() end
+    end
+
+    local function wrapClick(original)
+        return function(self, button, control, ...)
+            local pm = button and button == control and button:GetData()
+            if not IsExplorerNode(pm) then return original(self, button, control, ...) end
+            if pm:IsComplete() then return end
+            local node = pm:GetExplorerNodeInfo()
+            if button:GetName() == "ListItemCompleteBtn" then
+                if not node or not node.bCanPlace then return end
+                -- Preserve the stock Area notification. Its strict > 1 misses
+                -- the exact edge where the client already permits placement.
+                if node.fRatio > 1 then return hint(self, button, control, ...) end
+                PlayerPathLib.PathAction()
+                return
+            end
+            -- The normal row click clears the new-mission indicator. Inside
+            -- the target it also places a beacon, so only navigate there.
+            if original == hint and (not node or node.fRatio <= 1) then
+                hint(self, button, control, ...)
+            else
+                pm:ShowHintArrow()
+                GameLib.SetInteractHintArrowObject(pm)
+            end
+            if not node then return end
+            self.bMinimizedActive = false
+            self:BuildMission(pm)
+            local check = self.tRapidDistanceChecks[pm:GetId()]
+            if check then PaintNode(check) end
+            self.timerResizeDelay:Start()
+        end
+    end
+    tracker.OnListItemSubscreenBtn = wrapClick(open)
+    tracker.OnListItemHintArrow = wrapClick(hint)
+    tracker.bNexusNodeHook = true
+end
+
 function NexusUIFixes:HookFrames()
     self:HookPlayerRing()
     self:HookNameplates()
     self:HookQuestPins()
     self:HookMiniMapExits()
+    self:HookExplorerTracker()
 end
 
 -- #1131. The stock log builds rows from the episode list on QuestStateChanged.

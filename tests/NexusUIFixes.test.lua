@@ -655,4 +655,126 @@ do
 	refresh(17,1,0)
 end
 
+-- #1794. The stock rapid callback clears the bar even when the client has
+-- a good distance. A click should track the node without opening the dialog.
+do
+	PathMission = {PathMissionType_Explorer_Area=3, PathMissionType_Explorer_Vista=15}
+	local target, popups, actions, hints, ticks, layouts = nil, 0, 0, 0, 0, 0
+	GameLib.GetInteractHintArrowObject = function() return {objTarget=target} end
+	GameLib.SetInteractHintArrowObject = function(pm) target=pm end
+	PlayerPathLib = {PathAction=function() actions=actions+1 end}
+	local function control(name)
+		local c=make_window()
+		function c:GetName() return name end
+		function c:GetData() return self.pm end
+		function c:Show(b) self.visible=b end
+		function c:IsShown() return self.visible end
+		function c:SetProgress(n) self.value=n end
+		function c:EnableGlow(b) self.glow=b end
+		return c
+	end
+	local arrow, row, ready = control("ListItemSubscreenBtn"), control("ListItemBigBtn"), control("ListItemCompleteBtn")
+	local meter, bg = control("ListItemMeter"), control("ListItemMeterBG")
+	local pm={kind=15, node={fRatio=-1,bCanPlace=false}}
+	function pm:GetType() return self.kind end
+	function pm:GetId() return 81 end
+	function pm:IsComplete() return false end
+	function pm:GetExplorerNodeInfo() return self.node end
+	function pm:ShowHintArrow() hints=hints+1 end
+	arrow.pm,row.pm,ready.pm=pm,pm,pm
+	local tracker={tRapidDistanceChecks={}, bMinimizedActive=true,
+		timerResizeDelay={Start=function() layouts=layouts+1 end}}
+	function tracker:HelperMissionHasPriority(m) return m.kind==99 end
+	function tracker:BuildMission(m)
+		if self:HelperMissionHasPriority(m) then
+			self.tRapidDistanceChecks[m:GetId()]={eType=m.kind,pmMission=m,
+				wndListItemMeterBG=bg,wndListItemMeter=meter,wndListItemCompleteBtn=ready}
+		end
+	end
+	function tracker:OnRapidDistanceCheckTimer()
+		ticks=ticks+1
+		bg:Show(false)
+		meter:SetProgress(0)
+		meter:EnableGlow(false)
+		ready:Show(false)
+	end
+	function tracker:OnListItemSubscreenBtn(h,c) if h==c then popups=popups+1 end end
+	function tracker:OnListItemHintArrow(h,c)
+		if h~=c then return end
+		if h.pm.node and h.pm.node.fRatio>1 then
+			self.notified=true
+			PlayerPathLib.PathAction()
+		else
+			h.pm:ShowHintArrow()
+			GameLib.SetInteractHintArrowObject(h.pm)
+		end
+	end
+	tAddons.PathTracker=tracker
+	registered:HookFrames()
+	registered:HookFrames()
+	tracker:OnListItemSubscreenBtn(arrow,row)
+	assert_eq(target,nil)
+	tracker:OnListItemSubscreenBtn(arrow,arrow)
+	assert_eq(popups,0,"vista stays in tracker")
+	assert_eq(target,pm)
+	assert_eq(tracker.bMinimizedActive,false)
+	assert_true(tracker:HelperMissionHasPriority(pm))
+	tracker:OnRapidDistanceCheckTimer()
+	assert_true(bg.visible,"selected far node has an empty meter")
+	assert_eq(meter.value,0)
+	assert_eq(ready.visible,false)
+	local initialLayouts=layouts
+	pm.node.fRatio=0.45
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(meter.value,0.45)
+	assert_true(meter.glow)
+	assert_eq(ticks,2,"one native callback per tick")
+	assert_eq(layouts,initialLayouts,"distance changes do not trigger reflow")
+	pm.node={fRatio=1,bCanPlace=true}
+	tracker:OnRapidDistanceCheckTimer()
+	assert_true(ready.visible)
+	assert_eq(actions,0,"reaching the target does not place it")
+	tracker:OnListItemHintArrow(ready,ready)
+	assert_eq(actions,1,"explicit place at the exact boundary")
+	pm.node={fRatio=1.32,bCanPlace=true}
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(meter.value,1)
+	tracker:OnListItemHintArrow(row,row)
+	assert_eq(actions,1,"selecting a row never places")
+	tracker:OnListItemHintArrow(ready,ready)
+	assert_eq(actions,2)
+	assert_true(tracker.notified,"ready button preserves native side effects")
+	pm.node={fRatio=0.2,bCanPlace=false}
+	tracker:OnListItemHintArrow(ready,ready)
+	assert_eq(actions,2,"stale ready click after leaving range")
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(ready.visible,false)
+	assert_eq(meter.value,0.2)
+	pm.node=nil
+	tracker:OnListItemSubscreenBtn(arrow,arrow)
+	assert_eq(popups,0,"lost node does not open a stale signal window")
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(bg.visible,false)
+	assert_eq(meter.value,0)
+	assert_eq(tracker:HelperMissionHasPriority(pm),false)
+	assert_true(layouts>initialLayouts)
+	pm.kind,pm.node,target=3,{fRatio=0.03,bCanPlace=false},nil
+	tracker:OnListItemHintArrow(row,row)
+	assert_eq(target,pm,"area row selects its own node")
+	assert_eq(hints,4,"one navigation request per selection")
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(meter.value,0.03)
+	target=nil
+	assert_eq(tracker:HelperMissionHasPriority(pm),false,"selection follows hint target")
+	pm.kind=99
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(meter.value,0,"unrelated rapid entries keep their native result")
+	tracker:OnListItemSubscreenBtn(arrow,arrow)
+	assert_eq(popups,1,"other missions still open their own UI")
+	assert_true(tracker:HelperMissionHasPriority(pm))
+	tracker.tRapidDistanceChecks={}
+	tracker:OnRapidDistanceCheckTimer()
+	assert_eq(meter.value,0,"destroyed rows stay gone")
+end
+
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")
