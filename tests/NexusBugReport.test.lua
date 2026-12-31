@@ -2763,6 +2763,7 @@ do
 		assert_true(A.wndPlaceOrbitOpen._enabled)
 		studio:Show(true)
 		A:OnPlaceOrbitOpen()
+		assert_true(not A.tPrecisionOrbit, "one set of handles in full Orbit mode")
 		return A.tPlaceDrag.orbit
 	end
 	local function move(h,dx,dy)
@@ -2778,6 +2779,77 @@ do
 	local function scale(v)
 		reply("scale",{ok=true,row="s0000001",scale=v})
 	end
+	-- Handles appear on selection. Watching a target must leave every normal
+	-- editing control usable and must not reserve an outstanding preview.
+	A:ResetPlacementSessionState()
+	reply("hello",{allowed=true,proposals=true,scale=true})
+	A:OpenPlacementWindow()
+	local function selectOrbit(moving)
+		reply("select",{ok=true,row="s0000001",name="Guard",moving=moving,x=10,y=20,z=30,yaw=0,scale=1})
+	end
+	selectOrbit("patrol")
+	assert_true(not A.tPrecisionOrbit)
+	selectOrbit("none")
+	local live = A.tPrecisionOrbit
+	assert_true(live and live.x.wnd:IsShown(), "automatic Orbit on selection")
+	assert_true(not A.tPlaceDrag and not A.wndPlaceDrag:IsShown())
+	assert_true(studio:FindChild("RailY")._enabled and studio:FindChild("ObjectPicker"):IsShown())
+	sent_commands = {}
+	camera = camera + 30
+	A:OnPlaceOrbitFrame()
+	assert_eq(#sent_commands,0)
+	fake_time = 108
+	move(live.y,0,40)
+	assert_eq(sent_commands[1],"/s !place set 10.000 19.500 30.000 0.0000")
+	assert_eq(studio:FindChild("WorldY"):GetText(),"Y  19.500")
+	assert_eq(studio:FindChild("ValueY"):GetText(),"-0.5")
+	assert_true(studio:FindChild("RailX")._enabled and A.tPlaceDrag.inline)
+	A:OnPlaceStep(studio:FindChild("Step_0_5"))
+	A:OnPrecisionStep(studio:FindChild("PlusX"))
+	assert_eq(#sent_commands,1,"sliders and Orbit share the pending command")
+	fake_time = 108.2
+	state(10,19.5,30,0)
+	assert_eq(sent_commands[2],"/s !place set 10.500 19.500 30.000 0.0000")
+	state(10.5,19.5,30,0)
+	assert_true(A.tPrecisionOrbit == live and not A.tPlaceDrag)
+	assert_true(studio:FindChild("QuickStage")._enabled)
+	A:OnOpenSearch(studio:FindChild("StudioFind"))
+	assert_true(not A.tPrecisionOrbit and live.timer.stopped and live.canvas._destroyed)
+	A:OnClearSearch()
+	live = A.tPrecisionOrbit
+	assert_true(live and live.x.wnd:IsShown())
+	selectOrbit("none")
+	assert_true(live.timer.stopped and live.canvas._destroyed and live ~= A.tPrecisionOrbit)
+	live = A.tPrecisionOrbit
+	A:ClosePlacementWindow()
+	assert_true(not A.tPrecisionOrbit and live.timer.stopped and live.canvas._destroyed)
+	A:OpenPlacementWindow()
+	assert_true(A.tPrecisionOrbit and not A.tPlaceDrag)
+	assert_eq(#sent_commands,2)
+	local oldZone = GameLib.GetCurrentZoneId
+	GameLib.GetCurrentZoneId = function() return 42 end
+	live = A.tPrecisionOrbit
+	move(live.x,80,0)
+	assert_true(not A.tPrecisionOrbit and live.timer.stopped and live.canvas._destroyed)
+	assert_eq(#sent_commands,2,"no stale edits across zones")
+	GameLib.GetCurrentZoneId = oldZone
+	reply("new",{ok=true,editing_staged=true,unit=122,creature=11063,name="Guard",
+		x=10,y=20,z=30,yaw=0,scale=1})
+	live = A.tPrecisionOrbit
+	assert_true(A:IsEditingStaged() and live and live.scale.wnd:IsShown())
+	fake_time = 108.4
+	move(live.scale,0,-20)
+	assert_eq(sent_commands[3],"/s !place scale 1.2")
+	assert_eq(studio:FindChild("ValueSize"):GetText(),"1.20")
+	reply("scale",{ok=true,row="s0000000",unit=122,scale=1.2})
+	assert_true(A.tPrecisionOrbit == live and not A.tPlaceDrag)
+	A:OnStudioAction(studio:FindChild("Review"))
+	assert_true(not A.tPrecisionOrbit and live.timer.stopped and studio:FindChild("PageReview"):IsShown())
+	A:OnStudioAction(studio:FindChild("Back"))
+	assert_true(A.tPrecisionOrbit and A:IsEditingStaged())
+	A:ResetPlacementSessionState()
+	assert_true(not A.tPrecisionOrbit and not A.tPlaceDrag)
+	camera = 760
 	fake_time = 109
 	local o = open(true)
 	assert_true(o.canvas.n > 32)
@@ -2853,6 +2925,7 @@ do
 	state(10,30,30,0)
 	assert_true(not A.tPlaceDrag)
 	assert_eq(A.tPlaceTarget.y,30)
+	assert_eq(studio:FindChild("WorldY"):GetText(),"Y  30.000")
 	assert_eq(#sent_commands,6,"Done only previews")
 	o = open(true)
 	move(o.scale,0,-460)
@@ -3662,6 +3735,9 @@ do
 	assert_true(not w("ModeMove"):IsShown() and not w("PageNudge"):IsShown())
 	assert_eq(w("QuickStage"):GetText(),"     Update")
 	assert_eq(w("ValueY"):GetText(),"+0.0")
+	assert_eq(w("WorldX"):GetText(),"X  10.000")
+	assert_eq(w("WorldY"):GetText(),"Y  20.000")
+	assert_eq(w("WorldZ"):GetText(),"Z  30.000")
 	assert_true(not w("PrecisionCopy")._enabled)
 	local start=#sent_commands
 	for _,k in ipairs({"X","Y","Z","Turn","Size"}) do
@@ -3678,10 +3754,14 @@ do
 	enter("Z","-2.5")
 	rail("Turn",90)
 	rail("Size",-100)
+	assert_eq(w("WorldX"):GetText(),"X  12.000")
+	assert_eq(w("WorldY"):GetText(),"Y  21.000")
+	assert_eq(w("WorldZ"):GetText(),"Z  27.500")
 	assert_true(not w("QuickStage")._enabled)
 	click("QuickStage")
 	assert_eq(#sent_commands,start+1,"one command outstanding, cannot commit a stale pose")
 	state(12,20,30,0)
+	assert_eq(w("WorldZ"):GetText(),"Z  27.500","older reply must not roll back the latest input")
 	assert_eq(last(),"/s !place set 12.000 21.000 27.500 1.5708")
 	tick()
 	state(12,21,27.5,1.5708)
@@ -3695,6 +3775,13 @@ do
 	A:OnPrecisionStep(w("PlusY"))
 	assert_eq(last(),"/s !place set 12.000 21.100 27.500 1.5708")
 	state(12,21.1,27.5,1.5708)
+	click("PrecStepFine")
+	assert_true(w("PrecMarkFine"):IsShown() and w("StepMarkFine"):IsShown())
+	A:OnPrecisionStep(w("MinusY"))
+	assert_eq(last(),"/s !place set 12.000 21.090 27.500 1.5708")
+	state(12,21.09,27.5,1.5708)
+	assert_eq(w("WorldY"):GetText(),"Y  21.090")
+	assert_eq(w("ValueY"):GetText(),"1.09")
 	click("QuickStage")
 	assert_eq(last(),"/s !place stage add gate")
 	reply("staged",{n=25,replaced=true})
@@ -3725,8 +3812,20 @@ do
 	click("Align")
 	click("Nudge")
 	assert_true(w("PageNudge"):IsShown() and not w("PageMove"):IsShown())
+	A:OnPlaceStep(w("Step_0_01"))
+	A:OnPlaceNudge(w("NudgeDownBtn"))
+	assert_eq(last(),"/s !place nudge 0 0 -0.01")
+	reply("state",{ok=true,row="s0000012",x=1,y=-929.29,z=3,yaw=0,moved=true})
 	click("NudgeBack")
 	assert_true(w("PageMove"):IsShown())
+	assert_eq(w("WorldY"):GetText(),"Y  -929.290")
+	assert_eq(w("ValueY"):GetText(),"+0.0", "long moves rebase only the offsets")
+	assert_true(w("PrecMarkFine"):IsShown())
+	rail("Y",-0.1)
+	assert_eq(w("WorldY"):GetText(),"Y  -929.390")
+	reply("err",{code="bad_arg",msg="Rejected"})
+	assert_eq(w("WorldY"):GetText(),"Y  -929.290", "rejection restores server position")
+	fake_time=fake_time+0.2
 	rail("Size",100)
 	assert_eq(last(),"/s !place scale 10")
 	reply("err",{code="bad_arg",msg="Rejected"})
@@ -3769,7 +3868,8 @@ do
 	assert_true(w("ObjectPicker"):IsShown() and not w("ObjectKind"):IsShown())
 	assert_true(w("RemoveObject"):IsShown() and w("RemoveObject")._enabled)
 	assert_true(not w("PrecisionQuick"):IsShown() and not w("PrecisionCopies"):IsShown())
-	assert_true(not A.wndPlaceOrbitOpen:IsShown())
+	assert_true(not A.wndPlaceOrbitOpen:IsShown(), "the full-screen controls stay on Tools")
+	assert_true(not A.tPrecisionOrbit, "no projection API available")
 	A:OnOpenSearch(w("StudioFind"))
 	assert_true(w("StudioResults"):IsShown() and w("StudioNext"):IsShown())
 	A:OnFieldPage(w("StudioNext"))

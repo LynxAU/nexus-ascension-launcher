@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.10","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.11","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.10"
+local kAddonVersion  = "0.9.11"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -3017,10 +3017,26 @@ end
 -----------------------------------------------------------------------------------------------
 
 local ktPlaceSteps = {
+	Step_0_01 = 0.01,
 	Step_0_1 = 0.1,
 	Step_0_5 = 0.5,
 	Step_2_0 = 2.0,
 }
+
+-- Both step pickers use the same increments. A cached older XML form lacks Fine.
+local ktStepByMark = {
+	Fine = ktPlaceSteps.Step_0_01,
+	["0"] = ktPlaceSteps.Step_0_1,
+	["1"] = ktPlaceSteps.Step_0_5,
+	["2"] = ktPlaceSteps.Step_2_0,
+}
+
+local function RefreshStepMarks(self, prefix)
+	for suffix, step in pairs(ktStepByMark) do
+		local mark = self.fnStudioChild(prefix .. suffix)
+		if mark then mark:Show((self.nPlaceStep or 0.5) == step) end
+	end
+end
 
 local ktPlaceAlignCmds = {
 	AlignToMeBtn     = "to_me",
@@ -3287,6 +3303,7 @@ function NexusBugReport:InitPlacementForm()
 	self.wndActionMoveRotate = self.wndPlacement:FindChild("ActionMoveRotateBtn")
 	self.wndActionRemoveDup = self.wndPlacement:FindChild("ActionRemoveDupBtn")
 	self.tPlaceStepBtns = {
+		Step_0_01 = self.wndPlacement:FindChild("Step_0_01"),
 		Step_0_1 = self.wndPlacement:FindChild("Step_0_1"),
 		Step_0_5 = self.wndPlacement:FindChild("Step_0_5"),
 		Step_2_0 = self.wndPlacement:FindChild("Step_2_0"),
@@ -3314,6 +3331,7 @@ function NexusBugReport:ResetPlacementSessionState()
 	self.strStudioPage, self.strStudioMode = "Choose", "Move"
 	if self.wndPlacement then self.wndPlacement:FindChild("CreatureId"):SetText("") end
 	self:StopPlaceDrag()
+	self:StopPrecisionOrbit()
 	self.fPlaceDragLastSent = nil
 	self.bPlacementAllowed = false
 	self.bPlacementHelloAcked = false
@@ -3561,7 +3579,7 @@ local ktFields = {
 	{"Placement", "Move", "Size / scale", "resize", "ValueSize"},
 	{"Placement", "Move", "Placement note", "edit comment", "PlaceNoteInput"},
 	{"Placement", "Move", "Remove object", "delete npc removal despawn"},
-	{"Placement", "Steps", "Move by / step size", "distance precision 0.1 0.5 2.0"},
+	{"Placement", "Steps", "Move by / step size", "distance precision fine 1 cm 0.01 0.1 0.5 2.0"},
 	{"Placement", "Move", "Bring to me / snap to ground", "terrain feet"},
 	{"Placement", "Steps", "Fine drag", "axis slider"},
 	{"Placement", "Move", "Undo / reset", "restore discard"},
@@ -3776,6 +3794,7 @@ function NexusBugReport:RefreshStudioLayers()
 	local page = self.strStudioPage
 	local home = self.bPrecision and page == "Move"
 	local menu = self.bPrecision and page == "More"
+	self:RefreshPrecisionOrbit(tools and self.bPrecision and (home or menu or page == "Nudge" or page == "Rotate" or page == "Scale"))
 	local compact = tools and home and self.tPlaceTarget and not self.tPlaceTarget.precisionFold
 	self:SizePrecision(compact and 556 or 654)
 	self.wndPlaceBottomSection:Show(tools, true)
@@ -3831,9 +3850,7 @@ function NexusBugReport:RefreshStudioPage(bCanSubmit)
 		local tab = child("Mode" .. name)
 		tab:Enable(t ~= nil and (name ~= "Scale" or self.bPlaceScale == true))
 	end
-	for i, step in ipairs({0.1, 0.5, 2}) do
-		child("StepMark" .. (i - 1)):Show(math.abs((self.nPlaceStep or 0.5) - step) < 1e-6)
-	end
+	RefreshStepMarks(self, "StepMark")
 	child("ActivePlacement"):Show(not queue)
 	child("ActiveProposals"):Show(queue)
 	child("GoProposals"):Show(proposals)
@@ -4046,8 +4063,7 @@ function NexusBugReport:OnStudioAction(button)
 			self:RefreshPlacementControls()
 			return
 		elseif action:match("^PrecStep") then
-			local steps = {PrecStep0=0.1,PrecStep1=0.5,PrecStep2=2}
-			self.nPlaceStep = steps[action] or self.nPlaceStep
+			self.nPlaceStep = ktStepByMark[action:sub(9)] or self.nPlaceStep
 			self:RefreshPlacementControls()
 			return
 		elseif action:match("^PrecAlign") then
@@ -4368,6 +4384,7 @@ function NexusBugReport:OpenPlacementWindow()
 	self:RefreshPlacementReadout()
 	self:RefreshPlacementControls()
 	self.wndPlacement:Invoke()
+	self:RefreshStudioLayers()
 	if self.wndPlacement.ToFront then self.wndPlacement:ToFront() end
 	if not self.wndPlaceOrbitOpen and not self.bOrbitLayoutWarned then
 		self.bOrbitLayoutWarned = true
@@ -4404,6 +4421,7 @@ function NexusBugReport:OnPlaceClose()
 end
 
 function NexusBugReport:OnPlacementClosed()
+	self:StopPrecisionOrbit()
 	self:OnClearSearch()
 	self:CancelRemovalReview()
 	if self.tPlaceDrag and self.tPlaceDrag.inline then self:StopPlaceDrag() end
@@ -4526,9 +4544,7 @@ function NexusBugReport:RefreshPrecision(sliding)
 		for _, name in ipairs({"PrecAlignHere","PrecAlignMatch","PrecAlignFace","AlignToMeBtn","AlignGroundBtn","Align"}) do
 			child(name):Enable(canMove and not busy)
 		end
-		for i, step in ipairs({0.1,0.5,2}) do
-			child("PrecMark"..(i-1)):Show((self.nPlaceStep or 0.5) == step)
-		end
+		RefreshStepMarks(self, "PrecMark")
 		child("Tilt"):Enable(canMove and not busy)
 		child("Nudge"):Enable(canMove and not busy)
 		child("SizePresets"):Enable(self:CanScalePlacementTarget() and not busy)
@@ -4556,6 +4572,11 @@ function NexusBugReport:RefreshPrecision(sliding)
 	-- SetValue may synchronously raise a Changed event.
 	self.bSyncPrecision = true
 	for _,key in ipairs(axes) do
+		-- World position follows the pending preview. The editable fields stay relative.
+		if key ~= "Turn" and key ~= "Size" then
+			local world = child("World"..key)
+			if world then world:SetText(string.format("%s  %.3f", key, p[key:lower()])) end
+		end
 		local value = axisValue(t, p, key)
 		local size = key == "Size"
 		local limit = size and 100 or key == "Turn" and 180 or 10
@@ -4577,6 +4598,13 @@ function NexusBugReport:RefreshPrecision(sliding)
 	self.bSyncPrecision = false
 end
 
+function NexusBugReport:StartPrecisionDrag()
+	local t = self.tPlaceTarget
+	local start = pose(t)
+	self.tPlaceDrag = {inline=true,target=t,origin=start,applied=start,wanted=pose(t),zone=GameLib.GetCurrentZoneId()}
+	return self.tPlaceDrag
+end
+
 function NexusBugReport:SetPrecisionValue(key, value)
 	local t, drag = self.tPlaceTarget, self.tPlaceDrag
 	if not t or not (t.x and t.y and t.z and t.yaw) or self.strStudioPage ~= "Move" or self.bPlaceSubmitPending or self.bPlaceFlagDup
@@ -4591,11 +4619,7 @@ function NexusBugReport:SetPrecisionValue(key, value)
 		return
 	end
 	local sliding = drag ~= nil
-	if not drag then
-		local start = pose(t)
-		drag = {inline=true,target=t,origin=start,applied=start,wanted=pose(t),zone=GameLib.GetCurrentZoneId()}
-		self.tPlaceDrag = drag
-	end
+	if not drag then drag = self:StartPrecisionDrag() end
 	if size then
 		drag.wanted.scale = ClampPlaceScale(value)
 	elseif key == "Turn" then
@@ -4655,9 +4679,8 @@ function NexusBugReport:RefreshPlaceDragButton()
 			and not self.bPlaceSubmitPending and not self.bPlaceFlagDup
 		self.wndPlaceDragOpen:Enable(ready)
 		-- The client may still have the pre-Orbit PlacementForm after /reloadui.
-		if self.wndPlaceOrbitOpen then
-			self.wndPlaceOrbitOpen:Enable(ready and Vector3 ~= nil and GameLib.WorldLocToScreenPoint ~= nil)
-		end
+		local orbit = ready and Vector3 ~= nil and GameLib.WorldLocToScreenPoint ~= nil
+		if self.wndPlaceOrbitOpen then self.wndPlaceOrbitOpen:Enable(orbit) end
 	end
 end
 
@@ -4831,13 +4854,15 @@ local function hideHandle(h)
 	h.left, h.top, h.held = nil, nil, nil
 end
 
-local function readHandle(h, drag)
+local function readHandle(self, h, drag)
 	if not h.left then return end
 	local l, t = h.wnd:GetAnchorOffsets()
 	local dx, dy = l - h.left, t - h.top
 	h.held = h.held and h.wnd:ContainsMouse()
 	if dx == 0 and dy == 0 then return end
 	h.left, h.top, h.held = l, t, true
+	-- Idle handles must never lock the editor or send a command.
+	if not drag then drag = self:StartPrecisionDrag() end
 	local w, axis = drag.wanted, h.axis
 	if axis == "yaw" then
 		w.yaw = (w.yaw + math.rad(dx)) % (2 * math.pi)
@@ -4848,7 +4873,7 @@ local function readHandle(h, drag)
 		local start = drag.origin[axis]
 		w[axis] = math.max(start - 10, math.min(start + 10, w[axis] + amount))
 	end
-	return true
+	return drag
 end
 
 local function line(o, x, y, u, v, width, color)
@@ -4869,8 +4894,7 @@ local function line(o, x, y, u, v, width, color)
 	end
 end
 
-local function drawOrbit(self, drag, o)
-	local w = drag.wanted
+local function drawOrbit(self, w, o)
 	local width, height = o.width, o.height
 	local p = project(w.x, w.y, w.z)
 	if not p or p.x < 0 or p.x > width or p.y < 0 or p.y > height then return false end
@@ -4968,11 +4992,11 @@ end
 
 function NexusBugReport:OnPlaceOrbitFrame()
 	local drag = self.tPlaceDrag
-	local o = drag and drag.orbit
-	if not o or drag.finishing then return end
-	if drag.target ~= self.tPlaceTarget or drag.zone ~= GameLib.GetCurrentZoneId()
+	local o = self.tPrecisionOrbit or (drag and drag.orbit)
+	if not o or (drag and drag.finishing) then return end
+	if o.target ~= self.tPlaceTarget or o.zone ~= GameLib.GetCurrentZoneId()
 		or not self:CanMovePlacementTarget() or not self.wndPlacement:IsShown() then
-		self:StopPlaceDrag()
+		if self.tPrecisionOrbit then self:StopPrecisionOrbit() else self:StopPlaceDrag() end
 		return
 	end
 	local width, height = o.canvas:GetWidth(), o.canvas:GetHeight()
@@ -4981,29 +5005,83 @@ function NexusBugReport:OnPlaceOrbitFrame()
 		for _,h in ipairs(o) do hideHandle(h) end
 		o.width, o.height = width, height
 	end
-	local changed = false
+	local changed, started = false, not drag
 	for _,h in ipairs(o) do
 		if h.axis ~= "scale" or self:CanScalePlacementTarget() then
-			if readHandle(h,drag) then changed = true end
+			local edit = readHandle(self,h,drag)
+			if edit then drag, changed = edit, true end
 		end
 	end
 	if changed then
-		for axis,slider in pairs(self.tPlaceDragSliders) do slider:SetValue(drag.wanted[axis]-drag.origin[axis]) end
+		if drag.inline then
+			if started then self:RefreshPlacementControls() else self:RefreshPrecision(true) end
+		else
+			for axis,slider in pairs(self.tPlaceDragSliders) do slider:SetValue(drag.wanted[axis]-drag.origin[axis]) end
+		end
 		self:WakePlaceDrag()
 		if self.tPlaceDrag ~= drag then return end
 	end
-	if not drawOrbit(self,drag,o) then
+	if not drawOrbit(self,drag and drag.wanted or o.target,o) then
 		for _,h in ipairs(o) do hideHandle(h) end
 		if #o.lines > 0 then o.canvas:DestroyAllPixies() o.lines = {} end
 	end
 end
 
-function NexusBugReport:StopPlaceOrbit()
-	local o = self.tPlaceDrag.orbit
-	if not o then return end
+local function destroyOrbit(o)
 	if o.timer then o.timer:Stop() end
 	for _,h in ipairs(o) do h.wnd:Destroy() end
 	if o.canvas then o.canvas:Destroy() end
+end
+
+local function createOrbit(self, o)
+	o.target, o.zone = self.tPlaceTarget, GameLib.GetCurrentZoneId()
+	o.canvas = Apollo.LoadForm(self.xmlDoc, "PlaceOrbitCanvas", nil, self)
+	if not o.canvas then return false end
+	o.canvas:Show(true, true)
+	for _,def in ipairs(handles) do
+		local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceOrbitHandle", nil, self)
+		if not wnd then return false end
+		local h = { wnd = wnd, axis = def[1], color = def[3], hw = #def[1] == 1 and 18 or 28 }
+		o[h.axis], o[#o+1] = h, h
+		wnd:SetText(def[2])
+		wnd:SetTextColor(ApolloColor.new(h.color))
+		wnd:AddPixie({ bLine = true, fWidth = 2, cr = ApolloColor.new(h.color),
+			loc = { nOffsets = { 2, 30, h.hw*2-2, 30 } } })
+	end
+	o.timer = ApolloTimer.Create(1/30, true, "OnPlaceOrbitFrame", self)
+	return true
+end
+
+function NexusBugReport:StopPrecisionOrbit()
+	if self.tPrecisionOrbit then
+		destroyOrbit(self.tPrecisionOrbit)
+		self.tPrecisionOrbit = nil
+	end
+end
+
+-- Keep the handles alive between edits, including while an inline preview is
+-- awaiting acknowledgement. Only the explicit Tools view owns Done/Cancel.
+function NexusBugReport:RefreshPrecisionOrbit(editing)
+	local t = self.tPlaceTarget
+	if not editing or not self.wndPlacement:IsShown() or not self.wndPlaceOrbitOpen
+		or not Vector3 or not GameLib.WorldLocToScreenPoint or not self:CanMovePlacementTarget()
+		or self.bPlaceFlagDup or self.bPlaceSubmitPending or (self.tPlaceDrag and not self.tPlaceDrag.inline)
+		or not (t.x and t.y and t.z and t.yaw) then
+		self:StopPrecisionOrbit()
+		return
+	end
+	if self.tPrecisionOrbit and self.tPrecisionOrbit.target == t then return end
+	self:StopPrecisionOrbit()
+	local o = {lines={}}
+	if not createOrbit(self,o) then destroyOrbit(o) return end
+	self.tPrecisionOrbit = o
+	self:OnPlaceOrbitFrame()
+end
+
+function NexusBugReport:StopPlaceOrbit()
+	local o = self.tPlaceDrag.orbit
+	if not o then return end
+	destroyOrbit(o)
 	self.wndPlaceDrag:FindChild("DragHint"):SetText(o.hint)
 	self.wndPlaceDrag:FindChild("DragTitle"):SetText(o.title)
 	self.tPlaceDrag.orbit = nil
@@ -5021,25 +5099,12 @@ function NexusBugReport:OnPlaceOrbitOpen()
 		drag.origin.scale = drag.target.scale
 		drag.wanted.scale = drag.origin.scale
 	end
-	o.canvas = Apollo.LoadForm(self.xmlDoc, "PlaceOrbitCanvas", nil, self)
-	if not o.canvas then self:StopPlaceDrag() return end
-	o.canvas:Show(true, true)
-	for _,def in ipairs(handles) do
-		local wnd = Apollo.LoadForm(self.xmlDoc, "PlaceOrbitHandle", nil, self)
-		if not wnd then self:StopPlaceDrag() return end
-		local h = { wnd = wnd, axis = def[1], color = def[3], hw = #def[1] == 1 and 18 or 28 }
-		o[h.axis], o[#o+1] = h, h
-		wnd:SetText(def[2])
-		wnd:SetTextColor(ApolloColor.new(h.color))
-		wnd:AddPixie({ bLine = true, fWidth = 2, cr = ApolloColor.new(h.color),
-			loc = { nOffsets = { 2, 30, h.hw*2-2, 30 } } })
-	end
+	if not createOrbit(self,o) then self:StopPlaceDrag() return end
 	for _,slider in pairs(self.tPlaceDragSliders) do slider:Enable(false) end
 	title:SetText("Orbit   /   Drag X, Y or Z along an arrow (up to 10 m).")
 	hint:SetText("Drag Turn sideways." .. (drag.wanted.scale and " Drag Size up to enlarge or down to shrink." or "")
 		.. " Adjust the camera to reveal hidden handles. Done keeps the preview. Cancel restores it.")
 	self:RefreshStudioLayers()
-	o.timer = ApolloTimer.Create(1/30, true, "OnPlaceOrbitFrame", self)
 	self:OnPlaceOrbitFrame()
 end
 end
