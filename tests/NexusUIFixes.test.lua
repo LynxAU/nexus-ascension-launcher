@@ -65,7 +65,7 @@ local function make_vendor()
 	return v
 end
 
-Unit = {CodeEnumLevelDifferentialAttribute={Green=3, Yellow=6}}
+Unit = {CodeEnumDisposition={Friendly=2}, CodeEnumLevelDifferentialAttribute={Green=3, Yellow=6}}
 dofile("addons/NexusUIFixes/NexusUIFixes.lua")
 local M = NexusUIFixes_Module
 assert_true(registered ~= nil, "the addon registers itself")
@@ -316,6 +316,55 @@ do
 	assert_eq(bar.writes, 2, "no writes for simple units, missing health or absent plates")
 end
 
+-- #1820. Camp Alpha staff have positive health but no maximum. Stock
+-- checks for unequal values, including via a cached draw on the timer.
+do
+	local unit = {hp=1840, max=0, combat=false}
+	function unit:IsValid() return true end
+	function unit:GetHealth() return self.hp end
+	function unit:GetMaxHealth() return self.max end
+	function unit:IsInCombat() return self.combat end
+	local bar = {}
+	function bar:IsShown() return self.shown end
+	function bar:Show(show) self.shown=show end
+	local plate = {unitOwner=unit, strUnitType="Simple", eDisposition=2, wnd={health=bar}}
+	local function draw(self,p)
+		p.bShowHealth=p.bIsTarget or self.bShowHealthMain or
+			(self.bShowHealthMainDamaged and unit:GetHealth() ~= unit:GetMaxHealth())
+		bar:Show(p.bShowHealth)
+	end
+	local plates = {OnUnitCreated=function() end, bShowHealthMainDamaged=true, DrawHealth=draw}
+	function plates:UpdateNameplateVisibility(p) draw(self,p) end
+	tAddons.Nameplates=plates
+	fire("CharacterCreated")
+	local direct,timer=plates.DrawHealth,plates.UpdateNameplateVisibility
+	fire("CharacterCreated")
+	assert_eq(plates.DrawHealth,direct)
+	assert_eq(plates.UpdateNameplateVisibility,timer)
+	local function check(expected,reason)
+		for _,fn in ipairs({direct,timer}) do
+			fn(plates,plate)
+			assert_eq(bar:IsShown(),expected,reason)
+			assert_eq(plate.bShowHealth,expected,reason)
+		end
+	end
+	check(false,"no damaged-only bar at 1840/0")
+	plate.bIsTarget=true
+	check(true,"target")
+	plate.bIsTarget,unit.combat=false,true
+	check(true,"combat")
+	unit.combat,unit.max=false,2000
+	check(true,"real damage")
+	unit.max,plate.eDisposition=0,1
+	check(true,"neutral")
+	plate.eDisposition,plate.strUnitType=2,"NonPlayer"
+	check(true,"ordinary NPC")
+	plate.strUnitType,plates.bShowHealthMain="Simple",true
+	check(true,"always show")
+	plates.bShowHealthMain,plates.bShowHealthMainDamaged=false,false
+	check(false,"never show")
+end
+
 -- #1130. Build 16042 has shared objectives SW of Tremor Ridge (WL2 9324)
 -- and shared turn-ins at Emergency Station J-7 (WL2 12361).
 do
@@ -496,7 +545,7 @@ do
 	GameLib.CodeEnumMapOverlayType = {QuestObjective=kind}
 	GameLib.GetCurrentZoneMap = function() return {id=current} end
 	CColor = {new=function() return "white" end}
-	local children = {[1838]={432,17}, [948]={421,17}, [1639]={440,5}, [2432]={397,27}, [666]={363,6}}
+	local children = {[1773]={338,7}, [404]={7,0}, [81]={7,0}, [1838]={432,17}, [948]={421,17}, [1639]={440,5}, [2432]={397,27}, [666]={363,6}}
 	GameLib.GetZoneMap = function(world, zone, point)
 		assert_true(point and point.x, "GetZoneMap needs an indicator")
 		local ids=children[zone]
@@ -610,6 +659,37 @@ do
 	refresh(6,1,0)
 	quests={makeQuest(948,22,{x=10,z=10})}
 	refresh(17,1,0)
+
+	-- #1818. The Queen's Lair region is on the child map even though its
+	-- indicator is at the entrance. Keep the second quest's turn-in intact.
+	local queen=makeQuest(1773,22,{x=-2532.7876,y=-704.2404,z=-2663.9751})
+	function queen:GetId() return 6894 end
+	local discoveries=makeQuest(81,22,{x=-2944.312,y=-765.61,z=-2835.292})
+	function discoveries:GetId() return 6908 end
+	discoveries.state=2
+	quests={queen,discoveries}
+	refresh(7,3,0)
+	assert_eq(wnd.drawn[2].point,discoveries.regions[1].tIndicator)
+	assert_eq(wnd.drawn[2].n,"2")
+	local entrance=wnd.drawn[3]
+	assert_eq(entrance.q,queen)
+	assert_eq(entrance.n,"1")
+	assert_eq(entrance.zone,404)
+	assert_eq(entrance.hexes[1].x,630)
+	assert_eq(entrance.hexes[1].y,543)
+	assert_eq(entrance.point.x,queen.regions[1].tIndicator.x)
+	assert_eq(entrance.point.z,queen.regions[1].tIndicator.z)
+	refresh(338,2,0)
+	assert_eq(wnd.drawn[1].zone,1773)
+	assert_eq(wnd.drawn[1].hexes,queen.regions[1].tRegions)
+	refresh(7,3,0)
+	map.tToggledIcons.bTracked=false
+	refresh(7,0,0)
+	map.tToggledIcons.bTracked=true
+	queen.state=2
+	refresh(7,2,0)
+	quests={makeQuest(1773,22,queen.regions[1].tIndicator)}
+	refresh(7,1,0)
 
 	-- #1705. Alpha Strike loses its only surface region after entering the
 	-- mine. A Call to Arm has only a basement region, even at pickup.

@@ -93,6 +93,21 @@ function NexusUIFixes:HookPlayerRing()
     hud.bNexusRingHook = true
 end
 
+-- #1820. Some friendly Simple units report 1840/0. The damaged-only
+-- comparison treats this as injury even though Simple has no health fill.
+local function HideEmptyFriendlyBar(plates, plate)
+    if not plate or plate.strUnitType ~= "Simple" or plate.bIsTarget
+        or plates.bShowHealthMain or not plates.bShowHealthMainDamaged
+        or plate.eDisposition ~= Unit.CodeEnumDisposition.Friendly then return end
+    local unit = plate.unitOwner
+    local health = plate.wnd and plate.wnd.health
+    if health and health:IsShown() and unit and unit:IsValid() and unit:GetMaxHealth() == 0
+        and (unit:GetHealth() or 0) > 0 and not unit:IsInCombat() then
+        health:Show(false)
+        plate.bShowHealth = false
+    end
+end
+
 -- #1101. Stock Nameplates reuses the previous unit's bar. SetMax leaves its displayed
 -- value intact and animated SetProgress only changes the goal. Draining 30000 HP at
 -- 4 * 654 HP/s leaves a Feeder looking full for 11 seconds. Repair overflow once at
@@ -115,6 +130,17 @@ function NexusUIFixes:HookNameplates()
         if hp then
             bar:SetMax(max)
             bar:SetProgress(hp)
+        end
+    end
+    -- The visibility timer calls a cached DrawHealth, bypassing the
+    -- method used on creation and target changes.
+    for _, method in ipairs({"DrawHealth", "UpdateNameplateVisibility"}) do
+        local update = plates[method]
+        if type(update) == "function" then
+            plates[method] = function(self, plate, ...)
+                update(self, plate, ...)
+                HideEmptyFriendlyBar(self, plate)
+            end
         end
     end
     plates.bNexusHealthHook = true
@@ -153,6 +179,11 @@ local caveExits = {
 -- Strike has no static regions. A Call to Arm only marks the lower floor.
 local mineEntrance = {parent=17, world=51, zone=322, hex={x=765,y=521}, at={x=3965.9456,y=-1044.3467,z=-3863.0549}}
 
+-- #1818. Objective 12590 already points to the mouth (WL2 49400), but
+-- its Queen's Lair zone places it on map 338. Mark the same hex in Webwood
+-- on the Ellevar zone map only. The minimap already has the indicator.
+local queenEntrance = {parent=7, world=22, zone=404, hex={x=630,y=543}, at={x=-2532.7876,y=-704.2404,z=-2663.9751}}
+
 local exitParents = {[mineEntrance.parent]=true}
 for _, exit in pairs(caveExits) do exitParents[exit.parent] = true end
 
@@ -168,10 +199,14 @@ local function QuestExit(quest, parentId, remember)
     local accepted = exitParents[parentId] and quest:GetState() == 1
     local id = accepted and parentId == mineEntrance.parent and quest:GetId()
     local mine = id == 3939 or id == 4294
+    local queen = remember and parentId == queenEntrance.parent and quest:GetState() == 1 and quest:GetId() == 6894
     local exit
     for _, region in pairs(quest:GetMapRegions() or {}) do
         local zone = RegionMap(region)
         if remember then remember(quest, region, zone and zone.id) end
+        if queen and region.nWorldId == queenEntrance.world and region.nWorldZoneId == 1773 then
+            exit = queenEntrance
+        end
         -- Keep Alpha Strike's own entrance marker until it is complete.
         if mine and (region.nWorldId ~= mineEntrance.world or (zone and zone.id == parentId)) then
             mine = false
