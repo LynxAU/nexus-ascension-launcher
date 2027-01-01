@@ -857,4 +857,111 @@ do
 	assert_eq(meter.value,0,"destroyed rows stay gone")
 end
 
+-- #1909. Repeat clicks must only page through the original notice. There is no
+-- mission start, dig, hint arrow, or server interaction in this mock.
+do
+	local missions, path, episode = {}, 3, {}
+	local function unit(kind, name, x)
+		local u = {kind=kind, name=name, pos={x=x,y=0,z=0}}
+		function u:IsValid() return not self.invalid end
+		function u:GetType() return self.kind end
+		function u:GetName() return self.name end
+		function u:GetPosition() return self.pos end
+		function u:IsDead() return self.dead end
+		function u:GetPlayerPathType() return path end
+		return u
+	end
+	local me = unit("Player","Explorer",0)
+	GameLib.GetPlayerUnit = function() return me end
+	PlayerPathLib = {PlayerPathType_Explorer=3, GetCurrentEpisode=function() return episode end}
+	function episode:GetMissions() return missions end
+	PathMission.PathMissionType_Explorer_ScavengerHunt = 13
+	local names = {[31080]="Leona Kaspikan", [32976]="Miki (localisé)"}
+	Creature_GetName = function(id) return names[id] end
+	Apollo.GetString = function(key) return key end
+	local function hunt(id)
+		local m = {kind=13, giver=id, started=true, found=1, needed=3}
+		function m:GetType() return self.kind end
+		function m:IsStarted() return self.started end
+		function m:IsComplete() return self.complete end
+		function m:GetNumNeeded() return self.needed end
+		function m:GetNumCompleted() return self.found end
+		function m:GetExplorerHuntStartCreature() return self.giver end
+		return m
+	end
+	local leona, miki = hunt(31080), hunt(32976)
+	miki.needed, miki.found = 2, 0
+	missions = {hunt(0), leona, miki}
+	local button, notice, addon = {text="Close"}, {}, {}
+	function button:SetText(value) self.text=value end
+	function notice:IsValid() return not self.invalid end
+	function notice:IsShown() return self.shown end
+	function notice:FindChild(name) if name=="HuntNextBtn" then return button end end
+	local opens=0
+	function addon:DisplayExplorerHuntNotice(pm)
+		opens=opens+1
+		notice.shown,notice.mission=true,pm
+	end
+	addon.wndExplorerHuntNotice=notice
+	tAddons.PathExplorerContent=addon
+	local npc = unit("Simple",names[31080],10)
+	-- The stock client delivered two events per left click on both givers.
+	local function click(u)
+		fire("GameClickUnit",u)
+		fire("GameClickUnit",u)
+	end
+	leona.started=false
+	click(npc)
+	assert_eq(opens,0,"leave initial interaction to the client")
+	leona.started=true
+	click(npc)
+	assert_eq(opens,1,"reopen active hunt at 10 metres")
+	assert_eq(notice.mission,leona)
+	assert_eq(button.text,"ExplorerMissions_NextClue","reset last page caption")
+	click(npc)
+	assert_eq(opens,1,"do not reset an open page")
+	notice.shown=false
+	local trader = unit("NonPlayer",names[32976],2)
+	miki.started=false
+	click(trader)
+	assert_eq(opens,1,"leave Miki's first interaction to the client")
+	miki.started=true
+	click(trader)
+	assert_eq(miki.found,0,"reopening Miki at 0/2 preserves progress")
+	assert_eq(notice.mission,miki,"localised name selects the right giver")
+	assert_eq(opens,2)
+	notice.shown=false
+	click(nil)
+	click(unit("Player",names[31080],1))
+	click(unit("NonPlayer","unrelated",1))
+	npc.pos.y=1
+	click(npc)
+	npc.pos.y=0
+	npc.invalid=true
+	click(npc)
+	npc.invalid=false
+	me.dead=true
+	click(npc)
+	me.dead=false
+	path=2
+	click(npc)
+	path=3
+	leona.complete=true
+	click(npc)
+	leona.complete=false
+	leona.found=3
+	click(npc)
+	leona.found=1
+	notice.invalid=true
+	click(npc)
+	notice.invalid=false
+	tAddons.PathExplorerContent=nil
+	click(npc)
+	tAddons.PathExplorerContent=addon
+	episode=nil
+	click(npc)
+	assert_eq(opens,2,"ignore remote, unavailable, completed and unrelated interactions")
+	assert_eq(leona.found,1,"no progress change")
+end
+
 print("NexusUIFixes.test.lua: " .. nAssertions .. " assertions passed")

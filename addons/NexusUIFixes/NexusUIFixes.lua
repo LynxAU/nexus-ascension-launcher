@@ -570,6 +570,41 @@ function NexusUIFixes:HookExplorerTracker()
     tracker.bNexusNodeHook = true
 end
 
+-- #1909. Starting a hunt consumes the giver's ExplorerInterest interaction.
+-- Reopen only the stock clue reader, without firing a second start event.
+function NexusUIFixes:OnHuntGiverClick(unit)
+    if not unit or not unit:IsValid() then return end
+    local kind = unit:GetType()
+    if kind ~= "Simple" and kind ~= "NonPlayer" then return end
+    local player = GameLib.GetPlayerUnit()
+    if not player or player:GetPlayerPathType() ~= PlayerPathLib.PlayerPathType_Explorer or player:IsDead() then return end
+    local a, b = player:GetPosition(), unit:GetPosition()
+    if not a or not b or (a.x-b.x)^2 + (a.y-b.y)^2 + (a.z-b.z)^2 > 100 then return end
+
+    -- PathExplorerMissions.lua registers with Apollo as PathExplorerContent.
+    local explorer = Apollo.GetAddon("PathExplorerContent")
+    local notice = explorer and explorer.wndExplorerHuntNotice
+    if not notice or not notice:IsValid() or notice:IsShown() or not explorer.DisplayExplorerHuntNotice then return end
+    -- Unit has no Creature2 ID accessor. Compare localized names within this
+    -- episode and the same 10 m interaction radius the server uses for starts.
+    local name = unit:GetName()
+    local episode = PlayerPathLib.GetCurrentEpisode()
+    if not name or name == "" or not episode then return end
+    for _, pm in ipairs(episode:GetMissions() or {}) do
+        if pm:GetType() == PathMission.PathMissionType_Explorer_ScavengerHunt and pm:IsStarted()
+            and not pm:IsComplete() and pm:GetNumCompleted() < pm:GetNumNeeded() then
+            local giver = pm:GetExplorerHuntStartCreature()
+            if giver and giver > 0 and Creature_GetName(giver) == name then
+                explorer:DisplayExplorerHuntNotice(pm)
+                -- The last clue left this button labelled Close.
+                local button = notice:FindChild("HuntNextBtn")
+                if button then button:SetText(Apollo.GetString("ExplorerMissions_NextClue")) end
+                return
+            end
+        end
+    end
+end
+
 function NexusUIFixes:HookFrames()
     self:HookPlayerRing()
     self:HookNameplates()
@@ -635,6 +670,7 @@ end
 function NexusUIFixes:OnLoad()
     self:HookFrames()
     Apollo.RegisterEventHandler("CharacterCreated", "HookFrames", self)
+    Apollo.RegisterEventHandler("GameClickUnit", "OnHuntGiverClick", self)
 
     Apollo.RegisterEventHandler("QuestStateChanged", "OnQuestStateChanged", self)
     Apollo.RegisterEventHandler("ChangeWorld", "ClearQuestRows", self)
