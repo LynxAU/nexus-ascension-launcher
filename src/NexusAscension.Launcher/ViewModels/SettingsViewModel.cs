@@ -26,8 +26,6 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] bool autoEnter;
     [ObservableProperty] bool nexusBugReport;
     [ObservableProperty] bool nexusGuide;
-    [ObservableProperty] bool nexusHousing;
-    [ObservableProperty] bool nexusUIFixes;
 
     [ObservableProperty] bool showAddons;
     [ObservableProperty] string section = "game";
@@ -53,7 +51,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(Heading));
     }
 
-    public int EnabledCount => new[] { AutoEnter, NexusBugReport, GamepadEnabled, NexusGuide, NexusHousing, NexusUIFixes }.Count(x => x);
+    public int EnabledCount => new[] { AutoEnter, NexusBugReport, GamepadEnabled, NexusGuide }.Count(x => x);
     [ObservableProperty] bool modified;
 
     [ObservableProperty]
@@ -168,8 +166,6 @@ public partial class SettingsViewModel : ObservableObject
         autoEnter = !config.DisabledAddons.Contains("AutoEnter", StringComparer.OrdinalIgnoreCase);
         nexusBugReport = !config.DisabledAddons.Contains("NexusBugReport", StringComparer.OrdinalIgnoreCase);
         nexusGuide = !config.DisabledAddons.Contains("NexusGuide", StringComparer.OrdinalIgnoreCase);
-        nexusHousing = !config.DisabledAddons.Contains("NexusHousing", StringComparer.OrdinalIgnoreCase);
-        nexusUIFixes = !config.DisabledAddons.Contains("NexusUIFixes", StringComparer.OrdinalIgnoreCase);
         gamePath = config.CustomClientExe ?? config.GamePath;
         Profiles = config.AllProfiles;
         selectedProfile = ServerProfiles.Find(Profiles, activeProfile.Id) ?? Profiles[0];
@@ -191,7 +187,7 @@ public partial class SettingsViewModel : ObservableObject
         PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(AutoEnter) or nameof(NexusBugReport) or nameof(GamepadEnabled)
-                or nameof(NexusGuide) or nameof(NexusHousing) or nameof(NexusUIFixes))
+                or nameof(NexusGuide))
                 OnPropertyChanged(nameof(EnabledCount));
             if (e.PropertyName is nameof(EnabledCount) or nameof(GamePath) or nameof(SelectedLanguage)
                 or nameof(SelectedProfile) or nameof(AutoAttachBugScreenshots) or nameof(SelectedGlyphStyle)
@@ -422,8 +418,6 @@ public partial class SettingsViewModel : ObservableObject
         if (!AutoEnter) _config.DisabledAddons.Add("AutoEnter");
         if (!NexusBugReport) _config.DisabledAddons.Add("NexusBugReport");
         if (!NexusGuide) _config.DisabledAddons.Add("NexusGuide");
-        if (!NexusHousing) _config.DisabledAddons.Add("NexusHousing");
-        if (!NexusUIFixes) _config.DisabledAddons.Add("NexusUIFixes");
         _config.GamePath = path;
         _config.CustomClientExe = customExe;
         _config.Profile = SelectedProfile.Id;

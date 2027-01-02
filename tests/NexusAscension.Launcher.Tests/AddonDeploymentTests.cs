@@ -34,6 +34,64 @@ public sealed class AddonDeploymentTests : IDisposable
         return file;
     }
 
+    [Theory]
+    [InlineData("NexusHousing")]
+    [InlineData("NexusUIFixes")]
+    public void Retired_Addons_Are_Parked_Once_And_Never_Recopied(string name)
+    {
+        Bundle(source, "NexusBugReport");
+        Bundle(source, name); // old launcher files left in place
+        string toc = $"<Addon Author='Nexus Ascension' Name='{name}'><Script Name='{name}.lua'/></Addon>";
+        foreach (string root in new[] { service.GameAddonsDir, roaming })
+        {
+            Bundle(root, name);
+            File.WriteAllText(Path.Combine(root, name, "toc.xml"), toc);
+        }
+        File.WriteAllText(Path.Combine(roaming, name, "toc.xml.nexus-disabled"), "prior backup");
+        for (int i = 0; i < 2; i++)
+        {
+            var result = service.DeployAddons();
+            Assert.Null(result.Warning);
+            Assert.Equal(["NexusBugReport"], result.Addons);
+            foreach (string root in new[] { service.GameAddonsDir, roaming })
+            {
+                Assert.False(File.Exists(Path.Combine(root, name, "toc.xml")));
+                Assert.Equal("original", File.ReadAllText(Path.Combine(root, name, name + ".lua")));
+            }
+            Assert.Equal(toc, File.ReadAllText(Path.Combine(service.GameAddonsDir, name, "toc.xml.nexus-disabled")));
+            Assert.Equal("prior backup", File.ReadAllText(Path.Combine(roaming, name, "toc.xml.nexus-disabled")));
+            Assert.Equal(toc, File.ReadAllText(Path.Combine(roaming, name, "toc.xml.nexus-retired")));
+        }
+    }
+
+    [Fact]
+    public void In_Place_Upgrade_Parks_The_Old_Manifest_With_No_Fresh_Bundle()
+    {
+        const string name = "NexusHousing";
+        string root = service.GameAddonsDir;
+        Bundle(root, name);
+        File.WriteAllText(Path.Combine(root, name, "toc.xml"),
+            "<Addon Author='Nexus Ascension' Name='NexusHousing'><Script Name='NexusHousing.lua'/></Addon>");
+        var result = Launcher(root).DeployAddons();
+        Assert.Empty(result.Addons);
+        Assert.False(File.Exists(Path.Combine(root, name, "toc.xml")));
+        Assert.True(File.Exists(Path.Combine(root, name, "toc.xml.nexus-disabled")));
+        Assert.False(Directory.Exists(Path.Combine(roaming, name)));
+    }
+
+    [Fact]
+    public void Retirement_Leaves_Unrelated_Or_Unreadable_Manifests_Alone()
+    {
+        Bundle(source, "NexusGuide");
+        Bundle(service.GameAddonsDir, "NexusHousing");
+        Bundle(roaming, "NexusUIFixes");
+        string broken = Path.Combine(roaming, "NexusUIFixes", "toc.xml");
+        File.WriteAllText(broken, "<broken");
+        Assert.Null(service.DeployAddons().Warning);
+        Assert.Equal("<Addon/>", File.ReadAllText(Path.Combine(service.GameAddonsDir, "NexusHousing", "toc.xml")));
+        Assert.Equal("<broken", File.ReadAllText(broken));
+    }
+
     [Fact]
     public void Reconnect_Leaves_Matching_Files_And_Generated_Settings_Untouched()
     {
@@ -204,7 +262,7 @@ public sealed class AddonDeploymentTests : IDisposable
         }
         if (!inPlace) Assert.True(File.Exists(Path.Combine(source, "AutoEnter", "toc.xml")));
         config.DisabledAddons.Clear();
-        Assert.Equal(5, launcher.DeployAddons().Addons.Length);
+        Assert.Equal(3, launcher.DeployAddons().Addons.Length);
         foreach (var folder in new[] { service.GameAddonsDir, roaming })
             foreach (var name in GameLauncherService.SwitchableAddons)
                 Assert.True(File.Exists(Path.Combine(folder, name, "toc.xml")));
@@ -230,10 +288,10 @@ public sealed class AddonDeploymentTests : IDisposable
         var store = new ConfigStore(new LauncherHome(dir.Sub("prefs")));
         config.AutoAttachBugScreenshots = false;
         var prefs = new SettingsViewModel(config, store, config.ActiveProfile(), null, "test", _ => Task.CompletedTask, null);
-        Assert.Equal(5, prefs.EnabledCount);
+        Assert.Equal(3, prefs.EnabledCount);
         prefs.GamepadEnabled = true;
         prefs.NexusGuide = prefs.AutoEnter = false;
-        Assert.Equal(4, prefs.EnabledCount);
+        Assert.Equal(2, prefs.EnabledCount);
         Assert.True(prefs.Modified);
         await prefs.SaveCommand.ExecuteAsync(null);
         Assert.Null(prefs.SaveError);
@@ -252,7 +310,7 @@ public sealed class AddonDeploymentTests : IDisposable
         Assert.True(vm.IsAddonsTab);
         var prefs = vm.Preferences!;
         prefs.GamepadEnabled = true;
-        prefs.NexusHousing = false;
+        prefs.NexusGuide = false;
         vm.OpenSettings();
         Assert.True(vm.IsSettingsTab);
         Assert.Same(prefs, vm.Preferences);
@@ -260,11 +318,11 @@ public sealed class AddonDeploymentTests : IDisposable
         prefs.ChooseSectionCommand.Execute("controls");
         vm.ResetPreferencesCommand.Execute(null);
         Assert.True(vm.Preferences!.IsControls);
-        Assert.True(vm.Preferences.NexusHousing);
+        Assert.True(vm.Preferences.NexusGuide);
         Assert.False(vm.Preferences!.GamepadEnabled);
-        vm.Preferences.NexusUIFixes = false;
+        vm.Preferences.AutoEnter = false;
         await vm.Preferences.SaveCommand.ExecuteAsync(null);
-        Assert.Equal(["NexusUIFixes"], vm.Config.DisabledAddons);
+        Assert.Equal(["AutoEnter"], vm.Config.DisabledAddons);
     }
 
     [Fact]

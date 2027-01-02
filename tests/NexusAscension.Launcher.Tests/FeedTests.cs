@@ -1,11 +1,40 @@
 using System.Text.Json;
 using NexusAscension.Launcher.Core;
+using NexusAscension.Launcher.ViewModels;
 
 namespace NexusAscension.Launcher.Tests;
 
 public class FeedTests
 {
     static LauncherFeed Parse(string json) => JsonSerializer.Deserialize<LauncherFeed>(json)!;
+
+    [Fact]
+    public void Patch_Notes_And_The_Website_Tracker_Refresh_Without_The_Old_Tabs()
+    {
+        using var home = new TempDir();
+        var vm = MainViewModel.CreatePreview(home.Sub("feed"));
+        vm.SelectTabCommand.Execute("updates");
+        foreach (var tab in new[] { "milestones", "progress" })
+        {
+            vm.SelectTabCommand.Execute(tab);
+            Assert.True(vm.IsUpdatesTab);
+        }
+        vm.ApplyFeed(LauncherFeedClient.Clean(Parse("""
+            {"v":1,"patchNotes":[{"version":"312","title":"Latest fixes"}],
+             "phase1":{"sections":[{"title":"Zones","items":[{"name":"Zone A","status":"done"},
+             {"name":"Zone B","status":"progress"}]}]}}
+            """)));
+        Assert.Equal("Latest fixes", vm.SelectedPatchNote!.Title);
+        Assert.True(vm.HasPhase1);
+        Assert.Equal("50%", vm.Phase1PercentText);
+        Assert.Equal("https://nexusascension.com/phase1", vm.Phase1Url);
+        vm.ApplyFeed(LauncherFeedClient.Clean(Parse("""
+            {"v":1,"patchNotes":[{"version":"313","title":"Next patch"}]}
+            """)));
+        Assert.Equal("Next patch", vm.SelectedPatchNote!.Title);
+        Assert.False(vm.HasPhase1);
+        Assert.True(vm.IsUpdatesTab);
+    }
 
     [Fact]
     public void Clean_Trims_And_Filters()

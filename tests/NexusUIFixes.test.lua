@@ -1,4 +1,4 @@
--- Standalone Lua 5.1 unit tests for addons/NexusUIFixes/NexusUIFixes.lua.
+-- Standalone Lua 5.1 unit tests for archive/NexusUIFixes/NexusUIFixes.lua.
 -- Run from launcher root: lua5.1 tests/NexusUIFixes.test.lua
 
 local nAssertions = 0
@@ -66,7 +66,7 @@ local function make_vendor()
 end
 
 Unit = {CodeEnumDisposition={Friendly=2}, CodeEnumLevelDifferentialAttribute={Green=3, Yellow=6}}
-dofile("addons/NexusUIFixes/NexusUIFixes.lua")
+dofile("archive/NexusUIFixes/NexusUIFixes.lua")
 local M = NexusUIFixes_Module
 assert_true(registered ~= nil, "the addon registers itself")
 

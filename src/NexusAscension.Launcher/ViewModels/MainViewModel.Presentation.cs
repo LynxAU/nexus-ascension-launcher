@@ -14,7 +14,7 @@ using NexusAscension.Launcher.Core;
 
 namespace NexusAscension.Launcher.ViewModels;
 
-// Presentation state for the main window: realm summary, account chip, news, patch notes, milestones and phase 1 tracker.
+// Presentation state for the main window: realm summary, account chip, news, patch notes and phase 1 tracker.
 public partial class MainViewModel
 {
     [ObservableProperty]
@@ -62,8 +62,6 @@ public partial class MainViewModel
 
     public bool IsPlayTab => ActiveTab == "play";
     public bool IsUpdatesTab => ActiveTab == "updates";
-    public bool IsMilestonesTab => ActiveTab == "milestones";
-    public bool IsProgressTab => ActiveTab == "progress";
     public bool IsSubTab => !IsPlayTab;
 
     partial void OnActiveTabChanged(string value)
@@ -78,8 +76,6 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsPreferencesTab));
         OnPropertyChanged(nameof(IsPlayTab));
         OnPropertyChanged(nameof(IsUpdatesTab));
-        OnPropertyChanged(nameof(IsMilestonesTab));
-        OnPropertyChanged(nameof(IsProgressTab));
         OnPropertyChanged(nameof(IsSubTab));
         OnPropertyChanged(nameof(IsTemplatesTab));
     }
@@ -87,7 +83,7 @@ public partial class MainViewModel
     [RelayCommand]
     void SelectTab(string? tab)
     {
-        if (tab is "addons" or "settings" or "play" or "updates" or "milestones" or "progress" || (tab == "templates" && HasTemplates))
+        if (tab is "addons" or "settings" or "play" or "updates" || (tab == "templates" && HasTemplates))
             ActiveTab = tab;
     }
 
@@ -126,48 +122,8 @@ public partial class MainViewModel
         SelectedPatchNote = item;
     }
 
-    // ── Milestones ──
-    readonly List<MilestoneDayGroup> _allMilestoneDays = [];
-    public ObservableCollection<MilestoneDayGroup> FilteredMilestoneDays { get; } = [];
-
-    [ObservableProperty]
-    string milestoneFilter = "all";
-
-    [ObservableProperty]
-    bool hasMilestones;
-
-    [ObservableProperty]
-    string milestoneCountText = "";
-
-    public bool IsMilestoneAll => MilestoneFilter == "all";
-    public bool IsMilestoneClient => MilestoneFilter == "client";
-    public bool IsMilestoneBots => MilestoneFilter == "bots";
-
-    partial void OnMilestoneFilterChanged(string value)
-    {
-        OnPropertyChanged(nameof(IsMilestoneAll));
-        OnPropertyChanged(nameof(IsMilestoneClient));
-        OnPropertyChanged(nameof(IsMilestoneBots));
-        RebuildMilestoneFilter();
-    }
-
-    [RelayCommand]
-    void SetMilestoneFilter(string? filter)
-    {
-        if (filter is "all" or "client" or "bots")
-            MilestoneFilter = filter;
-    }
-
-    // ── Phase 1 Progress ──
-    readonly List<Phase1SectionVm> _allPhase1Sections = [];
-    public ObservableCollection<Phase1SectionVm> FilteredPhase1Sections { get; } = [];
-    public ObservableCollection<Phase1GroupVm> Phase1Groups { get; } = [];
-
     [ObservableProperty]
     bool hasPhase1;
-
-    [ObservableProperty]
-    string phase1UpdatedText = "";
 
     [ObservableProperty]
     string phase1SummaryText = "";
@@ -177,37 +133,6 @@ public partial class MainViewModel
 
     [ObservableProperty]
     double phase1DoneRatio;
-
-    [ObservableProperty]
-    string? phase1Url;
-
-    public bool HasPhase1Url => !string.IsNullOrEmpty(Phase1Url);
-
-    partial void OnPhase1UrlChanged(string? value) => OnPropertyChanged(nameof(HasPhase1Url));
-
-    [ObservableProperty]
-    string progressFilter = "all";
-
-    public bool IsProgressAll => ProgressFilter == "all";
-    public bool IsProgressDone => ProgressFilter == "done";
-    public bool IsProgressInProgress => ProgressFilter == "progress";
-    public bool IsProgressTodo => ProgressFilter == "todo";
-
-    partial void OnProgressFilterChanged(string value)
-    {
-        OnPropertyChanged(nameof(IsProgressAll));
-        OnPropertyChanged(nameof(IsProgressDone));
-        OnPropertyChanged(nameof(IsProgressInProgress));
-        OnPropertyChanged(nameof(IsProgressTodo));
-        RebuildProgressFilter();
-    }
-
-    [RelayCommand]
-    void SetProgressFilter(string? filter)
-    {
-        if (filter is "all" or "done" or "progress" or "todo")
-            ProgressFilter = filter;
-    }
 
     partial void OnAccountNameChanged(string? value) => OnPropertyChanged(nameof(AccountInitial));
 
@@ -234,7 +159,7 @@ public partial class MainViewModel
         RealmLatency = online == 0 ? "" : $"{Services.Where(s => s.Status.Online).Max(s => s.Status.LatencyMs)} ms";
     }
 
-    /// <summary>Fetches the profile's news, status, patch notes, milestones and phase 1 feed.</summary>
+    /// <summary>Fetches the profile's news, status, patch notes and phase 1 feed.</summary>
     [RelayCommand]
     public async Task RefreshFeed()
     {
@@ -247,19 +172,10 @@ public partial class MainViewModel
         News.Clear();
         PatchNotes.Clear();
         SelectedPatchNote = null;
-        _allMilestoneDays.Clear();
-        FilteredMilestoneDays.Clear();
-        HasMilestones = false;
-        MilestoneCountText = "";
-        _allPhase1Sections.Clear();
-        FilteredPhase1Sections.Clear();
-        Phase1Groups.Clear();
         HasPhase1 = false;
-        Phase1UpdatedText = "";
         Phase1SummaryText = "";
         Phase1PercentText = "";
         Phase1DoneRatio = 0;
-        Phase1Url = null;
         ServerNotice = null;
 
         if (r.Feed is not { } feed)
@@ -280,81 +196,24 @@ public partial class MainViewModel
         if (PatchNotes.Count > 0)
             SelectPatchNote(PatchNotes[0]);
 
-        foreach (FeedMilestoneDay day in feed.Milestones)
-            _allMilestoneDays.Add(new MilestoneDayGroup(day));
-        RebuildMilestoneFilter();
-
         if (feed.Phase1 is { } ph)
             ApplyPhase1(ph);
     }
 
-    void RebuildMilestoneFilter()
-    {
-        FilteredMilestoneDays.Clear();
-        int shown = 0;
-        int total = 0;
-        foreach (MilestoneDayGroup day in _allMilestoneDays)
-        {
-            total += day.Items.Count;
-            List<MilestoneEntryItem> items = MilestoneFilter == "all"
-                ? day.Items
-                : day.Items.Where(it => string.Equals(it.BadgeKind, MilestoneFilter, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (items.Count > 0)
-            {
-                shown += items.Count;
-                FilteredMilestoneDays.Add(new MilestoneDayGroup(day.Date, day.Url, items));
-            }
-        }
-        HasMilestones = FilteredMilestoneDays.Count > 0;
-        MilestoneCountText = total == 0 ? "" : MilestoneFilter == "all"
-            ? $"{total} milestones across {_allMilestoneDays.Count} days"
-            : $"{shown} of {total} milestones";
-    }
-
     void ApplyPhase1(FeedPhase1 ph)
     {
-        foreach (FeedProgressGroup g in ph.Groups)
-            Phase1Groups.Add(new Phase1GroupVm(g));
+        var items = ph.Sections.SelectMany(section => section.Items).ToList();
+        if (items.Count == 0) return;
 
-        int totalDone = 0;
-        int totalProg = 0;
-        int totalAll = 0;
-        foreach (FeedPhase1Section sec in ph.Sections)
-        {
-            var vm = new Phase1SectionVm(sec);
-            _allPhase1Sections.Add(vm);
-            totalDone += vm.DoneCount;
-            totalProg += vm.ProgressCount;
-            totalAll += vm.AllCount;
-        }
-
-        if (totalAll > 0)
-        {
-            double pct = 100.0 * totalDone / totalAll;
-            Phase1DoneRatio = pct;
-            Phase1PercentText = $"{Math.Round(pct)}%";
-            Phase1SummaryText = $"{totalDone} of {totalAll} parts working and tested · {totalProg} in progress";
-        }
-        Phase1UpdatedText = LocalDateTimeFormat.ToLocal(ph.UpdatedAt, ph.Updated ?? ph.UpdatedLabel) is { } p1Local
-            ? $"Updated {LocalDateTimeFormat.MediumDate(DateOnly.FromDateTime(p1Local.DateTime))}"
-            : ph.UpdatedLabel ?? ph.Updated ?? "";
-        Phase1Url = ph.Url;
-        HasPhase1 = _allPhase1Sections.Count > 0;
-        RebuildProgressFilter();
+        int done = items.Count(item => item.Status == "done");
+        int ongoing = items.Count(item => item.Status == "progress");
+        Phase1DoneRatio = 100.0 * done / items.Count;
+        Phase1PercentText = $"{Math.Round(Phase1DoneRatio)}%";
+        Phase1SummaryText = $"{done} of {items.Count} parts working and tested · {ongoing} in progress · Open on website ↗";
+        HasPhase1 = true;
     }
 
-    void RebuildProgressFilter()
-    {
-        FilteredPhase1Sections.Clear();
-        foreach (Phase1SectionVm sec in _allPhase1Sections)
-        {
-            List<Phase1RowVm> items = ProgressFilter == "all"
-                ? sec.Items
-                : sec.Items.Where(it => it.Status == ProgressFilter).ToList();
-            if (items.Count > 0)
-                FilteredPhase1Sections.Add(new Phase1SectionVm(sec.Title, sec.DoneCount, sec.AllCount, items));
-        }
-    }
+    public string Phase1Url => "https://nexusascension.com/phase1";
 
     [RelayCommand]
     void OpenNews(NewsItem? item) => OpenExternalUrl(item?.Url);
@@ -479,151 +338,5 @@ public sealed partial class PatchNoteItem : ObservableObject
         if (FixedItems.Count > 0) parts.Add($"{FixedItems.Count} fixed");
         if (ChangedItems.Count > 0) parts.Add($"{ChangedItems.Count} notes");
         CountsText = string.Join(" · ", parts);
-    }
-}
-
-public sealed class MilestoneDayGroup
-{
-    public string Date { get; }
-    public string? Url { get; }
-    public bool HasUrl => Url is not null;
-    public List<MilestoneEntryItem> Items { get; }
-    public string CountText => $"{Items.Count} {(Items.Count == 1 ? "entry" : "entries")}";
-
-    public MilestoneDayGroup(FeedMilestoneDay day)
-        : this(FormatDayDate(day), day.Url, day.Items.Select(i => new MilestoneEntryItem(i)).ToList()) { }
-
-    static string FormatDayDate(FeedMilestoneDay day) =>
-        LocalDateTimeFormat.ToLocal(day.PublishedAt, day.Date) is { } local
-            ? LocalDateTimeFormat.LongDate(DateOnly.FromDateTime(local.DateTime))
-            : day.Date;
-
-    public MilestoneDayGroup(string date, string? url, List<MilestoneEntryItem> items)
-    {
-        Date = date;
-        Url = url;
-        Items = items;
-    }
-}
-
-public sealed class MilestoneEntryItem
-{
-    public string Title { get; }
-    public string Summary { get; }
-    public string? BadgeKind { get; }
-    public string BadgeText { get; }
-    public bool HasBadge { get; }
-    public string BadgeBackground { get; }
-    public string BadgeBorder { get; }
-    public string BadgeForeground { get; }
-
-    public MilestoneEntryItem(FeedMilestoneItem item)
-    {
-        Title = item.Title;
-        Summary = item.Summary ?? "";
-        BadgeKind = item.BadgeKind;
-        BadgeText = (item.BadgeText ?? "").ToUpperInvariant();
-        HasBadge = !string.IsNullOrEmpty(BadgeText);
-        if (string.Equals(BadgeKind, "client", StringComparison.OrdinalIgnoreCase))
-        {
-            BadgeBackground = "#222FE0D4";
-            BadgeBorder = "#662FE0D4";
-            BadgeForeground = "#8DF5EE";
-        }
-        else
-        {
-            BadgeBackground = "#225AB8FF";
-            BadgeBorder = "#665AB8FF";
-            BadgeForeground = "#A8DCFF";
-        }
-    }
-}
-
-public sealed class Phase1GroupVm
-{
-    public string Label { get; }
-    public string RatioText { get; }
-    public string DetailText { get; }
-    public double Percent { get; }
-
-    public Phase1GroupVm(FeedProgressGroup g)
-    {
-        Label = g.Label;
-        int total = g.Done + g.Progress + g.Todo;
-        RatioText = $"{g.Done}/{total}";
-        DetailText = $"{g.Done}/{total} done";
-        Percent = total > 0 ? 100.0 * g.Done / total : 0;
-    }
-}
-
-public sealed class Phase1SectionVm
-{
-    public string Title { get; }
-    public int DoneCount { get; }
-    public int ProgressCount { get; }
-    public int AllCount { get; }
-    public string CountText => $"{DoneCount} / {AllCount} done";
-    public List<Phase1RowVm> Items { get; }
-
-    public Phase1SectionVm(FeedPhase1Section sec)
-    {
-        Title = sec.Title;
-        Items = sec.Items.Select(i => new Phase1RowVm(i)).ToList();
-        DoneCount = Items.Count(i => i.Status == "done");
-        ProgressCount = Items.Count(i => i.Status == "progress");
-        AllCount = Items.Count;
-    }
-
-    public Phase1SectionVm(string title, int doneCount, int allCount, List<Phase1RowVm> items)
-    {
-        Title = title;
-        DoneCount = doneCount;
-        AllCount = allCount;
-        Items = items;
-    }
-}
-
-public sealed class Phase1RowVm
-{
-    public string Name { get; }
-    public string Sub { get; }
-    public bool HasSub => !string.IsNullOrEmpty(Sub);
-    public string Status { get; }
-    public string StatusLabel { get; }
-    public string StatusBackground { get; }
-    public string StatusBorder { get; }
-    public string StatusForeground { get; }
-    public string Fact { get; }
-    public bool HasFact => !string.IsNullOrEmpty(Fact);
-    public bool HasQuests { get; }
-    public string QuestText { get; }
-    public string QuestLabel { get; }
-    public bool HasQuestLabel => !string.IsNullOrEmpty(QuestLabel);
-    public double QuestPercent { get; }
-
-    public Phase1RowVm(FeedPhase1Item item)
-    {
-        Name = item.Name;
-        Sub = item.Sub ?? "";
-        Status = item.Status;
-        Fact = item.Fact ?? "";
-        (StatusLabel, StatusBackground, StatusBorder, StatusForeground) = Status switch
-        {
-            "done" => ("DONE", "#1F3DDC84", "#663DDC84", "#7DF0B2"),
-            "progress" => ("IN PROGRESS", "#24FF9F1C", "#70FF9F1C", "#FFD085"),
-            _ => ("TO DO", "#1F62798A", "#4D62798A", "#9DB3BF"),
-        };
-        if (item.Quests is { Total: > 0 } q)
-        {
-            HasQuests = true;
-            QuestText = $"{q.Done} / {q.Total} quests";
-            QuestLabel = q.Label ?? "";
-            QuestPercent = 100.0 * q.Done / q.Total;
-        }
-        else
-        {
-            QuestText = "";
-            QuestLabel = "";
-        }
     }
 }

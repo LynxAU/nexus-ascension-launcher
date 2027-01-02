@@ -262,14 +262,14 @@
                 </Grid>
             </Border>
         </Grid>
-        <Grid RowDefinitions="75,*,12,*,12,*" ColumnDefinitions="*,16,*" IsVisible="{Binding ShowAddons}">
+        <Grid RowDefinitions="75,*,12,*" ColumnDefinitions="*,16,*" IsVisible="{Binding ShowAddons}">
             <StackPanel Grid.ColumnSpan="3" Spacing="5">
                 <TextBlock Text="ADDONS" FontSize="26" FontWeight="Black" LetterSpacing="1" Foreground="White"/>
                 <TextBlock Text="Choose which bundled addons load the next time you start WildStar." Foreground="{StaticResource NxTextSecondaryBrush}" FontSize="14"/>
             </StackPanel>
             <StackPanel Grid.Column="2" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="7" Margin="0,0,0,14" VerticalAlignment="Center">
                 <TextBlock Text="{Binding EnabledCount}" FontWeight="Bold" Foreground="#64DFFF" FontSize="18"/>
-                <TextBlock Text="/ 6 ENABLED" Classes="caption" VerticalAlignment="Center"/>
+                <TextBlock Text="/ 4 ENABLED" Classes="caption" VerticalAlignment="Center"/>
             </StackPanel>
             <Border Grid.Row="1" Grid.Column="0" Classes="glass" Padding="20,8" Classes.enabled="{Binding AutoEnter}">
                 <Grid ColumnDefinitions="74,*,Auto">
@@ -317,30 +317,6 @@
                         <TextBlock Text="Follow a leveling route with quest tips and waypoints. Open with /guide." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
                     </StackPanel>
                     <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusGuide, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus Guide"/>
-                </Grid>
-            </Border>
-            <Border Grid.Row="5" Grid.Column="0" Classes="glass" Padding="20,8" Classes.enabled="{Binding NexusHousing}">
-                <Grid ColumnDefinitions="74,*,Auto">
-                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#66ffd168" BorderThickness="1" Background="#16ffd168" HorizontalAlignment="Left">
-                        <Image Width="30" Source="/Assets/Brand/house.png"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
-                        <TextBlock Text="Nexus Housing" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
-                        <TextBlock Text="Access Skyplot tools for your home on Nexus." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
-                    </StackPanel>
-                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusHousing, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus Housing"/>
-                </Grid>
-            </Border>
-            <Border Grid.Row="5" Grid.Column="2" Classes="glass" Padding="20,8" Classes.enabled="{Binding NexusUIFixes}">
-                <Grid ColumnDefinitions="74,*,Auto">
-                    <Border Width="56" Height="56" CornerRadius="10" BorderBrush="#6673acff" BorderThickness="1" Background="#1673acff" HorizontalAlignment="Left">
-                        <Image Width="30" Source="/Assets/Brand/panels-top-left.png"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0">
-                        <TextBlock Text="Nexus UI Fixes" FontSize="17" FontWeight="Bold" Foreground="#F4F8FF"/>
-                        <TextBlock Text="Fix quest tracking, map markers and other interface issues." FontSize="13" LineHeight="18" Foreground="#B2C2D9" TextWrapping="Wrap"/>
-                    </StackPanel>
-                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NexusUIFixes, Mode=TwoWay}" OnContent="On" OffContent="Off" VerticalAlignment="Center" AutomationProperties.Name="Nexus UI Fixes"/>
                 </Grid>
             </Border>
         </Grid>

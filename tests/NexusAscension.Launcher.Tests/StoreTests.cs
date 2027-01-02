@@ -166,6 +166,25 @@ public class StoreTests
         }
     }
 
+    [Fact]
+    public void SignInStore_File_Is_Created_Private()
+    {
+        using var dir = new TempDir();
+        var home = new LauncherHome(dir.Sub("home"));
+        var secrets = new FileSecretStore(Path.Combine(home.Dir, "secrets.json"));
+        var store = new SignInStore(home, secrets);
+        Assert.True(store.Save(new StoredSignIn
+        {
+            ApiUrl = "https://login.nexusascension.com:23180/",
+            Login = "tester@example.invalid",
+            AccountName = "Tester",
+            DeviceId = "dev-1",
+        }, "secret-value"));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(home.SignInsPath));
+        Assert.False(File.Exists(home.SignInsPath + ".tmp"));
+    }
+
     /// <summary>A stand-in secret-tool: a shell script keeping secrets in a folder, logging its argv.</summary>
     static string FakeSecretTool(TempDir dir, bool working)
     {

@@ -85,6 +85,19 @@ public sealed class SignInStore(LauncherHome home, ISecretStore secrets)
         }
     }
 
+    // A late refresh must never recreate a forgotten device or overwrite a replacement sign-in.
+    internal void UpdateAccountName(StoredSignIn signIn, string name)
+    {
+        lock (_lock)
+        {
+            FileShape f = Read();
+            int i = f.SignIns.FindIndex(s => s.ApiUrl == Normalize(signIn.ApiUrl) && s.DeviceId == signIn.DeviceId);
+            if (i < 0 || f.SignIns[i].AccountName == name) return;
+            f.SignIns[i] = f.SignIns[i] with { AccountName = name };
+            Write(f);
+        }
+    }
+
     /// <summary>Keeps the last login for the form without remembering a sign-in.</summary>
     public void SaveLastLogin(string login)
     {
@@ -127,9 +140,15 @@ public sealed class SignInStore(LauncherHome home, ISecretStore secrets)
         {
             home.Ensure();
             string tmp = home.SignInsPath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(f, new JsonSerializerOptions { WriteIndented = true }));
+            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var fs = new FileStream(tmp, options))
+            {
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                JsonSerializer.Serialize(fs, f, new JsonSerializerOptions { WriteIndented = true });
+            }
             File.Move(tmp, home.SignInsPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

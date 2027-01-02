@@ -1849,11 +1849,75 @@ A:HandleBugiPayload("retest", {ok = true, id = 47, fixed = false})
 assert_eq(A.tCurrentDetail.retest.last_fixed, false)
 A.nSelectedTicketId = 47
 A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "NAQA ACCESS 0"}}})
+assert_eq(A.bQaAccess, false)
+assert_eq(A.bTemplateCharactersAccess, false)
+assert_true(not A.wndRetestGoto:IsShown(), "RetestGotoBtn stays hidden on bare NAQA ACCESS 0")
 A:OnRetestGoto()
 assert_eq(#sent_commands, 1)
 A:OnChatMessage(sys_chan, {arMessageSegments = {{strText = "NAQA ACCESS 1"}}})
+assert_eq(A.bQaAccess, true)
+assert_eq(A.bTemplateCharactersAccess, false)
+assert_true(A.wndRetestGoto:IsShown(), "RetestGotoBtn shows on bare NAQA ACCESS 1")
 A:OnRetestGoto()
 assert_eq(sent_commands[2], "/s !qa goto ticket 47")
+
+-- Alpha Pack probe lines with trailing JSON and NAPLACEMENT ACCESS probes must be suppressed
+-- in chat and parsed cleanly for both public (0) and Alpha Pack (1) accounts.
+do
+	local say_chan = { GetType = function() return ChatSystemLib.ChatChannel_Say end }
+	local qa_pub = 'NAQA ACCESS 0 {"template_characters":false}'
+	local qa_alpha_tpl = 'NAQA ACCESS 1 {"template_characters":true}'
+	local qa_alpha_notpl = 'NAQA ACCESS 1 {"template_characters":false}'
+	local place_pub = "NAPLACEMENT ACCESS 0"
+	local place_alpha = "NAPLACEMENT ACCESS 1"
+
+	for _, line in ipairs({ "NAQA ACCESS 0", "NAQA ACCESS 1", qa_pub, qa_alpha_tpl, qa_alpha_notpl, place_pub, place_alpha }) do
+		assert_true(
+			A.ShouldSuppressChatMessage(sys_chan, { arMessageSegments = { { strText = line } } }),
+			"system probe line must be suppressed: " .. line
+		)
+		assert_true(
+			not A.ShouldSuppressChatMessage(say_chan, { arMessageSegments = { { strText = line } } }),
+			"non-system channel must not be suppressed: " .. line
+		)
+	end
+	assert_true(not A.ShouldSuppressChatMessage(sys_chan, { arMessageSegments = { { strText = "NAQA ACCESS 10" } } }))
+	assert_true(not A.ShouldSuppressChatMessage(sys_chan, { arMessageSegments = { { strText = "NAPLACEMENT ACCESS 2" } } }))
+
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = qa_pub } } })
+	assert_eq(A.bQaAccess, false)
+	assert_eq(A.bTemplateCharactersAccess, false)
+	assert_true(not A.wndRetestGoto:IsShown(), "public NAQA ACCESS 0 JSON keeps RetestGotoBtn hidden")
+	sent_commands = {}
+	A:OnRetestGoto()
+	assert_eq(#sent_commands, 0, "public account cannot trigger !qa goto ticket")
+
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = qa_alpha_tpl } } })
+	assert_eq(A.bQaAccess, true)
+	assert_eq(A.bTemplateCharactersAccess, true)
+	assert_true(A.wndRetestGoto:IsShown(), "Alpha Pack NAQA ACCESS 1 JSON shows RetestGotoBtn")
+	A:OnRetestGoto()
+	assert_eq(sent_commands[1], "/s !qa goto ticket 47")
+
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = qa_alpha_notpl } } })
+	assert_eq(A.bQaAccess, true)
+	assert_eq(A.bTemplateCharactersAccess, false)
+	assert_true(A.wndRetestGoto:IsShown())
+
+	-- NAPLACEMENT ACCESS 0 revokes placement access cleanly if previously allowed;
+	-- NAPLACEMENT ACCESS 1 alone does not bypass [NA-PLACE] hello capability negotiation.
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = '[NA-PLACE] hello {"allowed":true}' } } })
+	assert_eq(A.bPlacementAllowed, true)
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = place_pub } } })
+	assert_eq(A.bPlacementAllowed, false)
+	assert_true(not A.wndPlacementBtn:IsShown(), "NAPLACEMENT ACCESS 0 hides PlacementModeBtn")
+	assert_true(not A.wndPlacement:IsShown(), "NAPLACEMENT ACCESS 0 closes PlacementForm")
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = place_alpha } } })
+	assert_eq(A.bPlacementAllowed, false, "NAPLACEMENT ACCESS 1 alone must not enable Placement Studio without hello")
+
+	-- Reset back to public state cleanly for subsequent tests.
+	A:OnChatMessage(sys_chan, { arMessageSegments = { { strText = qa_pub } } })
+end
 
 -- Only an advertised, open, selected ticket can be withdrawn. Neither cancel,
 -- a stale confirmation nor a double-click may send another command.

@@ -312,6 +312,25 @@ public sealed partial class AscensionAuthClient : IDisposable
             && num > 0 && num < (1L << 48);
     }
 
+    sealed record AccountNameReply([property: JsonPropertyName("account_name")] string? AccountName);
+
+    /// <summary>Refresh the display name without minting a game login. Older servers may lack this endpoint.</summary>
+    public async Task<string?> GetAccountNameAsync(string deviceId, string deviceSecret, CancellationToken ct = default)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "v1/launcher/me");
+            req.Headers.Authorization = BearerDevice(deviceId, deviceSecret);
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            string? name = (await resp.Content.ReadFromJsonAsync<AccountNameReply>(ct))?.AccountName;
+            return name is { Length: >= 3 and <= 64 } && char.IsAsciiLetterOrDigit(name[0])
+                && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-') ? name : null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or FormatException) { return null; }
+    }
+
     static AuthenticationHeaderValue BearerDevice(string deviceId, string deviceSecret) =>
         new("Bearer", $"{deviceId}.{deviceSecret}");
 

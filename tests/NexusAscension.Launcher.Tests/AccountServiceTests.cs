@@ -16,6 +16,48 @@ public class AccountServiceTests
     }
 
     [Fact]
+    public async Task Restore_Refreshes_Renamed_Account_Without_Launching_Or_Replacing_Device()
+    {
+        using var srv = new FakeAuthd().WithAccount("Current_Name", "rename@example.invalid", Pw);
+        using var dir = new TempDir();
+        var (_, store) = Folder(dir);
+        var profile = ProfileFor(srv);
+        var account = new AccountService(profile, store);
+        Assert.True((await account.SignInAsync("rename@example.invalid", Pw, remember: true)).Ok);
+        var saved = store.Load(profile.AuthApiUrl)!.Value;
+        Assert.True(store.Save(saved.SignIn with { AccountName = "Player_0123456789" }, saved.Secret));
+
+        var restored = new AccountService(profile, store);
+        Assert.Equal("Player_0123456789", restored.Restore());
+        Assert.Equal("Current_Name", await restored.RefreshAccountNameAsync());
+        Assert.Equal("Current_Name", restored.AccountName);
+        Assert.Equal("Current_Name", new AccountService(profile, store).Restore());
+        Assert.Equal(saved, store.Load(profile.AuthApiUrl)!.Value);
+        Assert.Equal("rename@example.invalid", store.LastLogin);
+        Assert.DoesNotContain(srv.Requests, r => r.Path == "/v1/launcher/launch");
+
+        srv.Devices.Values.Single().Revoked = true;
+        Assert.Null(await restored.RefreshAccountNameAsync());
+        Assert.Equal("Current_Name", restored.AccountName);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    [InlineData("""{"account_name":"private@example.invalid"}""")]
+    public async Task Invalid_Name_Refresh_Leaves_Cached_Name_Alone(string body)
+    {
+        using var srv = new FakeAuthd().WithAccount("Probe_One", "one@example.invalid", Pw);
+        using var dir = new TempDir();
+        var (_, store) = Folder(dir);
+        var account = new AccountService(ProfileFor(srv), store);
+        Assert.True((await account.SignInAsync("Probe_One", Pw, remember: true)).Ok);
+        srv.Files["/v1/launcher/me"] = body;
+        Assert.Null(await account.RefreshAccountNameAsync());
+        Assert.Equal("Probe_One", account.AccountName);
+    }
+
+    [Fact]
     public async Task Remembered_SignIn_Stores_No_Password_And_Restores()
     {
         using var srv = new FakeAuthd().WithAccount("Probe_One", "one@example.invalid", Pw);

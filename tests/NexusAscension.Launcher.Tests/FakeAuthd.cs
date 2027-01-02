@@ -148,6 +148,12 @@ public sealed class FakeAuthd : IDisposable
                 Reply(ctx, 429, $"{{\"error\":\"rate_limited\",\"retry_seconds\":{wait}}}");
                 return;
             }
+            if (ctx.Request.HttpMethod == "GET" && path == "/v1/launcher/me")
+            {
+                if (AuthenticateBearer(ctx) is { } device)
+                    Reply(ctx, 200, JsonSerializer.Serialize(new { account_name = device.Account }));
+                return;
+            }
             if (path == "/v1/launcher/template-characters")
             {
                 if (AuthenticateBearer(ctx) == null) return;

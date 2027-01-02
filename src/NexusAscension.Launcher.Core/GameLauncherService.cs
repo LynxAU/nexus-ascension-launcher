@@ -214,7 +214,21 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
             foreach (string dir in UserAddonDirsOverride ?? GameSettings.WildStarAddonDirs(WinePrefix))
                 destinations.Add(Path.GetFullPath(dir));
 
-            var disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Old bundles can survive an in-place update. Do not deploy them again,
+            // even if the source folder still contains their manifests.
+            string? retirementWarning = null;
+            foreach (string root in destinations)
+                foreach (string name in RetiredAddons)
+                {
+                    try { ParkRetiredManifest(Path.Combine(root, name), name); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // A locked legacy copy must not prevent installation of the other addons.
+                        retirementWarning ??= $"Could not disable the old {name} addon. Close WildStar and try again.";
+                    }
+                }
+
+            var disabled = new HashSet<string>(RetiredAddons, StringComparer.OrdinalIgnoreCase);
             foreach (string name in SwitchableAddons)
             {
                 if (config.DisabledAddons.Contains(name, StringComparer.OrdinalIgnoreCase))
@@ -306,7 +320,7 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
                     }
                 }
             }
-            return foundBundle ? new(copied, [.. names], null) : new(0, [], "The addon folder is empty; nothing deployed.");
+            return foundBundle ? new(copied, [.. names], retirementWarning) : new(0, [], "The addon folder is empty; nothing deployed.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -317,8 +331,34 @@ public sealed class GameLauncherService(LauncherConfig config, Func<string, stri
     // Only known bundle names are ever turned into paths. Preserve the addon's files
     // and user changes. WildStar discovers an addon by its toc.xml manifest.
     public static IReadOnlyList<string> SwitchableAddons { get; } =
-        ["AutoEnter", "NexusBugReport", "NexusGuide", "NexusHousing", "NexusUIFixes"];
+        ["AutoEnter", "NexusBugReport", "NexusGuide"];
     const string SuspendedManifest = "toc.xml.nexus-disabled";
+
+    static readonly string[] RetiredAddons = ["NexusHousing", "NexusUIFixes"];
+
+    // Keep scripts, settings and existing backups. A folder name alone does not identify our addon.
+    static void ParkRetiredManifest(string folder, string name)
+    {
+        var manifest = new FileInfo(Path.Combine(folder, "toc.xml"));
+        if (!manifest.Exists || manifest.Length > 4096 || manifest.LinkTarget is not null ||
+            manifest.Directory!.LinkTarget is not null)
+            return;
+        try
+        {
+            var root = System.Xml.Linq.XDocument.Load(manifest.FullName).Root;
+            if (root?.Name != "Addon" || (string?)root.Attribute("Author") != "Nexus Ascension" ||
+                (string?)root.Attribute("Name") != name ||
+                (string?)root.Element("Script")?.Attribute("Name") != name + ".lua")
+                return;
+            string parked = Path.Combine(folder, SuspendedManifest);
+            if (File.Exists(parked))
+                parked = Path.Combine(folder, "toc.xml.nexus-retired");
+            if (File.Exists(parked))
+                parked += "." + Guid.NewGuid().ToString("N");
+            manifest.MoveTo(parked);
+        }
+        catch (System.Xml.XmlException) { } // leave unrecognised files alone
+    }
 
     static void SyncManifest(string folder, bool enabled)
     {

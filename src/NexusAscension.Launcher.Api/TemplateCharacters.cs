@@ -24,7 +24,11 @@ public sealed partial class AscensionAuthClient
 {
     const string TemplatePath = "v1/launcher/template-characters";
     public const string TemplatesForbidden = "Character templates are unavailable for this account.";
+    public const string TemplatesAlphaOnly = "Character templates require Alpha Pack access.";
+    public const string TemplatesDisabled = "Character templates are currently disabled on this realm.";
     public const string CreationUnconfirmed = "Creation could not be confirmed. Check character select before trying again.";
+
+    public static bool IsTemplateAccessDenied(string? error) => error is TemplatesForbidden or TemplatesAlphaOnly or TemplatesDisabled;
     static readonly JsonSerializerOptions TemplateJson = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     public Task<AscensionResult<TemplateCatalog>> TemplateCatalogAsync(string id, string secret, CancellationToken ct = default) =>
@@ -62,7 +66,15 @@ public sealed partial class AscensionAuthClient
                 return new(null, "Sign in again to create a character.", error?.Error is "device_revoked" or "device_expired");
             }
             if (response.StatusCode == HttpStatusCode.Forbidden)
-                return new(null, TemplatesForbidden);
+            {
+                var error = await ReadErrorAsync(response, ct);
+                return new(null, error?.Error switch
+                {
+                    "template_characters_disabled" => TemplatesDisabled,
+                    "alpha_tester_required" => TemplatesAlphaOnly,
+                    _ => TemplatesForbidden,
+                });
+            }
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 return new(null, "Too many requests. Wait a moment before trying again.");
             return new(null, (await ReadErrorAsync(response, ct))?.Error switch

@@ -23,7 +23,10 @@ public sealed record GameLogin(string? Login, string? Password, string? Warning)
 /// </summary>
 public sealed class AccountService(ServerProfile profile, SignInStore store, TimeSpan? timeout = null)
 {
-    sealed record Session(StoredSignIn SignIn, string Secret, bool Remembered);
+    sealed record Session(StoredSignIn SignIn, string Secret, bool Remembered)
+    {
+        public string Name { get; set; } = string.IsNullOrWhiteSpace(SignIn.AccountName) ? "Player" : SignIn.AccountName;
+    }
 
     Session? _current;
 
@@ -32,7 +35,25 @@ public sealed class AccountService(ServerProfile profile, SignInStore store, Tim
     public bool IsSignedIn => _current is not null;
 
     /// <summary>The account name to show, or null when signed out.</summary>
-    public string? AccountName => _current is { } s ? (s.SignIn.AccountName.Length > 0 ? s.SignIn.AccountName : s.SignIn.Login) : null;
+    public string? AccountName => _current?.Name;
+
+    public async Task<string?> RefreshAccountNameAsync(CancellationToken ct = default)
+    {
+        if (_current is not { } session) return null;
+        try
+        {
+            using var client = NewClient();
+            string? name = await client.GetAccountNameAsync(session.SignIn.DeviceId, session.Secret, ct);
+            if (name is null || !ReferenceEquals(session, _current)) return null;
+            if (session.Name != name)
+            {
+                session.Name = name;
+                if (session.Remembered) store.UpdateAccountName(session.SignIn, name);
+            }
+            return name;
+        }
+        catch (Exception ex) when (ex is ArgumentException or UriFormatException) { return null; }
+    }
 
     /// <summary>The last login typed, to pre-fill the sign-in form.</summary>
     public string LastLogin => store.LastLogin;

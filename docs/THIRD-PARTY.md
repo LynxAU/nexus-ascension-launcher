@@ -20,6 +20,7 @@ Apache License 2.0 (`src/NexusAscension.Launcher/Assets/Fonts/Roboto-LICENSE.txt
 
 ## Launcher artwork and controls
 
-The compass, HUD, wordmark and three news illustrations in `Assets/Brand` come from the Nexus Ascension website concept.
+The orbital W emblem (`Assets/Brand/nexus.png`, `Assets/icon.png`, `Assets/nexus-ascension.ico`, `Assets/Brand/sigil.webp`) is Matt's original Nexus Ascension logo.
+The HUD, wordmark and three news illustrations in `Assets/Brand` come from the Nexus Ascension website concept.
 The Home panorama is a new illustration generated with ImageGen for this launcher.
 Navigation, addon and control icons are rasterized from Lucide. See [Lucide license](lucide-license.txt).

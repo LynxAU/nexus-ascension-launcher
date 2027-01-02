@@ -6,7 +6,7 @@ local bar, home, plot, window = nil, {}, {}, {}
 local handlers, events, tutorials, seen = {}, {}, {}, {}
 local world, owner, warplot, count, plug, editing = 22, true, false, 0, 531, false
 local controls = {}
-local dir = "addons/NexusHousing/"
+local dir = "archive/NexusHousing/"
 local f = assert(io.open(dir.."NexusHousing.xml"))
 local xml = f:read("*a")
 f:close()

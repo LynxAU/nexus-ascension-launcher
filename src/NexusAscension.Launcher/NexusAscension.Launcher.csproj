@@ -5,6 +5,7 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\nexus-ascension.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

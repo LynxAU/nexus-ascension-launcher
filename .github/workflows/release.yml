@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.6.1 tests the code, builds the release files, attests them and publishes a GitHub Release.
+# Pushing a tag such as v0.9.15 tests the code, builds the release files, attests them and publishes a GitHub Release.
 # No repository secrets are used; the only credential is the workflow's own short-lived GITHUB_TOKEN.
 
 on:
@@ -28,8 +28,21 @@ jobs:
         run: |
           ver=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n1)
           test -n "$ver" && test "v$ver" = "$TAG" || { echo "tag $TAG does not match version '$ver'"; exit 1; }
+      - name: Guard public source and bundled addons
+        run: |
+          set -euo pipefail
+          if grep -rnE '192\.168\.1\.70|LanTest|lan-test' src/; then
+            echo "ERROR: LAN test profile reference leaked into public src/" >&2
+            exit 1
+          fi
+          actual=$(find addons -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | paste -sd, -)
+          expected="AutoEnter,NexusBugReport,NexusGamepad,NexusGuide"
+          if [ "$actual" != "$expected" ]; then
+            echo "ERROR: unexpected addons/ layout: got '$actual', expected '$expected'" >&2
+            exit 1
+          fi
       - name: Test
-        run: dotnet test tests/NexusAscension.Launcher.Tests -c Release
+        run: dotnet test tests/NexusAscension.Launcher.Tests -c Release -p:PublicRelease=true
 
   build:
     needs: test
@@ -50,15 +63,38 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out/win-x64 out/linux-x64 dist
-          dotnet publish src/NexusAscension.Launcher -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none -o out/win-x64
-          dotnet publish src/NexusAscension.Launcher -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none -o out/linux-x64
-          dotnet publish src/NexusAscension.Shim -c Release -p:DebugType=none -o out/shim
+          dotnet publish src/NexusAscension.Launcher -c Release -r win-x64 --self-contained -p:PublicRelease=true -p:PublishSingleFile=true -p:DebugType=none -o out/win-x64
+          dotnet publish src/NexusAscension.Launcher -c Release -r linux-x64 --self-contained -p:PublicRelease=true -p:PublishSingleFile=true -p:DebugType=none -o out/linux-x64
+          dotnet publish src/NexusAscension.Shim -c Release -p:PublicRelease=true -p:DebugType=none -o out/shim
           cp out/shim/NexusAscensionShim.exe out/linux-x64/
           rm -rf out/win-x64/addons out/linux-x64/addons
           cp -r addons out/win-x64/addons
           cp -r addons out/linux-x64/addons
           test ! -e out/win-x64/addons/addons
           test ! -e out/linux-x64/addons/addons
+          expected="AutoEnter,NexusBugReport,NexusGamepad,NexusGuide"
+          for dir in out/win-x64/addons out/linux-x64/addons; do
+            actual=$(find "$dir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | paste -sd, -)
+            if [ "$actual" != "$expected" ]; then
+              echo "ERROR: unexpected staged addons in $dir: got '$actual', expected '$expected'" >&2
+              exit 1
+            fi
+          done
+          python3 - <<'PY'
+          import pathlib, sys
+          needles = [b"192.168.1.70", b"lan-test", b"LanTest"]
+          patterns = []
+          for n in needles:
+              patterns.append((n.decode(), n))
+              patterns.append((n.decode() + " (utf-16le)", n.decode().encode("utf-16le")))
+          for p in ("out/win-x64/NexusAscension.Launcher.exe", "out/linux-x64/NexusAscension.Launcher"):
+              data = pathlib.Path(p).read_bytes()
+              for label, pat in patterns:
+                  if pat in data:
+                      print(f"ERROR: LAN leak '{label}' found in {p}", file=sys.stderr)
+                      sys.exit(1)
+          print("Binary LAN-leak scan clean (ASCII + UTF-16LE)")
+          PY
           cp packaging/linux/install-desktop-entry.sh out/linux-x64/
           cp LICENSE out/win-x64/ && cp LICENSE out/linux-x64/
           cp docs/lucide-license.txt out/win-x64/ && cp docs/lucide-license.txt out/linux-x64/

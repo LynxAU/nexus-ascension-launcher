@@ -70,7 +70,11 @@ public class TemplateCharacterTests
         using var server = new FakeAuthd();
         using var dir = new TempDir();
         var account = await SignIn(server, dir);
-        foreach (var response in new[] { (401, "{}"), (403, "{}"), (404, "{}"), (200, "invalid"), (200, "{}"),
+        foreach (var response in new[] { (401, "{}"), (403, "{}"),
+            (403, """{"error":"alpha_tester_required"}"""),
+            (403, """{"error":"template_characters_qa_only"}"""),
+            (403, """{"error":"template_characters_disabled"}"""),
+            (404, "{}"), (200, "invalid"), (200, "{}"),
             (200, Catalog.Replace("\"enabled\":true", "\"enabled\":false")),
             (200, Catalog.Replace("\"enabled\":true", "\"enabled\":true,\"allowed\":false")),
             (200, Catalog.Replace("167", "0")) })
@@ -87,7 +91,9 @@ public class TemplateCharacterTests
     [Theory]
     [InlineData(409, "name_taken", "name is taken")]
     [InlineData(409, "character_limit", "slots are full")]
+    [InlineData(403, "alpha_tester_required", "Alpha Pack")]
     [InlineData(403, "template_characters_qa_only", "unavailable")]
+    [InlineData(403, "template_characters_disabled", "disabled")]
     [InlineData(400, "invalid_race_class", "combination")]
     [InlineData(429, "rate_limited", "Wait")]
     [InlineData(503, "unavailable", "Check character select")]
@@ -153,6 +159,61 @@ public class TemplateCharacterTests
         await form.SubmitCommand.ExecuteAsync(null);
         Assert.False(form.Created);
         Assert.Single(server.Requests, r => r.Path == Endpoint);
+    }
+
+    [Fact]
+    public async Task Public_account_403_hides_templates_without_error_status_and_mid_session_revoke_clears_tab()
+    {
+        using var dir = new TempDir();
+        using var server = new FakeAuthd().WithAccount("PublicPlayer", "public@example.invalid", "correct horse 1");
+        var vm = MainViewModel.CreatePreview(dir.Sub("preview"));
+        vm.Config.GamePath = dir.Sub("empty");
+        vm.Config.Profiles.Add(ServerProfiles.OnHost("local", "Local", "127.0.0.1") with { AuthApiUrl = server.Url });
+        vm.Config.Profile = "local";
+        vm.ApplySettings(profileChanged: true);
+        Assert.True((await vm.Account.SignInAsync("PublicPlayer", "correct horse 1", false)).Ok);
+
+        // Public account receives 403 alpha_tester_required on GET: tab stays hidden and PlayStatus stays clean.
+        server.TemplateCatalog = (403, """{"error":"alpha_tester_required"}""");
+        vm.OnSignedIn("PublicPlayer", null);
+        for (int i = 0; i < 60 && server.Requests.Count(r => r.Path == Endpoint) == 0; i++)
+            await Task.Delay(25);
+        await Task.Delay(50);
+        Assert.False(vm.HasTemplates);
+        Assert.False(vm.IsTemplatesTab);
+        vm.SelectTabCommand.Execute("templates");
+        Assert.True(vm.IsPlayTab);
+        Assert.DoesNotContain("error", vm.PlayStatus, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Alpha Pack", vm.PlayStatus, StringComparison.OrdinalIgnoreCase);
+
+        // Alpha Pack account gets 200 catalog, then loses access (403 alpha_tester_required) on POST: tab clears cleanly.
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.HasTemplates) && vm.HasTemplates) ready.TrySetResult();
+        };
+        server.TemplateCatalog = (200, Catalog);
+        vm.OnSignedIn("PublicPlayer", null);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        vm.SelectTabCommand.Execute("templates");
+        Assert.True(vm.IsTemplatesTab);
+
+        server.TemplateCreation = (403, """{"error":"alpha_tester_required"}""");
+        var form = vm.Templates!;
+        form.Name = Request.Name;
+        await form.SubmitCommand.ExecuteAsync(null);
+        await form.SubmitCommand.ExecuteAsync(null);
+        Assert.False(form.Created);
+        Assert.False(vm.HasTemplates);
+        Assert.True(vm.IsPlayTab);
+        Assert.Contains("Alpha Pack", vm.PlayStatus);
+
+        // Template tab stays visible (disabled when HasTemplates is false) so players can access it once beta access opens.
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string mainWindow = File.ReadAllText(Path.Combine(repoRoot, "src", "NexusAscension.Launcher", "Views", "MainWindow.axaml"));
+        Assert.Contains("Content=\"TEMPLATE\"", mainWindow);
+        Assert.DoesNotContain("IsVisible=\"{Binding HasTemplates}\"", mainWindow);
+        Assert.Contains("IsEnabled=\"{Binding HasTemplates}\"", mainWindow);
     }
 
     [Fact]

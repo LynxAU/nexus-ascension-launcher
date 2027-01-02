@@ -170,12 +170,23 @@ public partial class MainViewModel : ObservableObject
     void RestoreSignIn()
     {
         if (_account.Restore() is { } name)
+        {
             OnSignedIn(name, null);
+            _ = RefreshAccountNameAsync(_account);
+        }
         else
         {
             AccountName = null;
             IsLoggedIn = false;
         }
+    }
+
+    async Task RefreshAccountNameAsync(AccountService account)
+    {
+        string? name = await account.RefreshAccountNameAsync();
+        if (name is null || !ReferenceEquals(account, _account) || !IsLoggedIn || name != account.AccountName) return;
+        AccountName = name;
+        Preferences?.UpdateAccount(Profile, name, account.SecretStoreKind, IsPreview ? null : SignOutAsync);
     }
 
     /// <summary>After the sign-in dialog (or a restored sign-in) succeeded.</summary>

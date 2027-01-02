@@ -119,7 +119,7 @@ public partial class MainWindow : Window
     void OnPlayProgressTapped(object? sender, TappedEventArgs e)
     {
         if (DataContext is MainViewModel vm)
-            vm.SelectTabCommand.Execute("progress");
+            vm.OpenExternalUrlCommand.Execute(vm.Phase1Url);
     }
 
     protected override void OnOpened(EventArgs e)

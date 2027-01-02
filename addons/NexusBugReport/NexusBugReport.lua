@@ -5,7 +5,7 @@
 --   /coords or /bugloc        print current Zone + Player X, Y, Z (and Target X, Y, Z) to local chat
 --
 -- On Send the addon builds one flat JSON document matching bugrelay's client fields:
---   {"addon":"NexusBugReport","version":"0.9.14","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
+--   {"addon":"NexusBugReport","version":"0.9.15","description":..., fps, latency_ms, resolution, ui_scale, language, lua_errors}
 -- and sends it through chat, which is what the server reads (crates/worldd/src/bugreport.rs):
 --   !bugp <key> <i>/<n> <chunk>      the JSON, in lines of at most 440 characters, one line every 100 ms
 --   !bug [-notarget] #<key>          triggers filing with the reassembled description and telemetry; "-notarget"
@@ -26,7 +26,7 @@ require "ChatSystemLib"
 local NexusBugReport = {}
 local MouseLook = NexusMouseLook
 
-local kAddonVersion  = "0.9.14"
+local kAddonVersion  = "0.9.15"
 local kMaxChars      = 8000   -- new report description limit
 local kReplyMaxChars = 4000   -- follow-up comment limit
 local kMinChars      = 10     -- the server refuses shorter reports
@@ -390,13 +390,42 @@ local function ExtractChatText(tMessage)
 	return table.concat(tParts)
 end
 
+local function ParseQaAccessLine(strLine)
+	if type(strLine) ~= "string" then return nil end
+	local strFlag, strRest = strLine:match("^NAQA ACCESS ([01])(.*)$")
+	if not strFlag then return nil end
+	if strRest == "" or strRest:match("^%s*$") then
+		return strFlag == "1", nil
+	end
+	local strJson = strRest:match("^%s+(.+)$")
+	if not strJson then return nil end
+	local vData, strErr = JsonDecode(strJson)
+	if strErr or type(vData) ~= "table" then
+		return strFlag == "1", nil
+	end
+	return strFlag == "1", vData
+end
+
+local function ParsePlacementAccessLine(strLine)
+	if type(strLine) ~= "string" then return nil end
+	local strFlag, strRest = strLine:match("^NAPLACEMENT ACCESS ([01])(.*)$")
+	if not strFlag then return nil end
+	if strRest == "" or strRest:match("^%s*$") or strRest:match("^%s+.+$") then
+		return strFlag == "1"
+	end
+	return nil
+end
+
 local function ShouldSuppressChatMessage(channel, tMessage)
 	local nType = channel and channel.GetType and channel:GetType() or nil
 	if ChatSystemLib and ChatSystemLib.ChatChannel_System and nType ~= nil and nType ~= ChatSystemLib.ChatChannel_System then
 		return false
 	end
 	local strText = ExtractChatText(tMessage)
-	return IsBugiChatLine(strText) or IsPlaceChatLine(strText) or strText:match("^NAQA ACCESS [01]$") ~= nil
+	return IsBugiChatLine(strText)
+		or IsPlaceChatLine(strText)
+		or ParseQaAccessLine(strText) ~= nil
+		or ParsePlacementAccessLine(strText) ~= nil
 end
 
 local function FormatStatusLabel(strCode)
@@ -683,6 +712,8 @@ NexusBugReport.IsBugiChatLine = IsBugiChatLine
 NexusBugReport.IsPlaceChatLine = IsPlaceChatLine
 NexusBugReport.ParseBugiLine = ParseBugiLine
 NexusBugReport.ParsePlaceLine = ParsePlaceLine
+NexusBugReport.ParseQaAccessLine = ParseQaAccessLine
+NexusBugReport.ParsePlacementAccessLine = ParsePlacementAccessLine
 NexusBugReport.NewBugiAssembler = NewBugiAssembler
 NexusBugReport.ReassembleBugiLine = ReassembleBugiLine
 NexusBugReport.ShouldSuppressChatMessage = ShouldSuppressChatMessage
@@ -1026,6 +1057,7 @@ function NexusBugReport:OnWorldEntered()
 	self.nHelloAttempts = 0
 	self.bTesterFeedback = false
 	self.bQaAccess = false
+	self.bTemplateCharactersAccess = false
 	self.nPendingRetest = nil
 	if self.timerRetest then self.timerRetest:Stop() self.timerRetest = nil end
 	if self.timerSimilar then self.timerSimilar:Stop() self.timerSimilar = nil end
@@ -1119,10 +1151,21 @@ function NexusBugReport:OnChatMessage(channel, tMessage)
 		if channel:GetType() ~= ChatSystemLib.ChatChannel_System then return end
 		local strLine = ExtractChatText(tMessage)
 
-		local strQa = strLine:match("^NAQA ACCESS ([01])$")
-		if strQa then
-			self.bQaAccess = strQa == "1"
+		local bQaAccess, tQaData = ParseQaAccessLine(strLine)
+		if bQaAccess ~= nil then
+			self.bQaAccess = bQaAccess
+			self.bTemplateCharactersAccess = bQaAccess and type(tQaData) == "table" and tQaData.template_characters == true or false
 			if self.wndRetestGoto then self.wndRetestGoto:Show(self.bQaAccess) end
+			return
+		end
+		local bPlaceAccess = ParsePlacementAccessLine(strLine)
+		if bPlaceAccess ~= nil then
+			if not bPlaceAccess and self.bPlacementAllowed then
+				self.bPlacementAllowed = false
+				self:UpdatePlacementGateUI()
+				self:RefreshPlacementReadout()
+				self:RefreshPlacementControls()
+			end
 			return
 		end
 		if IsBugiChatLine(strLine) then
@@ -4452,7 +4495,7 @@ function NexusBugReport:OnSlashPlace(_, strArgs)
 		self.bPlaceSlashPending = true
 		if self.bPlacementHelloAcked then
 			self.bPlaceSlashNotified = true
-			self:PrintPlaceNotice("Placement Studio is restricted to trusted placement testers. Re-checking access...")
+			self:PrintPlaceNotice("Placement Studio requires Alpha Pack access. Re-checking access...")
 		else
 			self.bPlaceSlashNotified = false
 			self:PrintPlaceNotice("Checking Placement Studio access...")
@@ -6359,7 +6402,7 @@ function NexusBugReport:HandlePlacePayload(strKind, vData)
 			if bAllowed then
 				self:OpenPlacementWindow()
 			elseif not bWasNotified then
-				self:PrintPlaceNotice("Placement Studio is only available to trusted placement testers.")
+				self:PrintPlaceNotice("Placement Studio requires Alpha Pack access.")
 			end
 		end
 		return

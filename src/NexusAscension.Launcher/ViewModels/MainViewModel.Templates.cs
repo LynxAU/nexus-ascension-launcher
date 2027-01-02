@@ -53,10 +53,10 @@ public partial class MainViewModel
             if (session == _templateSession)
             {
                 if (reply.Revoked) SignInExpired();
-                else if (reply.Error == AscensionAuthClient.TemplatesForbidden)
+                else if (reply.Error is { } err && AscensionAuthClient.IsTemplateAccessDenied(err))
                 {
                     ClearTemplates();
-                    PlayStatus = reply.Error;
+                    PlayStatus = err;
                 }
             }
             return reply;
