@@ -35,4 +35,10 @@
     <ProjectReference Include="..\NexusAscension.Launcher.Core\NexusAscension.Launcher.Core.csproj" />
     <ProjectReference Include="..\NexusAscension.Launcher.Gamepad\NexusAscension.Launcher.Gamepad.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>NexusAscension.Launcher.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
 </Project>

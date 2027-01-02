@@ -1,9 +1,13 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using NexusAscension.Launcher.Core;
 using NexusAscension.Launcher.Core.Updater;
+using NexusAscension.Launcher.Gamepad;
+using NexusAscension.Launcher.ViewModels;
 
 namespace NexusAscension.Launcher.Tests;
 
@@ -303,6 +307,206 @@ public class UpdaterTests : IDisposable
         File.Delete(Path.Combine(staged.StagingDir, UpdateInstaller.WindowsExe));
         Assert.NotNull(UpdateInstaller.Install(staged, exe, windows: true));
         Assert.Equal("OLD", File.ReadAllText(exe));
+    }
+
+    [Fact]
+    public void PrepareForSwap_Preloads_Process_And_Transitive_Dependencies()
+    {
+        UpdateInstaller.PrepareForSwap(typeof(MainViewModel).Assembly, typeof(GamepadBridgeService).Assembly);
+        HashSet<string> loaded = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(a => a.GetName().Name)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
+
+        Assert.Contains("System.Diagnostics.Process", loaded);
+        Assert.Contains("System.ComponentModel.Primitives", loaded);
+        Assert.Contains("Microsoft.Win32.Primitives", loaded);
+        if (OperatingSystem.IsLinux())
+            Assert.Contains("System.IO.Pipes", loaded);
+        if (OperatingSystem.IsWindows())
+            Assert.Contains("Microsoft.Win32.Registry", loaded);
+    }
+
+    [Fact]
+    public void SwapWindows_Retries_Transient_Lock_Before_Succeeding()
+    {
+        string exe = Existing("NexusAscension.Launcher.exe");
+        var staged = Stage(windows: true);
+        string newExe = Path.Combine(staged.StagingDir, UpdateInstaller.WindowsExe);
+        int moveNewAttempts = 0;
+        var waits = new List<TimeSpan>();
+
+        UpdateInstaller.SwapWindows(
+            exe,
+            newExe,
+            moveFile: (src, dst, overwrite) =>
+            {
+                if (src == newExe && ++moveNewAttempts <= 2)
+                    throw moveNewAttempts == 1 ? new IOException("AV scan lock") : new UnauthorizedAccessException("AV access lock");
+                File.Move(src, dst, overwrite);
+            },
+            sleep: waits.Add,
+            retryDelays: [TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(30)]);
+
+        Assert.Equal(3, moveNewAttempts);
+        Assert.Equal([TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20)], waits);
+        Assert.Equal("NEW", File.ReadAllText(exe));
+        Assert.Equal("OLD", File.ReadAllText(exe + UpdateInstaller.OldSuffix));
+    }
+
+    [Fact]
+    public void SwapWindows_Rolls_Back_On_Persistent_Move_Failure_Even_With_Transient_Rollback_Lock()
+    {
+        string exe = Existing("NexusAscension.Launcher.exe");
+        string old = exe + UpdateInstaller.OldSuffix;
+        var staged = Stage(windows: true);
+        string newExe = Path.Combine(staged.StagingDir, UpdateInstaller.WindowsExe);
+        int rollbackAttempts = 0;
+        var waits = new List<TimeSpan>();
+
+        Assert.Throws<IOException>(() => UpdateInstaller.SwapWindows(
+            exe,
+            newExe,
+            moveFile: (src, dst, overwrite) =>
+            {
+                if (src == newExe)
+                    throw new IOException("sharing violation");
+                if (src == old && dst == exe && ++rollbackAttempts == 1)
+                    throw new IOException("transient rollback lock");
+                File.Move(src, dst, overwrite);
+            },
+            sleep: waits.Add,
+            retryDelays: [TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10)]));
+
+        Assert.Equal(2, rollbackAttempts);
+        Assert.Equal(3, waits.Count); // 2 retries for newExe + 1 retry for rollback
+        Assert.Equal("OLD", File.ReadAllText(exe));
+        Assert.False(File.Exists(old));
+    }
+
+    [Fact]
+    public void SwapWindows_Does_Not_Retry_Missing_Staged_Exe_And_Restores_Old()
+    {
+        string exe = Existing("NexusAscension.Launcher.exe");
+        string missingNewExe = Path.Combine(_dir, "missing.exe");
+        var waits = new List<TimeSpan>();
+
+        Assert.Throws<FileNotFoundException>(() => UpdateInstaller.SwapWindows(
+            exe,
+            missingNewExe,
+            sleep: waits.Add,
+            retryDelays: [TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100)]));
+
+        Assert.Empty(waits);
+        Assert.Equal("OLD", File.ReadAllText(exe));
+        Assert.False(File.Exists(exe + UpdateInstaller.OldSuffix));
+    }
+
+    [Fact]
+    public void Restart_Retries_Transient_Errors_And_Appends_NoUpdate()
+    {
+        string exe = Path.Combine(_dir, "NexusAscension.Launcher.exe");
+        int attempts = 0;
+        ProcessStartInfo? captured = null;
+        var waits = new List<TimeSpan>();
+
+        bool ok = UpdateInstaller.RestartCore(
+            exe,
+            ["--profile", "public"],
+            startProcess: info =>
+            {
+                attempts++;
+                if (attempts == 1)
+                    throw new Win32Exception(32, "sharing violation");
+                if (attempts == 2)
+                    throw new IOException("transient scan lock");
+                captured = info;
+            },
+            sleep: waits.Add,
+            retryDelays: [TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(30)]);
+
+        Assert.True(ok);
+        Assert.Equal(3, attempts);
+        Assert.Equal([TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20)], waits);
+        Assert.NotNull(captured);
+        Assert.Equal(exe, captured!.FileName);
+        Assert.Equal(_dir, captured.WorkingDirectory);
+        Assert.Equal(["--profile", "public", "--no-update"], captured.ArgumentList.ToArray());
+    }
+
+    [Fact]
+    public void Restart_Returns_False_Without_Throwing_On_Persistent_Failure()
+    {
+        string exe = Path.Combine(_dir, "NexusAscension.Launcher.exe");
+        Exception[] errors =
+        [
+            new Win32Exception(5, "access denied"),
+            new FileNotFoundException("quarantined"),
+            new UnauthorizedAccessException("blocked"),
+            new InvalidOperationException("invalid"),
+        ];
+
+        foreach (Exception err in errors)
+        {
+            var waits = new List<TimeSpan>();
+            bool ok = UpdateInstaller.RestartCore(
+                exe,
+                [],
+                startProcess: _ => throw err,
+                sleep: waits.Add,
+                retryDelays: [TimeSpan.FromMilliseconds(5)]);
+
+            Assert.False(ok);
+            Assert.Equal(err is InvalidOperationException ? 0 : 1, waits.Count);
+        }
+    }
+
+    [Fact]
+    public async Task CompleteInstalledUpdate_Never_Reports_Check_Failed_After_Install_Succeeds()
+    {
+        var vm = new MainViewModel(new LauncherHome(_dir), null, startServices: false);
+        string exe = Path.Combine(_dir, "NexusAscension.Launcher.exe");
+        int? exitCode = null;
+
+        await vm.CompleteInstalledUpdateAsync(
+            "0.9.16",
+            exe,
+            shutdown: () => Task.CompletedTask,
+            restart: (_, _) => throw new FileNotFoundException("bundle mismatch"),
+            exit: code => exitCode = code);
+
+        Assert.Null(exitCode);
+        Assert.Equal("Updated to 0.9.16: restart the launcher to use it", vm.UpdateStatus);
+
+        await vm.CompleteInstalledUpdateAsync(
+            "0.9.16",
+            exe,
+            shutdown: () => Task.CompletedTask,
+            restart: (_, _) => false,
+            exit: code => exitCode = code);
+
+        Assert.Null(exitCode);
+        Assert.Equal("Updated to 0.9.16: restart the launcher to use it", vm.UpdateStatus);
+    }
+
+    [Fact]
+    public async Task CompleteInstalledUpdate_Still_Restarts_If_Shutdown_Throws()
+    {
+        var vm = new MainViewModel(new LauncherHome(_dir), null, startServices: false);
+        string exe = Path.Combine(_dir, "NexusAscension.Launcher.exe");
+        bool restartCalled = false;
+        int? exitCode = null;
+
+        await vm.CompleteInstalledUpdateAsync(
+            "0.9.16",
+            exe,
+            shutdown: () => Task.FromException(new FileNotFoundException("late shutdown assembly")),
+            restart: (path, _) => { restartCalled = path == exe; return true; },
+            exit: code => exitCode = code);
+
+        Assert.True(restartCalled);
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("failed", vm.UpdateStatus, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

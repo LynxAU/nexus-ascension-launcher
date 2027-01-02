@@ -25,6 +25,35 @@ public class TemplateCharacterTests
         return account;
     }
 
+    [Theory]
+    [InlineData(true, 10000, "1g", "0c")]
+    [InlineData(true, 0, "0c", "0c")]
+    [InlineData(false, 500000000, "50000g", "50000g")]
+    public async Task Create_another_uses_the_committed_wallet_and_zone_policy(bool once, long paid, string receipt, string next)
+    {
+        using var server = new FakeAuthd();
+        using var dir = new TempDir();
+        var account = await SignIn(server, dir);
+        var flag = once ? "true" : "false";
+        server.TemplateCatalog = (200, Catalog.Replace("\"access\":\"qa\"", $"\"credits_once_per_zone\":{flag}"));
+        server.TemplateCreation = (201, $$"""
+            {"id":123,"name":"Hara Algoroc","level":6,"zone":"algoroc","credits":{{paid}},"credits_once_per_zone":{{flag}}}
+            """);
+        var catalog = await account.TemplateCatalogAsync();
+        var vm = new TemplateCharacterViewModel(catalog.Value!, r => account.CreateTemplateAsync(r)) { Name = Request.Name };
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal(once, vm.Hint.Contains("once per zone"));
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.True(vm.Created, vm.Error);
+        Assert.EndsWith(receipt, vm.StartingGear);
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.EndsWith(next, vm.StartingGear);
+        vm.Faction = vm.Factions.Single(f => f.Id == 166);
+        Assert.Contains("5g", vm.StartingGear);
+        vm.Faction = vm.Factions.Single(f => f.Id == 167);
+        Assert.EndsWith(next, vm.StartingGear);
+    }
+
     [Fact]
     public async Task Signed_in_tester_reviews_then_creates_on_the_authenticated_device()
     {

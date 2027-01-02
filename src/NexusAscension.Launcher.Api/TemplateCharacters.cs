@@ -9,7 +9,7 @@ public sealed record TemplateZone(string Slug, string Name, int FactionId, int L
     public override string ToString() => $"{Name}   ·   Level {Level}";
 }
 
-public sealed record TemplateCatalog(bool Enabled, TemplateZone[] Zones, bool? Allowed = null)
+public sealed record TemplateCatalog(bool Enabled, TemplateZone[] Zones, bool? Allowed = null, bool CreditsOncePerZone = false)
 {
     public bool Available => Enabled && Allowed != false && Zones is { Length: > 0 }
         && Zones.All(z => z is { FactionId: 166 or 167, Level: >= 1 and <= 50, Credits: >= 0 }
@@ -18,7 +18,7 @@ public sealed record TemplateCatalog(bool Enabled, TemplateZone[] Zones, bool? A
 }
 
 public sealed record TemplateRequest(string Name, int Race, int Class, int Path, string Zone, int Sex);
-public sealed record CreatedCharacter(ulong Id, string Name, string Zone, int Level);
+public sealed record CreatedCharacter(ulong Id, string Name, string Zone, int Level, long? Credits = null, bool? CreditsOncePerZone = null);
 
 public sealed partial class AscensionAuthClient
 {

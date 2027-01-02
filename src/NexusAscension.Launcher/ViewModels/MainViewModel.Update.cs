@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using NexusAscension.Launcher.Core;
 using NexusAscension.Launcher.Core.Updater;
+using NexusAscension.Launcher.Gamepad;
 
 namespace NexusAscension.Launcher.ViewModels;
 
@@ -77,17 +78,55 @@ public partial class MainViewModel
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
         }
         UpdateStatus = $"Updating to {staged.Version}…";
-        string? problem = await Task.Run(() => UpdateInstaller.Install(staged, exe, OperatingSystem.IsWindows()), ct);
+        string? problem = await Task.Run(() =>
+        {
+            // Preload post-swap assemblies while the current single-file bundle is still on disk at exe.
+            UpdateInstaller.PrepareForSwap(typeof(MainViewModel).Assembly, typeof(GamepadBridgeService).Assembly);
+            return UpdateInstaller.Install(staged, exe, OperatingSystem.IsWindows());
+        }, ct);
         if (problem is not null)
         {
             UpdateStatus = $"Update check failed: {problem}";
             return;
         }
-        // an unremembered sign-in is revoked before this process goes, as on close
-        await ShutdownAsync();
-        string[] args = Environment.GetCommandLineArgs().Skip(1).ToArray();
-        if (UpdateInstaller.Restart(exe, args))
-            Environment.Exit(0);
-        UpdateStatus = $"Updated to {staged.Version}: restart the launcher to use it";
+        await CompleteInstalledUpdateAsync(staged.Version, exe);
+    }
+
+    internal async Task CompleteInstalledUpdateAsync(
+        string version,
+        string exe,
+        Func<Task>? shutdown = null,
+        Func<string, string[], bool>? restart = null,
+        Action<int>? exit = null)
+    {
+        // Once UpdateInstaller.Install succeeds, the new binary is already on disk: never misreport
+        // "Update check failed" if shutdown or restart hits an error.
+        try
+        {
+            // an unremembered sign-in is revoked before this process goes, as on close
+            await (shutdown ?? ShutdownAsync)();
+        }
+        catch
+        {
+            // Best-effort cleanup before restarting into the installed update.
+        }
+
+        bool restarted;
+        try
+        {
+            string[] args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            restarted = (restart ?? UpdateInstaller.Restart)(exe, args);
+        }
+        catch
+        {
+            restarted = false;
+        }
+
+        if (restarted)
+        {
+            (exit ?? Environment.Exit)(0);
+            return;
+        }
+        UpdateStatus = $"Updated to {version}: restart the launcher to use it";
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -43,11 +44,15 @@ public sealed partial class TemplateCharacterViewModel : ViewModelBase
     readonly TemplateZone[] _zones;
     readonly Func<TemplateRequest, Task<AscensionResult<CreatedCharacter>>> _create;
     TemplateRequest? _review;
+    bool _oncePerZone;
+    readonly Dictionary<string, long> _nextCredits = new();
+    long? _paid;
 
     public TemplateCharacterViewModel(TemplateCatalog catalog, Func<TemplateRequest, Task<AscensionResult<CreatedCharacter>>> create)
     {
         _create = create;
         _zones = catalog.Zones;
+        _oncePerZone = catalog.CreditsOncePerZone;
         Factions = AllFactions.Where(f => _zones.Any(z => z.FactionId == f.Id)).ToArray();
         Faction = Factions.First();
         Path = Paths.First();
@@ -95,8 +100,11 @@ public sealed partial class TemplateCharacterViewModel : ViewModelBase
         copper % 100 > 0 || copper == 0 ? $"{copper % 100}c" : "",
     }.Where(part => part.Length > 0));
 
+    long CreditsFor(TemplateZone z) => Created && _paid is { } paid
+        ? paid : _nextCredits.GetValueOrDefault(z.Slug, z.Credits);
+
     public string StartingGear => Zone is { } z
-        ? $"Green gear   ·   4 bags   ·   {FormatCredits(z.Credits)}" + (z.GrantsMount ? "   ·   Mount" : "")
+        ? $"Green gear   ·   4 bags   ·   {FormatCredits(CreditsFor(z))}" + (z.GrantsMount ? "   ·   Mount" : "")
         : "";
     public string? NameError => Name is not { Length: >= 2 and <= 32 } || Name.Trim() != Name ||
         Name.Contains("  ") || Name.Any(c => !char.IsAsciiLetter(c) && c != ' ')
@@ -105,7 +113,8 @@ public sealed partial class TemplateCharacterViewModel : ViewModelBase
     public bool CanEditReview => Reviewing && !Sending;
     public string ActionLabel => Sending ? "Creating…" : Created ? "Create another" : Reviewing ? "Confirm creation" : "Review character";
     public string Hint => Error ?? (Created ? "Ready to play. Select your new character at login."
-        : Sending ? "Waiting for the realm…" : Reviewing ? "Confirm to use one character slot on this account."
+        : Sending ? "Waiting for the realm…" : Reviewing && _oncePerZone ? "Uses one slot. Starting money is granted once per zone on this account."
+        : Reviewing ? "Confirm to use one character slot on this account."
         : NameError ?? "Your existing characters will stay unchanged.");
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -122,6 +131,7 @@ public sealed partial class TemplateCharacterViewModel : ViewModelBase
                 OnPropertyChanged(nameof(StartingGear));
                 break;
             case nameof(Reviewing): case nameof(Created): case nameof(Sending):
+                if (e.PropertyName == nameof(Created)) OnPropertyChanged(nameof(StartingGear));
                 OnPropertyChanged(nameof(Editable));
                 OnPropertyChanged(nameof(CanEditReview));
                 OnPropertyChanged(nameof(ActionLabel));
@@ -166,6 +176,14 @@ public sealed partial class TemplateCharacterViewModel : ViewModelBase
         try
         {
             var result = await _create(request);
+            // The server settles the wallet at creation, even if another session claimed it first.
+            if (result.Success && result.Value is { } character)
+            {
+                _paid = character.Credits;
+                _oncePerZone = character.CreditsOncePerZone ?? _oncePerZone;
+                if (_oncePerZone) _nextCredits[request.Zone] = 0;
+                else if (_paid is { } paid) _nextCredits[request.Zone] = paid;
+            }
             Created = result.Success;
             Error = result.Error;
         }
