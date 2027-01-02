@@ -24,6 +24,19 @@ For [Openstar](https://github.com/TheResinger/openstar), put `openstar.exe` besi
 under the executable's folder, set the server host and ports shown in Settings. The launcher leaves
 that file alone. Starting the program does not verify server compatibility.
 
+### Steam installations
+
+Use **Settings → Game installation → Scan** to look in your Steam libraries. You can also choose the
+WildStar folder directly. If you select `Steam_WildStar.exe`, the launcher checks that folder for the
+actual game and uses `Client64/WildStar64.exe` when available. If you previously saved the Steam
+starter as a custom client, select the complete game folder and save again. Use **Play** in Nexus
+Ascension. On Linux, Steam libraries outside the prefix require Proton’s standard Z: drive mapping.
+
+The [Steam download](https://steamdb.info/depot/376571/) contains a starter and `Patch/CoreData.archive`.
+It lacks the playable client. Restore a complete build 16042 from your own backup, including both
+`Client64` and `Patch` with its language files, then select that folder. Renaming the starter or copying
+just the executable won't supply the missing game data.
+
 ## How the standard client signs in
 
 - **Sign-in** sends the account name (or email) and password once, over authd's launcher API, and gets back a

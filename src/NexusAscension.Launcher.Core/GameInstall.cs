@@ -33,7 +33,7 @@ public static class GameInstall
     {
         string path = (input ?? "").Trim().Trim('"');
         string folder = Normalize(path);
-        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        if (SteamInstall.IsBootstrap(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, Path.Combine(folder, ClientDir, ClientExe),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             return (folder, null);
@@ -56,6 +56,11 @@ public static class GameInstall
     /// <summary>Null when the folder can be launched. Otherwise a message for the player.</summary>
     public static string? Problem(string? gamePath, string? customExe = null)
     {
+        // Old configs may have saved the Steam patcher as a manual-login client.
+        // Require an explicit selection before switching these users to automatic login.
+        if (SteamInstall.IsBootstrap(customExe))
+            return SteamInstall.Problem(Normalize(customExe))
+                ?? "Steam starter selected. Select the WildStar folder in Settings and save to use WildStar64.exe.";
         if (customExe is not null)
             return ValidCustomExe(customExe) ? null
                 : $"Choose an existing client executable with a full path. Invalid selection: {customExe}";
@@ -63,6 +68,8 @@ public static class GameInstall
             return "No game folder set. Choose your WildStar folder in Settings.";
         if (!Directory.Exists(gamePath))
             return $"The game folder doesn't exist: {gamePath}";
+        if (SteamInstall.Problem(gamePath) is { } steamProblem)
+            return steamProblem;
         if (!IsInstall(gamePath))
             return $"WildStar64.exe isn't in {Path.Combine(gamePath, ClientDir)}. Choose the folder that holds Client64.";
         // Windows starts the client itself; under Wine the shim does it (see GameLauncherService), and the launcher
@@ -81,7 +88,26 @@ public static class GameInstall
 
     /// <summary>Looks for WildStar in the usual places; null when nothing is found.</summary>
     public static string? Scan(string? winePrefix = null) =>
-        Candidates(winePrefix).Select(Normalize).FirstOrDefault(IsInstall);
+        FindClient(Candidates(winePrefix).Concat(SteamInstall.Candidates()));
+
+    // Prefer a playable copy across all libraries. Keep the Steam-only folder as a
+    // last resort so Settings can explain what is missing instead of "not found".
+    internal static string? FindClient(IEnumerable<string> candidates)
+    {
+        string? incomplete = null;
+        foreach (string folder in candidates.Select(Normalize).Distinct())
+        {
+            if (SteamInstall.Problem(folder) is not null)
+                incomplete ??= folder;
+            else if (IsInstall(folder))
+            {
+                if (GameLanguage.Installed(folder).Count > 0)
+                    return folder;
+                incomplete ??= folder;
+            }
+        }
+        return incomplete;
+    }
 
     static IEnumerable<string> Candidates(string? winePrefix)
     {
@@ -99,6 +125,7 @@ public static class GameInstall
             string[] relative =
             [
                 @"Program Files (x86)\NCSOFT\WildStar", @"Program Files\NCSOFT\WildStar",
+                @"SteamLibrary\steamapps\common\WildStar", @"Steam\steamapps\common\WildStar",
                 @"NCSOFT\WildStar", @"Games\NCSOFT\WildStar", @"Games\WildStar", "WildStar",
             ];
             foreach (DriveInfo drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))

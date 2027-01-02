@@ -120,7 +120,7 @@
                                         </Ellipse>
                                         <TextBlock Classes="pathStatus" Classes.ok="{Binding PathOk}" Classes.bad="{Binding PathBad}"
                                                    Text="{Binding PathStatus}" FontSize="13" VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" MaxWidth="473"
+                                                   TextWrapping="Wrap" MaxWidth="473"
                                                    ToolTip.Tip="{Binding PathStatus}"/>
                                     </StackPanel>
                                 </Grid>

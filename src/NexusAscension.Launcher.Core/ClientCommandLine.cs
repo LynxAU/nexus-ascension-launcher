@@ -22,6 +22,9 @@ public static partial class ClientCommandLine
     /// </summary>
     public static string Build(ServerProfile p, GameLogin? login, string? existing = null, string? lang = null)
     {
+        // A stale Steam shortcut flag opts the game into Steam authentication.
+        if (existing is not null)
+            existing = SteamFlag().Replace(existing, "").Trim();
         string args = string.IsNullOrWhiteSpace(existing) ? Default(p, lang ?? "en") : existing.Trim();
         // a missing flag goes in front, so set /lang and /authNc first and /auth stays the first token
         if (lang is not null)
@@ -52,6 +55,9 @@ public static partial class ClientCommandLine
         var re = new Regex($@"(?<=(?:^|\s)[/-]{Regex.Escape(flag)}\s+)\S+", RegexOptions.IgnoreCase);
         return re.IsMatch(args) ? re.Replace(args, value, 1) : $"/{flag} {value} {args}".Trim();
     }
+
+    [GeneratedRegex(@"(?<!\S)[/-]steam(?=\s|$)\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SteamFlag();
 
     [GeneratedRegex(@"\s*(?<![^\s])[/-](?:account|password|authtoken)\s+\S+", RegexOptions.IgnoreCase)]
     private static partial Regex LoginFlags();

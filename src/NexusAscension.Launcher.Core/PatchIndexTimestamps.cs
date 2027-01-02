@@ -68,6 +68,59 @@ public static class PatchIndexTimestamps
         return new(checkedCount, repairedCount, warning);
     }
 
+    internal static uint? ReadBuild(string indexPath)
+    {
+        try
+        {
+            var info = new FileInfo(indexPath);
+            if (!info.Exists || info.Length is < 0x230 or > 1024 * 1024)
+                return null;
+            byte[] data = File.ReadAllBytes(indexPath);
+            if (HeaderOffset(data, out _, out _) is int offset)
+            {
+                uint build = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 8));
+                return build == 0 ? null : build;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    static int? HeaderOffset(byte[] data, out int btOff, out int btCnt)
+    {
+        btOff = btCnt = 0;
+        if (data.Length < 0x230)
+            return null;
+
+        ReadOnlySpan<byte> span = data;
+        if (BinaryPrimitives.ReadUInt32LittleEndian(span) != KcapMagic)
+            return null;
+
+        ulong btOffU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(0x218, 8));
+        ulong btCntU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(0x220, 8));
+        ulong aidxBlkU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(0x228, 8));
+
+        if (btCntU == 0 || btCntU > MaxBlocks || btOffU > (ulong)data.Length)
+            return null;
+        if (btCntU * 16 > (ulong)data.Length - btOffU || aidxBlkU >= btCntU)
+            return null;
+
+        btOff = (int)btOffU;
+        btCnt = (int)btCntU;
+        int aidxEntryOff = btOff + (int)aidxBlkU * 16;
+        ulong aidxOffU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(aidxEntryOff, 8));
+        ulong aidxSzU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(aidxEntryOff + 8, 8));
+
+        if (aidxOffU > (ulong)data.Length || aidxSzU < 16 || aidxSzU > (ulong)data.Length - aidxOffU)
+            return null;
+
+        int aidxOff = (int)aidxOffU;
+        if (BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(aidxOff, 4)) != XdiaMagic)
+            return null;
+
+        return aidxOff;
+    }
+
     static void RepairFromIndexBytes(
         byte[] data,
         string targetDir,
@@ -75,35 +128,9 @@ public static class PatchIndexTimestamps
         ref int repairedCount,
         ref string? firstError)
     {
-        if (data.Length < 0x230)
+        if (HeaderOffset(data, out int btOff, out int btCnt) is not int aidxOff)
             return;
-
         ReadOnlySpan<byte> span = data;
-        if (BinaryPrimitives.ReadUInt32LittleEndian(span) != KcapMagic)
-            return;
-
-        ulong btOffU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(0x218, 8));
-        ulong btCntU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(0x220, 8));
-        ulong aidxBlkU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(0x228, 8));
-
-        if (btCntU == 0 || btCntU > MaxBlocks || btOffU > (ulong)data.Length)
-            return;
-        if (btCntU * 16 > (ulong)data.Length - btOffU || aidxBlkU >= btCntU)
-            return;
-
-        int btOff = (int)btOffU;
-        int btCnt = (int)btCntU;
-        int aidxEntryOff = btOff + (int)aidxBlkU * 16;
-        ulong aidxOffU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(aidxEntryOff, 8));
-        ulong aidxSzU = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(aidxEntryOff + 8, 8));
-
-        if (aidxOffU > (ulong)data.Length || aidxSzU < 16 || aidxSzU > (ulong)data.Length - aidxOffU)
-            return;
-
-        int aidxOff = (int)aidxOffU;
-        if (BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(aidxOff, 4)) != XdiaMagic)
-            return;
-
         uint rootBlk = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(aidxOff + 12, 4));
         string targetRootFull = Path.GetFullPath(targetDir);
         string targetRootPrefix = targetRootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

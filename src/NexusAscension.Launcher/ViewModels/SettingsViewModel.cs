@@ -403,7 +403,8 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
         var (path, customExe) = Selection;
-        if (customExe is not null && GameInstall.Problem(path, customExe) is { } clientProblem)
+        string? clientProblem = customExe is null ? SteamInstall.Problem(path) : GameInstall.Problem(path, customExe);
+        if (clientProblem is not null)
         {
             SaveError = clientProblem;
             return;

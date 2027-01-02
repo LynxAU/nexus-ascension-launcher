@@ -88,6 +88,10 @@ public static class LaunchIni
     {
         string p = unixPath.Replace('\\', '/');
         int i = p.IndexOf("/drive_c/", StringComparison.Ordinal);
+        // Proton maps the host filesystem to Z: for libraries outside drive_c.
+        if (i < 0 && unixPath.StartsWith('/') && SteamInstall.InLibrary(unixPath)
+            && unixPath.IndexOfAny(['\r', '\n', '\\', ':']) < 0)
+            return "Z:" + unixPath.TrimEnd('/').Replace('/', '\\');
         if (i < 0)
             return null;
         return @"C:\" + p[(i + "/drive_c/".Length)..].TrimEnd('/').Replace('/', '\\');

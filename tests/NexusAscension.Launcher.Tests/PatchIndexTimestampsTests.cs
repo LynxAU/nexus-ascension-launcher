@@ -76,15 +76,15 @@ public class PatchIndexTimestampsTests
         Assert.Equal(orig, File.GetLastWriteTimeUtc(outside));
     }
 
-    static byte[] BuildIndex(
+    internal static byte[] BuildIndex(
         (string Name, long FileTime, long Size)[] files,
-        (string Name, (string Name, long FileTime, long Size)[] Files)[] subdirs)
+        (string Name, (string Name, long FileTime, long Size)[] Files)[] subdirs, uint build = 16042)
     {
         // Blocks: 0 = XDIA header, 1 = root dir, 2..N = subdirs
         byte[] rootBlk = BuildDirBlock(files, subdirs.Select((s, i) => (s.Name, (uint)(2 + i))).ToArray());
         var blocks = new List<byte[]>
         {
-            BuildXdiaHeader(16042, 1),
+            BuildXdiaHeader(build, 1),
             rootBlk,
         };
         foreach (var (_, subFiles) in subdirs)
